@@ -73,6 +73,34 @@ function runShowMore() {
   loop();
 }
 
+// Cleanup helper to release any overlay or scroll lock that might remain after the ride‑overview flow
+function cleanupRideOverview() {
+  // close any overlay that intercepts input (custom selector list; adjust as needed)
+  const overlaySelectors = [
+    '.modal-backdrop',
+    '.full-screen-overlay',
+    'div[aria-modal="true"]',
+    'div[data-layer="overlay"]'
+  ];
+  for (const sel of overlaySelectors) {
+    const overlay = document.querySelector(sel);
+    if (overlay) {
+      // attempt to dismiss by clicking
+      try {
+        overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        console.log('Ride Overview: dismissed overlay', sel);
+      } catch (e) {
+        console.warn('Ride Overview: failed to dismiss overlay', sel, e);
+      }
+    }
+  }
+  // reset body scroll lock if it was applied
+  if (document.body.style.overflow === 'hidden') {
+    document.body.style.overflow = 'auto';
+    console.log('Ride Overview: reset body overflow');
+  }
+}
+
 function runRideOverview() {
   // selector for the "Ride Overview" buttons
   const selector = 'button[data-testid="core-ui-icon-button"]';
@@ -83,6 +111,8 @@ function runRideOverview() {
     const buttons = Array.from(document.querySelectorAll(selector));
     if (buttons.length === 0) {
       chrome.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
+      // cleanup anyway
+      cleanupRideOverview();
       return;
     }
 
@@ -109,6 +139,9 @@ function runRideOverview() {
     }
 
     chrome.runtime.sendMessage({ type: 'rideOverviewFinished', count: clickCount });
+    // give the page time to process the final click before cleanup
+    await new Promise(r => setTimeout(r, 100));
+    cleanupRideOverview();
   }
   sequence();
 }
