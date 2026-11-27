@@ -167,8 +167,8 @@ SQLite tables (names illustrative):
 
 ## Step-by-step implementation plan
 
-### Phase 0 — Decisions confirmed
-All previously open questions are resolved (see Confirmed decisions). Proceed with the confirmed architecture and phases below; no further decisions block implementation.
+### Phase 0 — Completed: decisions confirmed
+All open questions were resolved during planning (see Confirmed decisions). This phase requires no implementation work; proceed to Phase 1.
 
 ### Phase 1 — App skeleton and dependencies
 - Create the `app/` package and templates.
