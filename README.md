@@ -42,6 +42,30 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 
 Date/time values are stored as raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling is performed. The app is local/single-user with no authentication.
 
+## Containerized app
+
+Build the image from the repo root. Docker needs `-f Containerfile`; Podman picks up `Containerfile` directly.
+
+Docker:
+
+```bash
+docker build -f Containerfile -t divvy-history-parser .
+docker run --rm -p 5050:5000 \
+  -v "$PWD/app/data:/app/app/data" \
+  divvy-history-parser
+```
+
+Podman:
+
+```bash
+podman build -t divvy-history-parser .
+podman run --rm -p 5050:5000 \
+  -v "$PWD/app/data:/app/app/data" \
+  divvy-history-parser
+```
+
+Open `http://localhost:5050/`. The host port is 5050 because macOS Control Center already listens on port 5000. Mounting `app/data` persists `divvy.db`; without the mount the database is ephemeral inside the container. The container runs the Flask CLI on `0.0.0.0:5000` without debug/reloader.
+
 ## Tests
 
 ```bash

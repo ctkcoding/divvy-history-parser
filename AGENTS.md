@@ -4,6 +4,7 @@
 - `web-extension/` is a standalone Chromium/Firefox page-HTML ripper. It only expands ride cards and downloads full page HTML; it does not parse or extract structured data.
 - `parser/ride_parser.py` is the reusable parser module. Legacy `parser/divvy.py` CLI/CSV workflow has been retired; do not reintroduce CSV output.
 - `app/` is a local Flask web app: `server.py` (routes/UI), `db.py` (SQLite schema), `ingest.py` (upload → parse → validate → import), `aliases.py`, `routes.py`, `cost.py`, and Jinja templates under `app/templates/`.
+- `Containerfile` builds the app for Docker/Podman; `.dockerignore` excludes local captures, the venv, tests, and the DB.
 - `tests/` contains pytest tests and committed fixtures. No CI or lint config exists.
 - `specs.md` is the requirements roadmap; `implementation.md` is the plan/decision record; `plans/phase_*.md` records phase plans and post-implementation checks.
 - The extension downloads the full page `outerHTML`; `parser/ride_parser.py` scans ride cards anywhere in the document, so wrapper-only fragments and full-page downloads both parse.
@@ -13,7 +14,9 @@
 ## Commands
 - Install dependencies with the venv Python: `parser/venv/bin/python -m pip install -r requirements.txt`. `parser/venv/bin/pip` is broken (its shebang and `pyvenv.cfg` point to `/Users/example/...`); use `parser/venv/bin/python -m pip`.
 - Run tests from the repo root: `parser/venv/bin/python -m pytest tests`.
-- Run the web app: `parser/venv/bin/python app/server.py`.
+- Run the web app locally: `parser/venv/bin/python app/server.py`.
+- Build the container: `docker build -f Containerfile -t divvy-history-parser .` (Docker requires `-f Containerfile`) or `podman build -t divvy-history-parser .`.
+- Run the container with a persistent DB mount: `docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" divvy-history-parser` (or `podman run`). Host port 5050 avoids macOS Control Center's port 5000 listener; browse `http://localhost:5050/`.
 - Verification is automated via pytest plus manual app checks against `data/2026/Ride history _ Divvy-1735000000000.html` and sample captures.
 - `parser/venv/bin/python` works; no standalone parser CLI remains.
 
