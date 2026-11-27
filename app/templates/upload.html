@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Upload{% endblock %}
+{% block content %}
+<h1>Upload ride history</h1>
+<p>Upload the full HTML file downloaded by the Page-HTML-Ripper extension.</p>
+<form action="{{ url_for('upload_page') }}" method="post" enctype="multipart/form-data">
+  <input type="file" name="file" accept=".html,.htm">
+  <button type="submit">Upload</button>
+</form>
+<p>Uploads are capped at 20 MB and validated for HTML containing Divvy ride cards.</p>
+
+<h2>Recent imports</h2>
+{% if imports %}
+<table>
+  <tr>
+    <th>Filename</th><th>Imported at</th><th>Complete</th><th>Error</th>
+    <th>Collapsed</th><th>Duplicates</th><th>Markup signature</th>
+  </tr>
+  {% for import in imports %}
+  <tr>
+    <td>{{ import.filename }}</td>
+    <td>{{ import.imported_at }}</td>
+    <td>{{ import.complete_count }}</td>
+    <td>{{ import.error_count }}</td>
+    <td>{{ import.collapsed_count }}</td>
+    <td>{{ import.duplicate_count }}</td>
+    <td>{{ import.markup_signature }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No imports yet.</p>
+{% endif %}
+
+<p>{{ pending_issues|length }} pending quarantined issues.
+  <a href="{{ url_for('issues_page') }}">Review issues</a>
+</p>
+{% endblock %}

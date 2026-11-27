@@ -1,15 +1,58 @@
 # divvy-history-parser
-parsing my divvy history to visualize my trips
 
-# summary
-1. chrome extension for ripping html from divvy website
-2. parser for ripping the data from html. TODO - date-version this
-3. tool for mapping meaning of stations. TODO - build this
+Parse, normalize, and review my Divvy ride history locally.
 
-# usage
-takes an html file of data stripped from the divvy website, just the <div class="Components__Wrapper-sc-1ff1hfy-0 kHAWET"> and nothing higher in the chain
+## Summary
 
-# sample data
-- `data/2026/Ride history _ Divvy-1735000000000.html` — current valid, up-to-date full-page capture from the extension after Rip All Rides; use this for current parser/app testing.
-- `data/2026/divvy_rip_20240115.html` — point-in-time snapshot of the Divvy page when the extension was built; first two rides expanded, remaining collapsed, Show More button present. Use for regression/quarantine checks.
-- `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html` — older parser samples; `data/2025/double.json` is exploratory html-to-json output.
+1. **Browser extension** — a generic page-HTML ripper that expands Divvy ride cards and downloads the full page HTML.
+2. **Parser** — `parser/ride_parser.py` extracts structured ride records from the downloaded HTML. The legacy `parser/divvy.py` CLI/CSV workflow has been retired.
+3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, and provides a cost placeholder.
+
+## Extension workflow
+
+Load the unpacked extension from `web-extension/`:
+
+- Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick a file in `web-extension/`.
+- Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`. Chrome MV3 background configuration is deferred; Firefox currently works with the declared background scripts.
+
+Use **Rip All Rides** to run Load All Rides → Ride Details → Rip Page automatically. Manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain available. Downloads are named `<sanitized page title>-<timestamp>.html`.
+
+## App usage
+
+Install dependencies with the venv Python (the venv `pip` script is broken):
+
+```bash
+parser/venv/bin/python -m pip install -r requirements.txt
+```
+
+Run the local web app:
+
+```bash
+parser/venv/bin/python app/server.py
+```
+
+The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the latest extension capture (`data/2026/Ride history _ Divvy-1735000000000.html` when present) through the web UI. The pages are:
+
+- **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
+- **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias.
+- **Routes** — unordered alias pairs sorted by all-time frequency, with start/end endpoint filters.
+- **Review** — strike routes with reasons (undoable); historical frequency remains visible.
+- **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
+- **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet.
+
+Date/time values are stored as raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling is performed. The app is local/single-user with no authentication.
+
+## Tests
+
+```bash
+parser/venv/bin/python -m pytest tests
+```
+
+Committed fixtures cover complete, error, collapsed, missing-start, duplicate, route-frequency, endpoint-filter, strike, quarantine, and cost-stub cases. The test suite also validates against the gitignored local captures when they are present.
+
+## Sample data
+
+- `data/2026/Ride history _ Divvy-1735000000000.html` — latest valid full-page capture after Rip All Rides; use this for current parser/app verification.
+- `data/2026/divvy_rip_20240115.html` — point-in-time snapshot: first two rides expanded, remaining collapsed; exercises quarantine handling.
+- `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html` — older parser samples. `24_hist.html` contains cards: complete, error, and collapsed/no-details.
+- `data/2025/double.json` is exploratory html-to-json output and is not consumed by the parser.

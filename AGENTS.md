@@ -1,24 +1,39 @@
 # AGENTS.md
 
 ## Project shape
-- `web-extension/` is a standalone Chromium/Firefox page-HTML ripper; `parser/divvy.py` is the only parser script. No web app, database, test suite, lint config, or CI exists.
-- `specs.md` is a roadmap (upload/normalize rides, custom station names, route review, cost estimate), not implemented. Do not treat it as current architecture.
-- The extension downloads the full page `outerHTML`; `divvy.py` scans the whole document for `Components__Wrapper` cards, so wrapper-only fragments and full-page downloads both parse.
-- `data/` holds local, gitignored HTML captures. Current valid/up-to-date capture: `data/2026/Ride history _ Divvy-1735000000000.html` (full-page after Rip All Rides). Point-in-time snapshot: `data/2026/divvy_rip_20240115.html` (first two rides expanded, remaining collapsed, Show More button present). Older parser samples: `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html`. `data/2025/double.json` is exploratory html-to-json output; the parser reads HTML only.
+- `web-extension/` is a standalone Chromium/Firefox page-HTML ripper. It only expands ride cards and downloads full page HTML; it does not parse or extract structured data.
+- `parser/ride_parser.py` is the reusable parser module. Legacy `parser/divvy.py` CLI/CSV workflow has been retired; do not reintroduce CSV output.
+- `app/` is a local Flask web app: `server.py` (routes/UI), `db.py` (SQLite schema), `ingest.py` (upload → parse → validate → import), `aliases.py`, `routes.py`, `cost.py`, and Jinja templates under `app/templates/`.
+- `tests/` contains pytest tests and committed fixtures. No CI or lint config exists.
+- `specs.md` is the requirements roadmap; `implementation.md` is the plan/decision record; `plans/phase_*.md` records phase plans and post-implementation checks.
+- The extension downloads the full page `outerHTML`; `parser/ride_parser.py` scans ride cards anywhere in the document, so wrapper-only fragments and full-page downloads both parse.
+- `app/data/divvy.db` is the gitignored SQLite database.
+- `data/` holds local, gitignored HTML captures. Latest valid capture: `data/2026/Ride history _ Divvy-1735000000000.html` (full-page after Rip All Rides). Point-in-time snapshot: `data/2026/divvy_rip_20240115.html` (first two rides expanded, remaining collapsed, Show More button present). Older parser samples: `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html`. `data/2025/double.json` is exploratory html-to-json output; the parser reads HTML only.
 
 ## Commands
-- Parse from the repo root: `parser/venv/bin/python parser/divvy.py "data/2026/Ride history _ Divvy-1735000000000.html"` for the current capture, or `parser/venv/bin/python parser/divvy.py data/2025/single.html` for a small smoke test.
-- `csv_file` is hardcoded to `output.csv` relative to the current directory. Run from the repo root to update root `output.csv`; running from `parser/` creates `parser/output.csv`.
-- The venv has bs4/pandas/numpy/html-to-json installed, but there is no requirements file. `parser/venv/bin/pip` is broken (its shebang and `pyvenv.cfg` point to `/Users/example/...`); use `parser/venv/bin/python -m pip install ...` instead. `parser/venv/bin/python` works.
-- Verification is manual: run against `data/2026/Ride history _ Divvy-1735000000000.html` for current data, and `data/2025/single.html`/`data/2025/double.html` for parser smoke tests; inspect `output.csv`. There are no automated tests.
+- Install dependencies with the venv Python: `parser/venv/bin/python -m pip install -r requirements.txt`. `parser/venv/bin/pip` is broken (its shebang and `pyvenv.cfg` point to `/Users/example/...`); use `parser/venv/bin/python -m pip`.
+- Run tests from the repo root: `parser/venv/bin/python -m pytest tests`.
+- Run the web app: `parser/venv/bin/python app/server.py`.
+- Verification is automated via pytest plus manual app checks against `data/2026/Ride history _ Divvy-1735000000000.html` and sample captures.
+- `parser/venv/bin/python` works; no standalone parser CLI remains.
 
 ## Extension workflow
 - Load unpacked from `web-extension/` in Chrome (`chrome://extensions`) or as a temporary add-on in Firefox (`about:debugging`).
-- To capture usable data: click **Load All Rides** (load all rides), then **Ride Details** (expand each card — parser needs the expanded Start/End details), then **Rip Page**. Downloads are named `<sanitized page title>-<timestamp>.html`.
-- `manifest.json` is MV3 but declares `background.scripts`. Chrome MV3 expects `background.service_worker`, so Chrome may reject/ignore this background setup; Firefox accepts scripts.
-- `background.js` uses `api = browser || chrome` at top level, but injected `runShowMore`/`runRideOverview` functions call `chrome.runtime.sendMessage` directly. Account for both browser paths when editing them.
+- To capture usable data: click **Rip All Rides** (Load All Rides → Ride Details → Rip Page automatically). Manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain available. Downloads are named `<sanitized page title>-<timestamp>.html`.
+- `manifest.json` is MV3 but declares `background.scripts`. Chrome MV3 expects `background.service_worker`, so Chrome may reject/ignore this background setup; Firefox accepts scripts. Chrome reconciliation is deferred.
+- `background.js` uses `api = browser || chrome` at top level, and injected functions now consistently use `extApi = browser || chrome` rather than calling `chrome.runtime.sendMessage` directly.
 - `web-extension/web-ext-artifacts/page-html-ripper-1.0.xpi` is a packaged artifact, not source.
 
+## App architecture and behavior
+- Uploads are capped at 20 MB with basic HTML validation; same-HTML re-imports are rejected/no-op.
+- Complete rides are normalized into SQLite; error, collapsed, missing-start/end, and duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
+- Issues can be cleaned into a ride with a `cleaned` flag or discarded while retaining the issue record. Duplicate issues cannot be cleaned.
+- Aliases support multiple stations per name; `alias_stations.station_raw` is unique so each station belongs to exactly one alias.
+- Routes are canonical unordered alias pairs (smaller alias ID first), frequency combines both directions, and endpoint filters use actual ride direction. Route decisions persist strikes/undo and struck routes are excluded from future-needs/cost views only.
+- Date/time remain raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling.
+- Cost is a stub (“Under construction”) with no rate inputs, formulas, or assumptions.
+
 ## Fragile parser selectors
-- `divvy.py` depends on Divvy's styled-components hashed classes (`sc-cx1xxi-0 eOzbdu`, `Components__Start-sc-1yewqdd-0 bSShsJ`, `Components__TextMuted-sc-19oq86k-0 bepYxb`, etc.). These hashes change when Divvy rebuilds the page; the README already TODOs “date-version this.” Re-check selectors against a fresh download before debugging missing fields.
-- When no wrapper cards are found, the script writes the header row and exits 1. Trips without a start block still get a row with blank start/end fields.
+- `parser/ride_parser.py` prefers stable `data-testid` anchors (`DATA_TESTID_RIDE_OVERVIEW_CARD`, `DATA_TESTID_RIDE_DETAILS_CONTAINER`, `DATA_TESTID_RIDE_DETAILS_INFO`, `DATA_TESTID_RIDE_DETAILS_ERROR`) with styled-components class fallbacks (`Components__Wrapper`, `Components__Start`, `Components__End`, `Components__TextMuted`, `Components__Price*`). Hashes change when Divvy rebuilds the page; re-check selectors against a fresh download before debugging missing fields.
+- Missing structures produce structured parse errors and quarantine issues, not crashes. No ongoing markup-version registry is maintained; `imports.markup_signature` is optional diagnostics only.
+- Latest capture parses complete cards (one has a missing end station and is quarantined). `24_hist.html` parses complete, error, and collapsed; the point-in-time snapshot parses complete and collapsed.

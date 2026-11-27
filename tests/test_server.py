@@ -1,0 +1,137 @@
+import io
+from pathlib import Path
+
+import pytest
+
+from app import db, server
+from tests.helpers import load_fixture
+
+
+@pytest.fixture
+def server_client():
+    db_path = Path(__file__).resolve().parent / "tmp" / "server_test.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if db_path.exists():
+        db_path.unlink()
+
+    original_path = server.DB_PATH
+    server.DB_PATH = str(db_path)
+    client = server.app.test_client()
+    yield client
+
+    server.DB_PATH = original_path
+    if db_path.exists():
+        db_path.unlink()
+
+
+def upload(client, fixture_name):
+    return client.post(
+        "/upload",
+        data={"file": (io.BytesIO(load_fixture(fixture_name).encode("utf-8")), fixture_name)},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+
+
+def test_upload_to_issues_to_cost_workflow(server_client):
+    response = upload(server_client, "complete.html")
+    assert response.status_code == 200
+    assert b"Imported 1 rides" in response.data
+
+    assert server_client.get("/").status_code == 200
+    assert server_client.get("/aliases").status_code == 200
+    assert server_client.get("/routes").status_code == 200
+    assert server_client.get("/review").status_code == 200
+    assert server_client.get("/issues").status_code == 200
+    assert server_client.get("/cost").status_code == 200
+
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    routes_response = server_client.get("/routes")
+    assert b"home" in routes_response.data
+    assert b"work" in routes_response.data
+    assert b"1" in routes_response.data
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute("SELECT id FROM routes").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/review/%d/strike" % route_id,
+        data={"reason": "prefer walking"},
+        follow_redirects=True,
+    )
+    review_response = server_client.get("/review")
+    assert b"prefer walking" in review_response.data
+    cost_response = server_client.get("/cost")
+    assert b"No active routes yet." in cost_response.data
+
+    server_client.post("/review/%d/undo" % route_id, follow_redirects=True)
+    cost_response = server_client.get("/cost")
+    assert b"No active routes yet." not in cost_response.data
+
+
+def test_upload_validation_and_duplicate_reimport(server_client):
+    upload(server_client, "complete.html")
+    duplicate_response = upload(server_client, "complete.html")
+    assert b"already imported" in duplicate_response.data
+
+    plain_response = server_client.post(
+        "/upload",
+        data={"file": (io.BytesIO(b"plain text"), "plain.txt")},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"does not look like HTML" in plain_response.data
+
+
+def test_issue_page_shows_preview_raw_html_and_actions(server_client):
+    upload(server_client, "error.html")
+    issues_response = server_client.get("/issues")
+    assert b"Something went wrong" in issues_response.data
+    assert b"Raw card HTML snippet" in issues_response.data
+    assert b"Clean into ride" in issues_response.data
+    assert b"Discard" in issues_response.data
+
+    conn = db.connect(server.DB_PATH)
+    issue_id = conn.execute("SELECT id FROM import_issues WHERE status = 'pending'").fetchone()[0]
+    conn.close()
+
+    server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
+    cleaned_response = server_client.get("/issues")
+    assert b"Status: cleaned" in cleaned_response.data
+
+    upload(server_client, "collapsed.html")
+    conn = db.connect(server.DB_PATH)
+    pending_id = conn.execute("SELECT id FROM import_issues WHERE status = 'pending'").fetchone()[0]
+    conn.close()
+    server_client.post("/issues/%d/discard" % pending_id, follow_redirects=True)
+    discarded_response = server_client.get("/issues")
+    assert b"Status: discarded" in discarded_response.data
+
+
+def test_duplicate_issue_cannot_be_cleaned_via_server(server_client):
+    upload(server_client, "duplicate.html")
+    conn = db.connect(server.DB_PATH)
+    issue_id = conn.execute(
+        "SELECT id FROM import_issues WHERE error_reason LIKE 'Duplicate ride%'"
+    ).fetchone()[0]
+    conn.close()
+    response = server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
+    assert b"Duplicate issues cannot be cleaned" in response.data

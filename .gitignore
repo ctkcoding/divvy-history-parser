@@ -210,6 +210,12 @@ __marimo__/
 data/*
 output.csv
 
+# App database (local only)
+app/data/*.db
+
+# Test scratch database
+tests/tmp/
+
 /web-extension/web-ext-artifacts/*
 
 $ Apple files

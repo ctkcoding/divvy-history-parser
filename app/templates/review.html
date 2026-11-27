@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block content %}
+<h1>Review routes</h1>
+<p>Striking excludes a route from future-needs/cost views; historical frequency stays visible and strikes are undoable.</p>
+
+{% if routes %}
+<table>
+  <tr><th>Alias pair</th><th>All-time rides</th><th>Status</th><th>Reason</th><th>Action</th></tr>
+  {% for route in routes %}
+  <tr class="{% if route.struck %}struck{% endif %}">
+    <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
+    <td>{{ route.ride_count }}</td>
+    <td>{% if route.struck %}Struck{% else %}Active{% endif %}</td>
+    <td>{{ route.reason or '' }}</td>
+    <td>
+      {% if route.struck %}
+      <form action="{{ url_for('review_undo', route_id=route.id) }}" method="post">
+        <button type="submit">Undo strike</button>
+      </form>
+      {% else %}
+      <form action="{{ url_for('review_strike', route_id=route.id) }}" method="post">
+        <input type="text" name="reason" placeholder="e.g. no longer commuting">
+        <button type="submit">Strike</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No routes to review yet.</p>
+{% endif %}
+{% endblock %}

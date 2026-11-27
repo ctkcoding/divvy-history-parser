@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Cost{% endblock %}
+{% block content %}
+<h1>Annual future-ride cost</h1>
+<p>{{ context.message }}</p>
+<p>Struck routes are excluded from this future-needs/cost view; historical frequency remains available on the routes and review pages.</p>
+
+<h2>Future-needs routes (struck routes excluded)</h2>
+{% if context.future_routes %}
+<table>
+  <tr><th>Alias pair</th><th>All-time rides</th></tr>
+  {% for route in context.future_routes %}
+  <tr>
+    <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
+    <td>{{ route.ride_count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No active routes yet.</p>
+{% endif %}
+<p>No rate inputs, formulas, or assumptions are implemented yet.</p>
+{% endblock %}

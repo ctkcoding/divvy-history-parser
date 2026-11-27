@@ -1,0 +1,137 @@
+import json
+
+import pytest
+
+from app import ingest
+from app.ingest import IngestError, clean_issue, discard_issue, ingest_html
+from tests.helpers import load_fixture
+
+
+def ingest_fixture(conn, name):
+    return ingest_html(name, load_fixture(name), conn=conn)
+
+
+def test_complete_import_inserts_ride(memory_db):
+    result = ingest_fixture(memory_db, "complete.html")
+    assert result["status"] == "imported"
+    assert result["counts"]["complete"] == 1
+    assert result["inserted_rides"] == 1
+    assert result["issue_count"] == 0
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["cleaned"] == 0
+    assert ride["details_status"] == "complete"
+    assert ride["date_raw"] == "May 13, 2024"
+
+
+def test_error_import_is_quarantined(memory_db):
+    result = ingest_fixture(memory_db, "error.html")
+    assert result["counts"]["error"] == 1
+    assert result["inserted_rides"] == 0
+    assert result["issue_count"] == 1
+    assert memory_db.execute("SELECT COUNT(*) FROM rides").fetchone()[0] == 0
+    issue = memory_db.execute("SELECT * FROM import_issues").fetchone()
+    assert issue["status"] == "pending"
+    assert "Something went wrong" in issue["error_reason"]
+    preview = json.loads(issue["parsed_preview"])
+    assert preview["date_raw"] == "March 5, 2024"
+    assert "Components__Wrapper" in issue["raw_html"]
+
+
+def test_collapsed_import_is_quarantined(memory_db):
+    result = ingest_fixture(memory_db, "collapsed.html")
+    assert result["counts"]["collapsed"] == 1
+    assert result["inserted_rides"] == 0
+    assert result["issue_count"] == 1
+    issue = memory_db.execute("SELECT * FROM import_issues").fetchone()
+    assert "collapsed" in issue["error_reason"].lower()
+
+
+def test_missing_start_is_quarantined(memory_db):
+    result = ingest_fixture(memory_db, "missing_start.html")
+    assert result["inserted_rides"] == 0
+    assert result["issue_count"] == 1
+    issue = memory_db.execute("SELECT * FROM import_issues").fetchone()
+    assert "Missing start station" in issue["error_reason"]
+    assert "Missing start time" in issue["error_reason"]
+
+
+def test_duplicate_ride_is_quarantined_not_inserted(memory_db):
+    result = ingest_fixture(memory_db, "duplicate.html")
+    assert result["inserted_rides"] == 1
+    assert result["counts"]["duplicate"] == 1
+    assert result["issue_count"] == 1
+    assert memory_db.execute("SELECT COUNT(*) FROM rides").fetchone()[0] == 1
+    issue = memory_db.execute("SELECT * FROM import_issues").fetchone()
+    assert issue["error_reason"] == "Duplicate ride already exists"
+
+
+def test_same_html_reimport_is_no_op(memory_db):
+    first = ingest_fixture(memory_db, "complete.html")
+    second = ingest_fixture(memory_db, "complete.html")
+    assert first["status"] == "imported"
+    assert second["status"] == "duplicate_import"
+    assert memory_db.execute("SELECT COUNT(*) FROM imports").fetchone()[0] == 1
+    assert memory_db.execute("SELECT COUNT(*) FROM rides").fetchone()[0] == 1
+
+
+def test_empty_and_non_html_uploads_rejected():
+    with pytest.raises(IngestError):
+        ingest.validate_html("empty.html", "")
+    with pytest.raises(IngestError):
+        ingest.validate_html("plain.txt", "just plain text")
+
+
+def test_upload_size_limit(monkeypatch):
+    assert ingest.MAX_UPLOAD_BYTES == 20 * 1024 * 1024
+    monkeypatch.setattr(ingest, "MAX_UPLOAD_BYTES", 10)
+    with pytest.raises(IngestError, match="too large"):
+        ingest.validate_html("big.html", "<html>" + "x" * 10)
+
+
+def test_clean_collapsed_issue_into_cleaned_ride(memory_db):
+    ingest_fixture(memory_db, "collapsed.html")
+    issue_id = memory_db.execute("SELECT id FROM import_issues").fetchone()[0]
+    result = clean_issue(issue_id, conn=memory_db)
+    assert result["status"] == "cleaned"
+    ride = memory_db.execute("SELECT * FROM rides WHERE id = ?", (result["ride_id"],)).fetchone()
+    assert ride["cleaned"] == 1
+    assert ride["details_status"] == "collapsed"
+    assert ride["start_station_raw"] is None
+    issue = memory_db.execute("SELECT * FROM import_issues WHERE id = ?", (issue_id,)).fetchone()
+    assert issue["status"] == "cleaned"
+    assert issue["cleaned_ride_id"] == result["ride_id"]
+
+
+def test_clean_missing_start_issue(memory_db):
+    ingest_fixture(memory_db, "missing_start.html")
+    issue_id = memory_db.execute("SELECT id FROM import_issues").fetchone()[0]
+    result = clean_issue(issue_id, conn=memory_db)
+    ride = memory_db.execute("SELECT * FROM rides WHERE id = ?", (result["ride_id"],)).fetchone()
+    assert ride["cleaned"] == 1
+    assert ride["end_station_raw"] == "Sample Ave & Demo St"
+
+
+def test_discard_issue_retains_record(memory_db):
+    ingest_fixture(memory_db, "collapsed.html")
+    issue_id = memory_db.execute("SELECT id FROM import_issues").fetchone()[0]
+    discard_issue(issue_id, conn=memory_db)
+    issue = memory_db.execute("SELECT * FROM import_issues WHERE id = ?", (issue_id,)).fetchone()
+    assert issue["status"] == "discarded"
+    assert memory_db.execute("SELECT COUNT(*) FROM rides").fetchone()[0] == 0
+
+
+def test_duplicate_issue_cannot_be_cleaned(memory_db):
+    ingest_fixture(memory_db, "duplicate.html")
+    issue_id = memory_db.execute(
+        "SELECT id FROM import_issues WHERE error_reason LIKE 'Duplicate ride%'"
+    ).fetchone()[0]
+    with pytest.raises(IngestError, match="Duplicate issues cannot be cleaned"):
+        clean_issue(issue_id, conn=memory_db)
+
+
+def test_already_processed_issue_rejected(memory_db):
+    ingest_fixture(memory_db, "collapsed.html")
+    issue_id = memory_db.execute("SELECT id FROM import_issues").fetchone()[0]
+    discard_issue(issue_id, conn=memory_db)
+    with pytest.raises(IngestError, match="already discarded"):
+        clean_issue(issue_id, conn=memory_db)
