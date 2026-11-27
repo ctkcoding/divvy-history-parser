@@ -2,7 +2,7 @@
 
 ## Scope and authority
 
-`specs.md` describes two parts: a Divvy-specific browser extension and a local app with a web UI. Where `specs.md` conflicts with `README.md` or the current code, **`specs.md` wins**. The existing CLI parser and CSV workflow are legacy behavior that should be preserved only where useful, not treated as the target architecture.
+`specs.md` describes two parts: a Divvy-specific browser extension and a local app with a web UI. Where `specs.md` conflicts with `README.md` or the current code, **`specs.md` wins**, with one user-directed exception: the extension remains the existing full-HTML ripper with card expansion, and all extraction/normalization happens in the app. The existing CLI parser and CSV workflow are legacy behavior that should be preserved only where useful, not treated as the target architecture.
 
 ## Sources reviewed
 
@@ -16,7 +16,7 @@
 ## What exists today
 
 ### Browser extension
-- Generic "Page-HTML-Ripper", not a Divvy-specific extractor. It downloads the current page's full `outerHTML`.
+- Generic "Page-HTML-Ripper". **This remains the intended extension design** per user direction: it expands ride cards and downloads full HTML; it does not parse or extract ride data.
 - Popup actions:
   - **Show More** repeatedly clicks `button[data-testid="DATA_TESTID_SHOW_MORE"]` until it disappears or is disabled.
   - **Ride Overview** clicks every `button[data-testid="core-ui-icon-button"]` to expand ride cards, then cleans up overlays/scroll locks.
@@ -68,7 +68,7 @@
 
 ## Requirements from `specs.md`
 
-1. **Browser extension**: extract ride-history data from the Divvy website.
+1. **Browser extension**: extract ride-history data from the Divvy website. **User decision:** the existing full-HTML ripper fulfills this by expanding cards and capturing the page HTML; no structured extraction happens in the extension. The app performs all parsing/normalization.
 2. **App with web UI**:
    - Upload the file output by the extension.
    - Clean and normalize uploaded ride data into a **db file**.
@@ -82,7 +82,7 @@
 
 | # | Existing code / README | `specs.md` requirement | Resolution |
 |---|---|---|---|
-| 1 | Extension is a generic any-page HTML ripper. | Extension extracts Divvy ride-history data. | **Specs overrides.** Make the extension Divvy-specific (target the history page; retain the Show More → Ride Overview → Rip Page capture flow). |
+| 1 | Extension is a generic any-page HTML ripper. | Extension extracts Divvy ride-history data. | **User decision overrides specs item 1.** Keep the existing HTML ripper (Show More → Ride Overview → Rip Page); do not add Divvy-specific parsing, page detection, or structured extraction. The app owns all processing after the full HTML is ripped. |
 | 2 | Extension downloads full-page HTML; README says parser input must be a stripped wrapper fragment. | App uploads "the file output by the extension". | **Specs overrides README.** Accept full-page extension HTML. The parser already scans wrapper cards anywhere in the document; wrapper-only fragments remain supported as legacy input. |
 | 3 | Manual CLI invocation with a file path. | Web UI upload of extension output. | **Specs overrides.** Upload becomes the primary ingestion path; CLI remains an optional legacy/debug path. |
 | 4 | Output is CSV (`output.csv`) in the current directory. | Normalize into a db file. | **Specs overrides.** DB becomes canonical storage; CSV becomes optional export/debug output. |
@@ -103,7 +103,7 @@ Use the existing Python environment and a simple local web stack:
 - **Web framework**: Flask + Jinja templates.
 - **Database**: SQLite file (recommended `app/data/divvy.db`, gitignored).
 - **Parser**: refactor `parser/divvy.py` into a reusable `parser/ride_parser.py` module; keep `divvy.py` as a thin CLI wrapper.
-- **Extension**: keep HTML output for compatibility; specialize capture to Divvy history and preserve expansion workflow.
+- **Extension**: keep the existing generic Page-HTML-Ripper and its Show More/Ride Overview/Rip Page flow; it emits full HTML only. No Divvy-specific parsing, page detection, or structured export.
 - **Single-user, local app**: no authentication or multi-user concerns unless requested.
 
 Proposed layout:
@@ -149,7 +149,7 @@ SQLite tables (names illustrative):
 ## Step-by-step implementation plan
 
 ### Phase 0 — Resolve or confirm defaults
-Decide the open questions below (framework, DB path, extension output format, incomplete-ride handling, alias uniqueness, route definition, strike semantics, cost placeholder inputs). If not confirmed, proceed with the recommended defaults in this document and mark them as assumptions.
+Decide the open questions below (framework, DB path, incomplete-ride handling, alias uniqueness, route definition, strike semantics, cost placeholder inputs). If not confirmed, proceed with the recommended defaults in this document and mark them as assumptions. The extension scope is already resolved: it remains the full-HTML ripper and the app handles all extraction/normalization.
 
 ### Phase 1 — App skeleton and dependencies
 - Create the `app/` package and templates.
@@ -248,16 +248,14 @@ Decide the open questions below (framework, DB path, extension output format, in
 
 **Verification**: Walk through upload → aliases → routes → review → cost in one session.
 
-### Phase 10 — Divvy-specific extension
-- Specialize the extension for the Divvy ride-history page:
-  - Guard/verify the active page is Divvy history before capture.
-  - Preserve or automate the capture sequence: Show More → Ride Overview (expand all cards) → Rip Page.
-  - Ensure collapsed/error cards are surfaced to the user (they cannot become valid rides).
-- Decide extension output format (open question): keep HTML for app compatibility, or emit structured CSV/JSON. Recommended default: keep HTML now; the app handles parsing/normalization.
+### Phase 10 — Extension capture (keep the HTML ripper)
+- Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
+- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML. Recommended manual sequence: Show More → Ride Overview → Rip Page.
+- Extension output remains HTML. The app handles all extraction, validation, normalization, and DB import after the file is ripped.
 - If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
 - Keep injected-function browser API usage consistent when editing `background.js`.
 
-**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm all expandable cards are expanded and error cards are visible. Upload the resulting HTML into the app.
+**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm expandable cards are expanded and the full HTML downloads. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
 ### Phase 11 — Tests, docs, and verification
 - Add pytest tests for parser, normalization, DB import, aliases, routes, strikes, and cost placeholder.
@@ -296,22 +294,22 @@ parser/venv/bin/python app/server.py   # local web UI
 
 ## Open questions not decided by specs.md or existing code
 
+**Resolved by user direction:** the extension remains the existing full-HTML ripper with card expansion; no Divvy-specific parsing, structured output, or combined capture action. All extraction/normalization happens in the app.
+
 1. **Web stack/framework**: Flask/Jinja/SQLite is recommended, but specs says "app or set of scripts with a web ui" without naming a framework.
 2. **DB format/path**: "db file" could mean SQLite, JSON, or another store. Recommended SQLite at `app/data/divvy.db`.
-3. **Extension output format**: specs says the extension extracts ride-history data, but existing output is full HTML. Should the extension keep HTML, or emit CSV/JSON?
-4. **Fields to store**: specs says clean/normalize ride history but does not enumerate fields. Observed fields include price, duration, bike ID/type, and error/collapsed states; decide which are required.
-5. **Incomplete/error/collapsed rides**: should they be rejected, quarantined, or retained with flags? Recommended quarantine + import issues.
-6. **Alias uniqueness**: specs allows multiple stations per alias, but does not say whether one station may belong to multiple aliases. Recommended one alias per station.
-7. **Route definition and frequency window**: is a route an ordered start→end alias pair, or grouped by shared start/end separately? Is frequency all-time or recent? Recommended ordered pair, all-time count, plus optional endpoint views.
-8. **Strike semantics**: does striking delete, hide, archive, or only exclude from future needs/cost? Should struck routes be restorable? Recommended status/reason, excluded from future/cost, restorable.
-9. **Cost placeholder inputs and formula**: specs will provide rate details later. Decide annual ride estimates, membership/ebike rates, horizon, and whether historical price informs future cost.
-10. **Duplicate/re-import behavior**: specs does not define idempotency. Recommended composite-key deduplication.
-11. **Date/time timezone and formats**: existing markup has 12-hour times and dates with line breaks; decide local timezone and canonical ISO storage.
-12. **Auth/multi-user**: specs speaks of "me"; recommended local single-user app with no authentication.
-13. **CSV compatibility**: specs overrides CSV as canonical storage. Decide whether to keep CSV export for legacy/debug use.
-14. **Parser selector versioning**: README TODO "date-version this"; specs is silent. Recommended data-testid-first parsing plus a markup version marker.
-15. **Upload limits/validation**: specs does not define file size or HTML validation. The 24_hist sample is ~4.8 MB; decide max upload and validation behavior.
-16. **Extension capture automation**: specs does not specify whether Show More/Ride Overview/Rip Page should be one action or remain separate buttons. Recommended a combined Divvy capture action with progress feedback.
+3. **Fields to store**: specs says clean/normalize ride history but does not enumerate fields. Observed fields include price, duration, bike ID/type, and error/collapsed states; decide which are required.
+4. **Incomplete/error/collapsed rides**: should they be rejected, quarantined, or retained with flags? Recommended quarantine + import issues.
+5. **Alias uniqueness**: specs allows multiple stations per alias, but does not say whether one station may belong to multiple aliases. Recommended one alias per station.
+6. **Route definition and frequency window**: is a route an ordered start→end alias pair, or grouped by shared start/end separately? Is frequency all-time or recent? Recommended ordered pair, all-time count, plus optional endpoint views.
+7. **Strike semantics**: does striking delete, hide, archive, or only exclude from future needs/cost? Should struck routes be restorable? Recommended status/reason, excluded from future/cost, restorable.
+8. **Cost placeholder inputs and formula**: specs will provide rate details later. Decide annual ride estimates, membership/ebike rates, horizon, and whether historical price informs future cost.
+9. **Duplicate/re-import behavior**: specs does not define idempotency. Recommended composite-key deduplication.
+10. **Date/time timezone and formats**: existing markup has 12-hour times and dates with line breaks; decide local timezone and canonical ISO storage.
+11. **Auth/multi-user**: specs speaks of "me"; recommended local single-user app with no authentication.
+12. **CSV compatibility**: specs overrides CSV as canonical storage. Decide whether to keep CSV export for legacy/debug use.
+13. **Parser selector versioning**: README TODO "date-version this"; specs is silent. Recommended data-testid-first parsing plus a markup version marker.
+14. **Upload limits/validation**: specs does not define file size or HTML validation. The 24_hist sample is ~4.8 MB; decide max upload and validation behavior.
 
 ## Risks and gotchas
 
@@ -321,10 +319,11 @@ parser/venv/bin/python app/server.py   # local web UI
 - **Broken venv pip script**: use `parser/venv/bin/python -m pip`.
 - **CSV path coupling**: `divvy.py` writes `output.csv` relative to the current directory; run from repo root for legacy output.
 - **Gitignored inputs/outputs**: `data/`, `output.csv`, `parser/venv/`, and web-ext artifacts are not tracked; do not treat local samples as committed fixtures.
-- **Extension vs app responsibilities**: keep HTML capture and parsing/normalization separate unless the extension output format is explicitly changed.
+- **Extension vs app responsibilities**: the extension only expands cards and rips full HTML; all parsing/normalization/DB logic lives in the app. Do not add extraction logic to the extension.
 
 ## Acceptance criteria
 
+- Extension remains the existing full-HTML ripper; Show More/Ride Overview expand cards before Rip Page, and the app handles all parsing/normalization.
 - Upload an extension HTML file through the web UI.
 - Complete rides are normalized into SQLite; error/collapsed cards are recorded as issues rather than blank rides.
 - Custom aliases support multiple stations per name.
