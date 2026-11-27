@@ -1,39 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Routes{% endblock %}
 {% block content %}
-<h1>Routes</h1>
-<p>Routes are unordered alias pairs; frequency combines both directions.</p>
+<section class="card">
+  <h2>Routes</h2>
+  <p class="hint">Routes are unordered alias pairs; frequency combines both directions.</p>
 
-<form action="{{ url_for('routes_page') }}" method="get">
-  <select name="alias_id">
-    <option value="">All routes</option>
-    {% for alias in aliases %}
-    <option value="{{ alias.id }}" {% if selected_alias_id == alias.id %}selected{% endif %}>{{ alias.name }}</option>
+  <form class="row" action="{{ url_for('routes_page') }}" method="get">
+    <label class="visually-hidden" for="route-alias">Alias</label>
+    <select id="route-alias" name="alias_id">
+      <option value="">All routes</option>
+      {% for alias in aliases %}
+      <option value="{{ alias.id }}" {% if selected_alias_id == alias.id %}selected{% endif %}>{{ alias.name }}</option>
+      {% endfor %}
+    </select>
+    <label class="visually-hidden" for="route-endpoint">Endpoint</label>
+    <select id="route-endpoint" name="endpoint">
+      <option value="">Both endpoints</option>
+      <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected alias</option>
+      <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected alias</option>
+    </select>
+    <button type="submit">Filter</button>
+    <a class="hint" href="{{ url_for('routes_page') }}">Clear</a>
+  </form>
+
+  {% if routes %}
+  <table>
+    <tr><th>Alias pair</th><th>All-time rides</th><th>First seen</th><th>Last seen</th><th>Status</th></tr>
+    {% for route in routes %}
+    <tr class="{% if route.struck %}struck{% endif %}">
+      <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
+      <td><span class="badge">{{ route.ride_count }}</span></td>
+      <td>{{ route.first_seen }}</td>
+      <td>{{ route.last_seen }}</td>
+      <td>
+        {% if route.struck %}
+        <span class="badge">Struck</span>
+        {% else %}
+        <span class="badge ok">Active</span>
+        {% endif %}
+      </td>
+    </tr>
     {% endfor %}
-  </select>
-  <select name="endpoint">
-    <option value="">Both endpoints</option>
-    <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected alias</option>
-    <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected alias</option>
-  </select>
-  <button type="submit">Filter</button>
-  <a href="{{ url_for('routes_page') }}">Clear</a>
-</form>
-
-{% if routes %}
-<table>
-  <tr><th>Alias pair</th><th>All-time rides</th><th>First seen</th><th>Last seen</th><th>Status</th></tr>
-  {% for route in routes %}
-  <tr class="{% if route.struck %}struck{% endif %}">
-    <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
-    <td>{{ route.ride_count }}</td>
-    <td>{{ route.first_seen }}</td>
-    <td>{{ route.last_seen }}</td>
-    <td>{% if route.struck %}Struck{% else %}Active{% endif %}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p>No routes yet. Import rides and map stations to aliases.</p>
-{% endif %}
+  </table>
+  {% else %}
+  <p class="hint">No routes yet. Import rides and map stations to aliases.</p>
+  {% endif %}
+</section>
 {% endblock %}

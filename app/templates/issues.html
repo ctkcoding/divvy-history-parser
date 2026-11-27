@@ -1,17 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Issues{% endblock %}
 {% block content %}
-<h1>Import issues</h1>
-<p>Error, collapsed, missing-field, and duplicate cards are quarantined here instead of becoming blank rides.</p>
+<section class="card">
+  <h2>Import issues</h2>
+  <p class="hint">Error, collapsed, missing-field, and duplicate cards are quarantined here instead of becoming blank rides.</p>
+</section>
 
 {% if issues %}
 {% for issue in issues %}
-<section>
+<section class="card">
   <h2>{{ issue.filename }} — {{ issue.error_reason }}</h2>
-  <p>Status: {{ issue.status }}
-    {% if issue.cleaned_ride_id %} (cleaned ride {{ issue.cleaned_ride_id }}){% endif %}
+  <p>
+    <span class="badge {% if issue.status == 'pending' %}warn{% elif issue.status == 'cleaned' %}ok{% endif %}">Status: {{ issue.status }}</span>
+    {% if issue.cleaned_ride_id %}<span class="hint">cleaned ride {{ issue.cleaned_ride_id }}</span>{% endif %}
   </p>
-  <table>
+
+  <table class="preview">
     <tr><th>Date</th><td>{{ issue.preview.date_raw or '' }}</td></tr>
     <tr><th>Start station</th><td>{{ issue.preview.start_station_raw or '' }}</td></tr>
     <tr><th>Start time</th><td>{{ issue.preview.start_time_raw or '' }}</td></tr>
@@ -21,24 +25,30 @@
     <tr><th>Price</th><td>{{ issue.preview.price_total_raw or '' }}</td></tr>
     <tr><th>Bike</th><td>{{ issue.preview.bike_id or '' }} / {{ issue.preview.bike_type or '' }}</td></tr>
   </table>
+
   <details>
     <summary>Raw card HTML snippet</summary>
     <pre>{{ issue.raw_html }}</pre>
   </details>
+
   {% if issue.status == 'pending' %}
-  <form action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
-    <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>Clean into ride</button>
-  </form>
+  <div class="actions">
+    <form class="inline" action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
+      <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>Clean into ride</button>
+    </form>
+    <form class="inline" action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
+      <button type="submit" class="danger">Discard</button>
+    </form>
+  </div>
   {% if 'Duplicate ride' in issue.error_reason %}
-  <p>Duplicate issues cannot be cleaned; discard them so route frequency stays correct.</p>
+  <p class="hint">Duplicate issues cannot be cleaned; discard them so route frequency stays correct.</p>
   {% endif %}
-  <form action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
-    <button type="submit">Discard</button>
-  </form>
   {% endif %}
 </section>
 {% endfor %}
 {% else %}
-<p>No quarantined issues.</p>
+<section class="card">
+  <p class="hint">No quarantined issues.</p>
+</section>
 {% endif %}
 {% endblock %}

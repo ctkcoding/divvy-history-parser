@@ -1,38 +1,43 @@
 {% extends "base.html" %}
 {% block title %}Upload{% endblock %}
 {% block content %}
-<h1>Upload ride history</h1>
-<p>Upload the full HTML file downloaded by the Page-HTML-Ripper extension.</p>
-<form action="{{ url_for('upload_page') }}" method="post" enctype="multipart/form-data">
-  <input type="file" name="file" accept=".html,.htm">
-  <button type="submit">Upload</button>
-</form>
-<p>Uploads are capped at 20 MB and validated for HTML containing Divvy ride cards.</p>
+<section class="card">
+  <h2>Upload ride history</h2>
+  <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension.</p>
+  <form class="row" action="{{ url_for('upload_page') }}" method="post" enctype="multipart/form-data">
+    <label class="pickbtn">Choose HTML file<input type="file" name="file" accept=".html,.htm"></label>
+    <button type="submit">Upload</button>
+  </form>
+  <p class="hint">Uploads are capped at 20 MB and validated for HTML containing Divvy ride cards.</p>
+</section>
 
-<h2>Recent imports</h2>
-{% if imports %}
-<table>
-  <tr>
-    <th>Filename</th><th>Imported at</th><th>Complete</th><th>Error</th>
-    <th>Collapsed</th><th>Duplicates</th><th>Markup signature</th>
-  </tr>
-  {% for import in imports %}
-  <tr>
-    <td>{{ import.filename }}</td>
-    <td>{{ import.imported_at }}</td>
-    <td>{{ import.complete_count }}</td>
-    <td>{{ import.error_count }}</td>
-    <td>{{ import.collapsed_count }}</td>
-    <td>{{ import.duplicate_count }}</td>
-    <td>{{ import.markup_signature }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p>No imports yet.</p>
-{% endif %}
+<section class="card">
+  <h2>Recent imports</h2>
+  {% if imports %}
+  <table>
+    <tr>
+      <th>Filename</th><th>Imported at</th><th>Complete</th><th>Error</th>
+      <th>Collapsed</th><th>Duplicates</th><th>Markup signature</th>
+    </tr>
+    {% for import in imports %}
+    <tr>
+      <td>{{ import.filename }}</td>
+      <td>{{ import.imported_at }}</td>
+      <td><span class="badge ok">{{ import.complete_count }}</span></td>
+      <td><span class="badge {% if import.error_count %}bad{% endif %}">{{ import.error_count }}</span></td>
+      <td><span class="badge {% if import.collapsed_count %}warn{% endif %}">{{ import.collapsed_count }}</span></td>
+      <td><span class="badge {% if import.duplicate_count %}warn{% endif %}">{{ import.duplicate_count }}</span></td>
+      <td>{{ import.markup_signature or '' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">No imports yet.</p>
+  {% endif %}
 
-<p>{{ pending_issues|length }} pending quarantined issues.
-  <a href="{{ url_for('issues_page') }}">Review issues</a>
-</p>
+  <p class="hint">
+    <span class="badge {% if pending_issues %}warn{% endif %}">{{ pending_issues|length }} pending</span>
+    quarantined issues. <a href="{{ url_for('issues_page') }}">Review issues</a>
+  </p>
+</section>
 {% endblock %}

@@ -2,26 +2,25 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Divvy History{% endblock %}</title>
-  <style>
-    body { font-family: Arial, sans-serif; margin: 0; padding: 20px; }
-    nav a { margin-right: 12px; }
-    table { border-collapse: collapse; width: 100%; margin: 10px 0; }
-    th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
-    .flash { padding: 8px; margin: 8px 0; background: #eef; border: 1px solid #99c; }
-    .error { background: #fee; border-color: #c99; }
-    .struck { color: #777; }
-  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-  <nav>
-    <a href="{{ url_for('index') }}">Upload</a>
-    <a href="{{ url_for('aliases_page') }}">Aliases</a>
-    <a href="{{ url_for('routes_page') }}">Routes</a>
-    <a href="{{ url_for('review_page') }}">Review</a>
-    <a href="{{ url_for('issues_page') }}">Issues</a>
-    <a href="{{ url_for('cost_page') }}">Cost</a>
-  </nav>
+  {% set ep = request.endpoint %}
+  <header>
+    <h1>Divvy History</h1>
+    <p class="sub">Local ride-history archive: import rides, map stations to aliases, and review routes.</p>
+    <nav class="tabs" aria-label="Pages">
+      <a class="tab {% if ep in ['index', 'upload_page'] %}active{% endif %}" href="{{ url_for('index') }}">Upload</a>
+      <a class="tab {% if ep in ['aliases_page', 'aliases_create', 'alias_rename', 'alias_delete', 'alias_assign'] %}active{% endif %}" href="{{ url_for('aliases_page') }}">Aliases</a>
+      <a class="tab {% if ep == 'routes_page' %}active{% endif %}" href="{{ url_for('routes_page') }}">Routes</a>
+      <a class="tab {% if ep in ['review_page', 'review_strike', 'review_undo'] %}active{% endif %}" href="{{ url_for('review_page') }}">Review</a>
+      <a class="tab {% if ep in ['issues_page', 'issue_clean', 'issue_discard'] %}active{% endif %}" href="{{ url_for('issues_page') }}">Issues</a>
+      <a class="tab {% if ep == 'cost_page' %}active{% endif %}" href="{{ url_for('cost_page') }}">Cost</a>
+    </nav>
+  </header>
+
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
       {% for category, message in messages %}
@@ -29,6 +28,11 @@
       {% endfor %}
     {% endif %}
   {% endwith %}
-  {% block content %}{% endblock %}
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="hint">Data stays local in app/data/divvy.db.</footer>
 </body>
 </html>

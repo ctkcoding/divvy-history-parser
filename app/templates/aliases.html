@@ -1,66 +1,84 @@
 {% extends "base.html" %}
 {% block title %}Aliases{% endblock %}
 {% block content %}
-<h1>Station aliases</h1>
-<p>Each raw station belongs to exactly one alias. An alias may contain multiple stations.</p>
+<section class="card">
+  <h2>Create alias</h2>
+  <p class="hint">Each raw station belongs to exactly one alias. An alias may contain multiple stations.</p>
+  <form class="row" action="{{ url_for('aliases_create') }}" method="post">
+    <label class="visually-hidden" for="alias-name">Alias name</label>
+    <input id="alias-name" class="input-wide" type="text" name="name" placeholder="home, work, beach...">
+    <button type="submit">Create alias</button>
+  </form>
+</section>
 
-<h2>Create alias</h2>
-<form action="{{ url_for('aliases_create') }}" method="post">
-  <input type="text" name="name" placeholder="home, work, beach...">
-  <button type="submit">Create alias</button>
-</form>
+{% set mapped = namespace(total=0) %}
+{% for alias in aliases %}
+  {% set mapped.total = mapped.total + alias.stations|length %}
+{% endfor %}
+<details class="collapsible">
+  <summary>Existing aliases ({{ aliases|length }}){% if aliases %} <span class="meta">· {{ mapped.total }} stations mapped</span>{% endif %}</summary>
+  {% if aliases %}
+  <table>
+    <tr><th>Name</th><th>Stations</th><th>Actions</th></tr>
+    {% for alias in aliases %}
+    <tr>
+      <td>{{ alias.name }}</td>
+      <td>
+        {% if alias.stations %}
+          {% for station in alias.stations %}<span class="chip">{{ station }}</span>{% endfor %}
+        {% else %}
+          <span class="hint">No stations mapped</span>
+        {% endif %}
+      </td>
+      <td>
+        <form class="inline" action="{{ url_for('alias_rename', alias_id=alias.id) }}" method="post">
+          <label class="visually-hidden" for="rename-{{ alias.id }}">Alias name</label>
+          <input id="rename-{{ alias.id }}" type="text" name="name" value="{{ alias.name }}">
+          <button type="submit">Rename</button>
+        </form>
+        <form class="inline" action="{{ url_for('alias_delete', alias_id=alias.id) }}" method="post">
+          <button type="submit" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">No aliases yet.</p>
+  {% endif %}
+</details>
 
-<h2>Aliases</h2>
-{% if aliases %}
-<table>
-  <tr><th>Name</th><th>Stations</th><th>Actions</th></tr>
-  {% for alias in aliases %}
-  <tr>
-    <td>{{ alias.name }}</td>
-    <td>{{ alias.stations|join(', ') }}</td>
-    <td>
-      <form action="{{ url_for('alias_rename', alias_id=alias.id) }}" method="post">
-        <input type="text" name="name" value="{{ alias.name }}">
-        <button type="submit">Rename</button>
-      </form>
-      <form action="{{ url_for('alias_delete', alias_id=alias.id) }}" method="post">
-        <button type="submit">Delete</button>
-      </form>
-    </td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p>No aliases yet.</p>
-{% endif %}
-
-<h2>Unmapped stations</h2>
-{% if unmapped %}
-<table>
-  <tr><th>Station</th><th>Ride appearances</th><th>Map to alias</th></tr>
-  {% for station in unmapped %}
-  <tr>
-    <td>{{ station.station_raw }}</td>
-    <td>{{ station.ride_count }}</td>
-    <td>
-      {% if aliases %}
-      <form action="{{ url_for('alias_assign') }}" method="post">
-        <input type="hidden" name="station_raw" value="{{ station.station_raw }}">
-        <select name="alias_id">
-          {% for alias in aliases %}
-          <option value="{{ alias.id }}">{{ alias.name }}</option>
-          {% endfor %}
-        </select>
-        <button type="submit">Map</button>
-      </form>
-      {% else %}
-      <span>Create an alias first.</span>
-      {% endif %}
-    </td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p>All stations are mapped.</p>
-{% endif %}
+<section class="card">
+  <h2>Unmapped stations</h2>
+  <p class="hint">Raw station names from ride start/end locations that are not yet assigned to an alias.</p>
+  {% if unmapped %}
+  <table>
+    <tr><th>Station</th><th>Ride appearances</th><th>Map to alias</th></tr>
+    {% for station in unmapped %}
+    <tr>
+      <td>{{ station.station_raw }}</td>
+      <td><span class="badge">{{ station.ride_count }}</span></td>
+      <td>
+        {% if aliases %}
+        <form class="inline" action="{{ url_for('alias_assign') }}" method="post">
+          <input type="hidden" name="station_raw" value="{{ station.station_raw }}">
+          <label class="visually-hidden" for="assign-{{ loop.index }}">Alias</label>
+          <select id="assign-{{ loop.index }}" name="alias_id">
+            {% for alias in aliases %}
+            <option value="{{ alias.id }}">{{ alias.name }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit">Map</button>
+        </form>
+        {% else %}
+        <span class="hint">Create an alias first.</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">All stations are mapped.</p>
+  {% endif %}
+</section>
 {% endblock %}

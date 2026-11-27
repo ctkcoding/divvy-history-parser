@@ -1,0 +1,219 @@
+/* Shared styles for the local Divvy history app — plain CSS, no frameworks.
+   Palette and layout echo the Amtrak admin console: centered, card-based,
+   system-ui typography, muted hints, and danger styling for destructive actions. */
+:root {
+  --fg: #1c1e21;
+  --muted: #6b7280;
+  --ok: #147d3c;
+  --bad: #b42318;
+  --warn: #92620a;
+  --line: #d7dadf;
+  --bg: #f7f8fa;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0 auto;
+  padding: 1rem 1.25rem 3rem;
+  max-width: 62rem;
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+header h1 { font-size: 1.5rem; margin: .25rem 0 0; }
+header .sub { color: var(--muted); margin: .3rem 0 .8rem; }
+
+h1 { font-size: 1.5rem; margin: .25rem 0 .5rem; }
+h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+h3 { font-size: .95rem; margin: 1rem 0 .2rem; }
+
+.hint { color: var(--muted); }
+.hint a { color: #2f5d9a; }
+p.hint { margin: .35rem 0; }
+
+footer {
+  margin-top: 2rem;
+  border-top: 1px solid var(--line);
+  padding-top: .75rem;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+a { color: #2f5d9a; text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* page navigation rendered as tabs */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin: 1rem 0;
+}
+.tab {
+  padding: .45rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #e3e8ef;
+  color: var(--fg);
+  text-decoration: none;
+}
+.tab:hover { background: #dde2e9; text-decoration: none; }
+.tab.active { background: #fff; font-weight: 600; }
+
+/* cards */
+section,
+details.collapsible {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: .9rem 1rem 1rem;
+  margin: .9rem 0;
+}
+
+.collapsible summary { cursor: pointer; font-weight: 600; }
+.collapsible summary .meta { color: var(--muted); font-weight: 400; }
+
+/* inline control rows */
+.row {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  margin: .35rem 0;
+}
+
+.input-wide { flex: 1 1 18rem; }
+
+/* form controls */
+input[type="text"], input[type="password"], input[type="number"],
+input[type="date"], input[type="time"], select, textarea {
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  background: #fff;
+  color: var(--fg);
+}
+textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
+
+button {
+  font: inherit;
+  padding: .45rem .9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #eef1f5;
+  color: var(--fg);
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: #e3e8ef; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+button.danger:hover:not(:disabled) { background: #8f1d13; }
+
+/* file picker styled as a dashed button */
+.pickbtn {
+  display: inline-flex;
+  align-items: center;
+  padding: .45rem .9rem;
+  border: 1px dashed #9aa1ab;
+  border-radius: 6px;
+  background: #fbfcfe;
+  cursor: pointer;
+}
+.pickbtn input[type="file"] { display: none; }
+
+/* inline forms inside table cells */
+form.inline { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+td input[type="text"], td select, td button { padding: .25rem .5rem; font-size: .9rem; }
+
+/* flash messages */
+.flash {
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: .6rem .8rem;
+  margin: .5rem 0;
+  background: #fbfcfe;
+}
+.flash.message { border-left-color: var(--ok); background: #f0f8f4; }
+.flash.error { border-left-color: var(--bad); background: #fdf3f2; }
+
+/* tables */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: .6rem;
+  background: #fff;
+}
+th, td {
+  text-align: left;
+  border: 1px solid var(--line);
+  padding: .35rem .6rem;
+  vertical-align: top;
+}
+th { background: #eef1f5; font-weight: 600; }
+tr.struck td { color: var(--muted); }
+table.preview th { width: 12rem; }
+
+/* status pills and station chips */
+.badge {
+  display: inline-block;
+  padding: .1rem .5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #eef1f5;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 600;
+}
+.badge.ok { background: #eaf6ef; color: var(--ok); border-color: #bfe3cd; }
+.badge.bad { background: #fdf3f2; color: var(--bad); border-color: #f0c4bd; }
+.badge.warn { background: #fbf4e7; color: var(--warn); border-color: #e6d2a9; }
+
+.chip {
+  display: inline-block;
+  padding: .15rem .55rem;
+  margin: .1rem .2rem .1rem 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #eef1f5;
+  font-size: .85rem;
+}
+
+/* report blocks, raw HTML snippets, and action rows */
+.report {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: .6rem .8rem;
+  background: #fbfcfe;
+  margin-top: .5rem;
+}
+details > summary { cursor: pointer; font-weight: 600; }
+pre {
+  max-height: 20rem;
+  overflow: auto;
+  margin-top: .5rem;
+  padding: .6rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fbfcfe;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .8rem;
+  white-space: pre-wrap;
+}
+.actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+
+/* accessible hidden labels */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
