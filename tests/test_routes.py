@@ -54,6 +54,46 @@ def test_endpoint_filter_excludes_routes_without_that_direction(memory_db):
     assert len(get_routes(memory_db, endpoint_alias_id=home, endpoint="end")) == 1
 
 
+def test_both_endpoint_filter_returns_routes_touching_alias(memory_db):
+    home, work = setup_aliases(memory_db, "routes.html")
+    home_both = get_routes(memory_db, endpoint_alias_id=home, endpoint="both")
+    work_both = get_routes(memory_db, endpoint_alias_id=work, endpoint="both")
+    assert len(home_both) == 2
+    assert len(work_both) == 1
+
+
+def test_both_endpoint_filter_includes_one_direction_routes(memory_db):
+    home, _ = setup_aliases(memory_db, "one_direction.html")
+    both_routes = get_routes(memory_db, endpoint_alias_id=home, endpoint="both")
+    assert len(both_routes) == 1
+    assert both_routes[0]["start_count"] == 0
+    assert both_routes[0]["end_count"] == 1
+
+
+def test_endpoint_filter_rows_include_direction_counts(memory_db):
+    home, _ = setup_aliases(memory_db, "routes.html")
+    start_routes = get_routes(memory_db, endpoint_alias_id=home, endpoint="start")
+    end_routes = get_routes(memory_db, endpoint_alias_id=home, endpoint="end")
+
+    home_work_start = next(
+        route
+        for route in start_routes
+        if route["alias_a_name"] == "home" and route["alias_b_name"] == "work"
+    )
+    assert home_work_start["ride_count"] == 2
+    assert home_work_start["start_count"] == 1
+    assert home_work_start["end_count"] == 1
+
+    home_home_end = next(
+        route
+        for route in end_routes
+        if route["alias_a_name"] == "home" and route["alias_b_name"] == "home"
+    )
+    assert home_home_end["ride_count"] == 1
+    assert home_home_end["start_count"] == 1
+    assert home_home_end["end_count"] == 1
+
+
 def test_duplicates_do_not_inflate_route_frequency(memory_db):
     home, work = setup_aliases(memory_db, "duplicate.html")
     routes = get_routes(memory_db)

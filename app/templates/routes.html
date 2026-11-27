@@ -3,7 +3,8 @@
 {% block content %}
 <section class="card">
   <h2>Routes</h2>
-  <p class="hint">Routes are unordered alias pairs; frequency combines both directions.</p>
+  <p class="hint">Routes are unordered alias pairs; all-time frequency combines both directions.</p>
+  <p class="hint">Endpoint filters require a selected alias. “Both endpoints” shows routes where the alias is at either start or end.</p>
 
   <form class="row" action="{{ url_for('routes_page') }}" method="get">
     <label class="visually-hidden" for="route-alias">Alias</label>
@@ -15,7 +16,7 @@
     </select>
     <label class="visually-hidden" for="route-endpoint">Endpoint</label>
     <select id="route-endpoint" name="endpoint">
-      <option value="">Both endpoints</option>
+      <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
       <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected alias</option>
       <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected alias</option>
     </select>
@@ -25,11 +26,28 @@
 
   {% if routes %}
   <table>
-    <tr><th>Alias pair</th><th>All-time rides</th><th>First seen</th><th>Last seen</th><th>Status</th></tr>
+    <tr>
+      <th>Alias pair</th>
+      <th>All-time rides</th>
+      {% if selected_alias_id and selected_endpoint %}<th>Endpoint rides</th>{% endif %}
+      <th>First seen</th><th>Last seen</th><th>Status</th>
+    </tr>
     {% for route in routes %}
     <tr class="{% if route.struck %}struck{% endif %}">
       <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
       <td><span class="badge">{{ route.ride_count }}</span></td>
+      {% if selected_alias_id and selected_endpoint %}
+      <td>
+        {% if selected_endpoint == 'start' %}
+        <span class="badge">{{ route.start_count }} starts</span>
+        {% elif selected_endpoint == 'end' %}
+        <span class="badge">{{ route.end_count }} ends</span>
+        {% else %}
+        <span class="badge">{{ route.start_count }} starts</span> /
+        <span class="badge">{{ route.end_count }} ends</span>
+        {% endif %}
+      </td>
+      {% endif %}
       <td>{{ route.first_seen }}</td>
       <td>{{ route.last_seen }}</td>
       <td>

@@ -68,6 +68,18 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"work" in routes_response.data
     assert b"1" in routes_response.data
 
+    filtered_response = server_client.get(
+        "/routes?alias_id=%d&endpoint=both" % home_id
+    )
+    assert filtered_response.status_code == 200
+    assert b"Endpoint rides" in filtered_response.data
+    assert b"1 starts" in filtered_response.data
+    assert b"0 ends" in filtered_response.data
+
+    alias_only_response = server_client.get("/routes?alias_id=%d" % home_id)
+    assert alias_only_response.status_code == 200
+    assert b"Endpoint rides" in alias_only_response.data
+
     conn = db.connect(server.DB_PATH)
     route_id = conn.execute("SELECT id FROM routes").fetchone()[0]
     conn.close()

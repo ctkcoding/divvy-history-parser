@@ -73,33 +73,47 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
             )
 
 
-def endpoint_pairs(conn: sqlite3.Connection, alias_id: int, endpoint: str) -> set[tuple[int, int]]:
-    if endpoint not in {"start", "end"}:
-        raise ValueError("endpoint must be 'start' or 'end'")
-    if endpoint == "start":
-        condition = "sa.alias_id = ?"
-    else:
-        condition = "ea.alias_id = ?"
+def endpoint_counts(conn: sqlite3.Connection, alias_id: int) -> dict[tuple[int, int], dict[str, int]]:
+    """Per-route direction counts for a selected alias.
 
+    ``start_count`` counts rides on the route that start at the alias and
+    ``end_count`` counts rides that end there. Self routes count each ride at
+    both endpoints, so their start and end counts equal the combined total.
+    """
     rows = conn.execute(
-        f"""
-        SELECT sa.alias_id AS start_alias_id, ea.alias_id AS end_alias_id
+        """
+        SELECT MIN(sa.alias_id, ea.alias_id) AS alias_a_id,
+               MAX(sa.alias_id, ea.alias_id) AS alias_b_id,
+               SUM(CASE WHEN sa.alias_id = ? THEN 1 ELSE 0 END) AS start_count,
+               SUM(CASE WHEN ea.alias_id = ? THEN 1 ELSE 0 END) AS end_count
         FROM rides r
         JOIN alias_stations sa ON sa.station_raw = r.start_station_raw
         JOIN alias_stations ea ON ea.station_raw = r.end_station_raw
-        WHERE {condition}
+        WHERE sa.alias_id = ? OR ea.alias_id = ?
+        GROUP BY MIN(sa.alias_id, ea.alias_id), MAX(sa.alias_id, ea.alias_id)
         """,
-        (alias_id,),
+        (alias_id, alias_id, alias_id, alias_id),
     ).fetchall()
-    return {canonical_pair(row["start_alias_id"], row["end_alias_id"]) for row in rows}
+    return {
+        (row["alias_a_id"], row["alias_b_id"]): {
+            "start_count": row["start_count"],
+            "end_count": row["end_count"],
+        }
+        for row in rows
+    }
 
 
 def get_routes(
     conn: sqlite3.Connection,
     endpoint_alias_id: int | None = None,
     endpoint: str | None = None,
-) -> list[sqlite3.Row]:
-    """Routes sorted by all-time frequency, with optional start/end endpoint filter."""
+) -> list[sqlite3.Row | dict[str, object]]:
+    """Routes sorted by all-time frequency, with optional endpoint filter.
+
+    ``endpoint`` accepts ``start``, ``end``, or ``both``. ``both`` returns routes
+    touching the alias at either start or end. Filtered rows include
+    ``start_count`` and ``end_count`` alongside the combined ``ride_count``.
+    """
     rows = conn.execute(
         """
         SELECT rt.id, rt.alias_a_id, rt.alias_b_id, rt.ride_count,
@@ -115,8 +129,28 @@ def get_routes(
     ).fetchall()
 
     if endpoint_alias_id is not None and endpoint is not None:
-        allowed = endpoint_pairs(conn, endpoint_alias_id, endpoint)
-        rows = [row for row in rows if (row["alias_a_id"], row["alias_b_id"]) in allowed]
+        if endpoint not in {"start", "end", "both"}:
+            raise ValueError("endpoint must be 'start', 'end', or 'both'")
+        counts = endpoint_counts(conn, endpoint_alias_id)
+        if endpoint == "start":
+            allowed = {pair for pair, data in counts.items() if data["start_count"] > 0}
+        elif endpoint == "end":
+            allowed = {pair for pair, data in counts.items() if data["end_count"] > 0}
+        else:
+            allowed = {
+                pair
+                for pair, data in counts.items()
+                if data["start_count"] > 0 or data["end_count"] > 0
+            }
+        filtered = []
+        for row in rows:
+            pair = (row["alias_a_id"], row["alias_b_id"])
+            if pair in allowed:
+                enriched = dict(row)
+                enriched["start_count"] = counts[pair]["start_count"]
+                enriched["end_count"] = counts[pair]["end_count"]
+                filtered.append(enriched)
+        rows = filtered
     return rows
 
 

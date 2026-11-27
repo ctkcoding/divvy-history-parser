@@ -190,8 +190,10 @@ def routes_page():
     try:
         alias_id = request.args.get("alias_id", type=int)
         endpoint = request.args.get("endpoint")
-        if endpoint not in {"start", "end"}:
+        if alias_id is None:
             endpoint = None
+        elif endpoint not in {"start", "end", "both"}:
+            endpoint = "both"
         routes = get_routes(conn, endpoint_alias_id=alias_id, endpoint=endpoint)
         aliases = list_aliases(conn)
         return render_template(

@@ -32,7 +32,7 @@
 - Complete rides are normalized into SQLite; error, collapsed, missing-start/end, and duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - Issues can be cleaned into a ride with a `cleaned` flag or discarded while retaining the issue record. Duplicate issues cannot be cleaned.
 - Aliases support multiple stations per name; `alias_stations.station_raw` is unique so each station belongs to exactly one alias.
-- Routes are canonical unordered alias pairs (smaller alias ID first), frequency combines both directions, and endpoint filters use actual ride direction. Route decisions persist strikes/undo and struck routes are excluded from future-needs/cost views only.
+- Routes are canonical unordered alias pairs (smaller alias ID first), frequency combines both directions, and endpoint filters use actual ride direction (`start`, `end`, or `both` as the union of routes touching the alias at either endpoint); filtered views show direction-specific counts alongside combined frequency. Route decisions persist strikes/undo and struck routes are excluded from future-needs/cost views only.
 - Date/time remain raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling.
 - Cost is a stub (“Under construction”) with no rate inputs, formulas, or assumptions.
 
