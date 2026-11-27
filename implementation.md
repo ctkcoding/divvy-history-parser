@@ -10,7 +10,9 @@
 - `README.md` — current usage and TODOs.
 - `parser/divvy.py` — current CLI parser.
 - `web-extension/manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`, `README.md`.
-- `data/single.html`, `data/double.html`, `data/24_hist.html` — local sample captures (gitignored).
+- `data/2026/Ride history _ Divvy-1735000000000.html` — current valid, up-to-date full-page capture from the extension after Rip All Rides (gitignored).
+- `data/2026/divvy_rip_20240115.html` — point-in-time snapshot of the Divvy page when the extension was built: first two rides expanded, remaining collapsed, Show More button present (gitignored).
+- `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html` — older local sample captures (gitignored).
 - `.gitignore`, `parser/venv/pyvenv.cfg`.
 
 ## What exists today
@@ -49,9 +51,11 @@
 - Per specs and user decisions, full-page extension HTML is accepted, and the legacy CLI/CSV workflow is dropped.
 
 ### Sample data (local, gitignored)
-- `data/single.html`: one complete, expanded ride.
-- `data/double.html`: two complete, expanded rides.
-- `data/24_hist.html`: 930 ride cards, of which:
+- `data/2026/Ride history _ Divvy-1735000000000.html`: current valid, up-to-date full-page capture from the extension after Rip All Rides; use as the primary current input.
+- `data/2026/divvy_rip_20240115.html`: point-in-time snapshot of the Divvy page when the extension was built; first two rides expanded, remaining collapsed, Show More button present. Use for regression/quarantine checks.
+- `data/2025/single.html`: one complete, expanded ride.
+- `data/2025/double.html`: two complete, expanded rides.
+- `data/2025/24_hist.html`: 930 ride cards, of which:
   - 901 have complete expanded details (`DATA_TESTID_RIDE_DETAILS_INFO`).
   - 20 show `DATA_TESTID_RIDE_DETAILS_ERROR` ("Something went wrong, please try again later.").
   - 9 have no details container (collapsed / not expanded).
@@ -60,7 +64,7 @@
   - Duration (`Duration: 7 min`).
   - Bike ID (`75520`, `463-6007`) and bike type from image `src` (`divvy_bike_classic_v2`, `divvy_bike_cosmo`).
   - `DATA_TESTID_RIDE_DETAILS_ERROR` and collapsed state (`aria-label="Expand for more details"` / chevron-right).
-- `data/double.json` is exploratory `html-to-json` output; it is not consumed by the parser.
+- `data/2025/double.json` is exploratory `html-to-json` output; it is not consumed by the parser.
 
 ### Environment
 - `parser/venv` exists with bs4, pandas, numpy, html-to-json, lxml, etc.
@@ -176,7 +180,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
 - If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
 - Keep injected-function browser API usage consistent when editing `background.js`.
-- Use the committed latest capture `divvy_rip_20240115.html` as the current reference: first two rides expanded, remaining rides collapsed. It will exercise app-side quarantine handling later.
+- Use `data/2026/divvy_rip_20240115.html` as the point-in-time snapshot reference: first two rides expanded, remaining rides collapsed, Show More button present. It will exercise app-side quarantine handling. For current valid data, use `data/2026/Ride history _ Divvy-1735000000000.html`.
 
 **Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Rip All Rides runs Load All Rides → Ride Details → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
@@ -205,10 +209,11 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Missing expected structures produce a structured parse error, not a crash.
 
 **Verification**:
-- `data/single.html` → 1 complete ride.
-- `data/double.html` → 2 complete rides.
-- `data/24_hist.html` → cards: complete, error, and collapsed/no-details.
-- `divvy_rip_20240115.html` → latest capture with the first two rides expanded and the rest collapsed; confirm collapsed cards are classified/quarantined rather than parsed as complete rides.
+- `data/2026/Ride history _ Divvy-1735000000000.html` → current valid, up-to-date full-page capture; validate parser selectors and normalized fields against this markup.
+- `data/2025/single.html` → 1 complete ride.
+- `data/2025/double.html` → 2 complete rides.
+- `data/2025/24_hist.html` → cards: complete, error, and collapsed/no-details.
+- `data/2026/divvy_rip_20240115.html` → point-in-time snapshot with the first two rides expanded and the rest collapsed; confirm collapsed cards are classified/quarantined rather than parsed as complete rides.
 - Confirm the legacy CLI/CSV path is retired and parser tests target the module.
 
 ### Phase 4 — Cleaning, normalization, and quarantine workflow
@@ -234,7 +239,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Store raw station strings separately from alias assignments so aliases can change later without corrupting source data.
 - Do not implement CSV export; DB is canonical storage.
 
-**Verification**: Upload `data/24_hist.html` and `divvy_rip_20240115.html` through the app; confirm complete rides imported, error/collapsed cards recorded as issues, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
+**Verification**: Upload `data/2026/Ride history _ Divvy-1735000000000.html`, `data/2025/24_hist.html`, and `data/2026/divvy_rip_20240115.html` through the app; confirm complete rides imported, error/collapsed cards recorded as issues, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
 
 ### Phase 6 — Station alias management
 - Build alias CRUD UI: create/edit custom names.
