@@ -163,6 +163,59 @@ def test_alias_reassign_and_unassign_via_server(server_client):
     assert b"Test Rd &amp; Demo Blvd" in aliases_response.data
 
 
+def test_alias_pickers_are_filterable_comboboxes(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    aliases_response = server_client.get("/aliases")
+    assert aliases_response.status_code == 200
+    assert b'class="alias-combobox"' in aliases_response.data
+    assert b'data-alias-required="true"' in aliases_response.data
+    assert f'data-alias-id="{home_id}"'.encode() in aliases_response.data
+    assert f'data-alias-id="{work_id}"'.encode() in aliases_response.data
+    assert b'name="alias_id"' in aliases_response.data
+    assert b"<select" not in aliases_response.data
+
+    routes_response = server_client.get("/routes")
+    assert routes_response.status_code == 200
+    assert b'class="alias-combobox"' in routes_response.data
+    assert b'data-empty-means-all="true"' in routes_response.data
+    assert f'data-alias-id="{home_id}"'.encode() in routes_response.data
+    assert f'data-alias-id="{work_id}"'.encode() in routes_response.data
+    assert b'id="route-alias"' in routes_response.data
+    assert b'<select id="route-alias"' not in routes_response.data
+    assert b'<select id="route-endpoint"' in routes_response.data
+
+    filtered_response = server_client.get("/routes?alias_id=%d" % home_id)
+    assert filtered_response.status_code == 200
+    assert b'value="home"' in filtered_response.data
+    assert f'value="{home_id}"'.encode() in filtered_response.data
+
+
+def test_alias_assign_without_alias_id_is_rejected(server_client):
+    upload(server_client, "routes.html")
+    response = server_client.post(
+        "/aliases/assign",
+        data={"station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    assert b"Choose an alias before submitting." in response.data
+
+    conn = db.connect(server.DB_PATH)
+    mapped = conn.execute(
+        "SELECT COUNT(*) FROM alias_stations WHERE station_raw = ?",
+        ("Example Ave & Sample St",),
+    ).fetchone()[0]
+    conn.close()
+    assert mapped == 0
+
+
 def test_upload_validation_and_duplicate_reimport(server_client):
     upload(server_client, "complete.html")
     duplicate_response = upload(server_client, "complete.html")

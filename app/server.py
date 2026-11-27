@@ -157,12 +157,15 @@ def alias_assign():
     try:
         alias_id = request.form.get("alias_id", type=int)
         station_raw = request.form.get("station_raw", "")
-        try:
-            assign_station(conn, alias_id, station_raw)
-            conn.commit()
-            flash(f"Mapped '{station_raw.strip()}' to the selected alias.", "message")
-        except ValueError as exc:
-            flash(str(exc), "error")
+        if alias_id is None:
+            flash("Choose an alias before submitting.", "error")
+        else:
+            try:
+                assign_station(conn, alias_id, station_raw)
+                conn.commit()
+                flash(f"Mapped '{station_raw.strip()}' to the selected alias.", "message")
+            except ValueError as exc:
+                flash(str(exc), "error")
     finally:
         conn.close()
     return redirect(url_for("aliases_page"))
@@ -174,12 +177,15 @@ def alias_reassign():
     try:
         alias_id = request.form.get("alias_id", type=int)
         station_raw = request.form.get("station_raw", "")
-        try:
-            assign_station(conn, alias_id, station_raw)
-            conn.commit()
-            flash(f"Reassigned '{station_raw.strip()}' to the selected alias.", "message")
-        except ValueError as exc:
-            flash(str(exc), "error")
+        if alias_id is None:
+            flash("Choose an alias before submitting.", "error")
+        else:
+            try:
+                assign_station(conn, alias_id, station_raw)
+                conn.commit()
+                flash(f"Reassigned '{station_raw.strip()}' to the selected alias.", "message")
+            except ValueError as exc:
+                flash(str(exc), "error")
     finally:
         conn.close()
     return redirect(url_for("aliases_page"))

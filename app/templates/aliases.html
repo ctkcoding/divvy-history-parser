@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_alias_picker.html" as alias_picker %}
 {% block title %}Aliases{% endblock %}
 {% block content %}
 <section class="card">
@@ -29,16 +30,9 @@
           <div class="station-row">
             <span class="chip">{{ station }}</span>
             {% if aliases|length > 1 %}
-            <form class="inline" action="{{ url_for('alias_reassign') }}" method="post">
+            <form class="inline alias-map-form" action="{{ url_for('alias_reassign') }}" method="post">
               <input type="hidden" name="station_raw" value="{{ station }}">
-              <label class="visually-hidden" for="reassign-{{ alias.id }}-{{ loop.index }}">New alias</label>
-              <select id="reassign-{{ alias.id }}-{{ loop.index }}" name="alias_id">
-                {% for target in aliases %}
-                  {% if target.id != alias.id %}
-                  <option value="{{ target.id }}">{{ target.name }}</option>
-                  {% endif %}
-                {% endfor %}
-              </select>
+              {{ alias_picker.alias_picker("reassign-" ~ alias.id ~ "-" ~ loop.index, aliases, "Type to filter aliases", required=True, exclude_id=alias.id) }}
               <button type="submit">Reassign</button>
             </form>
             {% endif %}
@@ -82,14 +76,9 @@
       <td><span class="badge">{{ station.ride_count }}</span></td>
       <td>
         {% if aliases %}
-        <form class="inline" action="{{ url_for('alias_assign') }}" method="post">
+        <form class="inline alias-map-form" action="{{ url_for('alias_assign') }}" method="post">
           <input type="hidden" name="station_raw" value="{{ station.station_raw }}">
-          <label class="visually-hidden" for="assign-{{ loop.index }}">Alias</label>
-          <select id="assign-{{ loop.index }}" name="alias_id">
-            {% for alias in aliases %}
-            <option value="{{ alias.id }}">{{ alias.name }}</option>
-            {% endfor %}
-          </select>
+          {{ alias_picker.alias_picker("assign-" ~ loop.index, aliases, "Type to filter aliases", required=True) }}
           <button type="submit">Map</button>
         </form>
         {% else %}
@@ -103,4 +92,8 @@
   <p class="hint">All stations are mapped.</p>
   {% endif %}
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
 {% endblock %}

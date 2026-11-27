@@ -1,0 +1,22 @@
+{# Shared type-to-filter alias combobox markup. #}
+{% macro alias_picker(input_id, options, placeholder, required=False, empty_means_all=False, selected_id=None, selected_name=None, exclude_id=None) %}
+<div class="alias-combobox"
+     data-alias-required="{{ 'true' if required else 'false' }}"
+     data-empty-means-all="{{ 'true' if empty_means_all else 'false' }}">
+  <label class="visually-hidden" for="{{ input_id }}">Alias</label>
+  <input id="{{ input_id }}" class="alias-input" type="text" autocomplete="off"
+         placeholder="{{ placeholder }}"
+         role="combobox" aria-autocomplete="list" aria-expanded="false"
+         aria-controls="{{ input_id }}-options"
+         value="{{ selected_name or '' }}">
+  <ul id="{{ input_id }}-options" class="alias-options" role="listbox" hidden>
+    {% for alias in options %}
+      {% if exclude_id is none or alias.id != exclude_id %}
+      <li id="{{ input_id }}-option-{{ alias.id }}" class="alias-option"
+          role="option" data-alias-id="{{ alias.id }}">{{ alias.name }}</li>
+      {% endif %}
+    {% endfor %}
+  </ul>
+</div>
+<input type="hidden" name="alias_id" value="{{ selected_id if selected_id is not none else '' }}">
+{% endmacro %}

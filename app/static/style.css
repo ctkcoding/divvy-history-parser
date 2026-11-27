@@ -191,6 +191,41 @@ table.preview th { width: 12rem; }
   margin: .15rem 0;
 }
 
+/* type-to-filter alias combobox */
+.alias-combobox {
+  position: relative;
+  flex: 1 1 10rem;
+}
+.alias-input { width: 100%; }
+.alias-options {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  margin: 0;
+  padding: .15rem 0;
+  list-style: none;
+  max-height: 12rem;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .08);
+}
+.alias-option {
+  padding: .25rem .5rem;
+  font-size: .9rem;
+  cursor: pointer;
+}
+.alias-option:hover,
+.alias-option.highlighted { background: #eef1f5; }
+.alias-empty {
+  padding: .25rem .5rem;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
 /* report blocks, raw HTML snippets, and action rows */
 .report {
   border: 1px solid var(--line);

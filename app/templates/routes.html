@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_alias_picker.html" as alias_picker %}
 {% block title %}Routes{% endblock %}
 {% block content %}
 <section class="card">
@@ -7,14 +8,15 @@
   <p class="hint">Endpoint filters require a selected alias. “Both endpoints” shows routes where the alias is at either start or end.</p>
   <p class="hint">First/last seen come from ride start times in Chicago local time; no UTC conversion.</p>
 
-  <form class="row" action="{{ url_for('routes_page') }}" method="get">
-    <label class="visually-hidden" for="route-alias">Alias</label>
-    <select id="route-alias" name="alias_id">
-      <option value="">All routes</option>
-      {% for alias in aliases %}
-      <option value="{{ alias.id }}" {% if selected_alias_id == alias.id %}selected{% endif %}>{{ alias.name }}</option>
-      {% endfor %}
-    </select>
+  {% set selected_alias = namespace(name='') %}
+  {% for alias in aliases %}
+    {% if alias.id == selected_alias_id %}
+      {% set selected_alias.name = alias.name %}
+    {% endif %}
+  {% endfor %}
+
+  <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
+    {{ alias_picker.alias_picker("route-alias", aliases, "All routes — type to filter aliases", empty_means_all=True, selected_id=selected_alias_id, selected_name=selected_alias.name) }}
     <label class="visually-hidden" for="route-endpoint">Endpoint</label>
     <select id="route-endpoint" name="endpoint">
       <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
@@ -65,4 +67,8 @@
   <p class="hint">No routes yet. Import rides and map stations to aliases.</p>
   {% endif %}
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
 {% endblock %}
