@@ -170,7 +170,17 @@ SQLite tables (names illustrative):
 ### Phase 0 — Completed: decisions confirmed
 All open questions were resolved during planning (see Confirmed decisions). This phase requires no implementation work; proceed to Phase 1.
 
-### Phase 1 — App skeleton and dependencies
+### Phase 1 — Extension capture (keep the HTML ripper)
+- Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
+- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML. Recommended manual sequence: Show More → Ride Overview → Rip Page.
+- Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
+- If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
+- Keep injected-function browser API usage consistent when editing `background.js`.
+- Use the committed latest capture `divvy_rip_20240115.html` as the current reference: first two rides expanded, remaining rides collapsed. It will exercise app-side quarantine handling later.
+
+**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm expandable cards are expanded and the full HTML downloads. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
+
+### Phase 2 — App skeleton and dependencies
 - Create the `app/` package and templates.
 - Add `requirements.txt` with Flask and pytest (plus parser dependencies if they are not already in the venv).
 - Install with `parser/venv/bin/python -m pip install flask pytest` (do **not** use the broken `parser/venv/bin/pip`).
@@ -179,7 +189,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: import Flask, start a minimal server, confirm DB path is gitignored.
 
-### Phase 2 — Refactor parser into a reusable module
+### Phase 3 — Refactor parser into a reusable module
 - Move parsing logic from `parser/divvy.py` into `parser/ride_parser.py`; retire the legacy CLI/CSV wrapper.
 - Return structured records instead of printing/writing CSV directly.
 - Prefer stable `data-testid` attributes (`DATA_TESTID_RIDE_OVERVIEW_CARD`, `DATA_TESTID_RIDE_DETAILS_CONTAINER`, `DATA_TESTID_RIDE_DETAILS_INFO`, `DATA_TESTID_RIDE_DETAILS_ERROR`) over hashed classes; keep class-based fallbacks for legacy markup.
@@ -198,9 +208,10 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - `data/single.html` → 1 complete ride.
 - `data/double.html` → 2 complete rides.
 - `data/24_hist.html` → cards: complete, error, and collapsed/no-details.
+- `divvy_rip_20240115.html` → latest capture with the first two rides expanded and the rest collapsed; confirm collapsed cards are classified/quarantined rather than parsed as complete rides.
 - Confirm the legacy CLI/CSV path is retired and parser tests target the module.
 
-### Phase 3 — Cleaning, normalization, and quarantine workflow
+### Phase 4 — Cleaning, normalization, and quarantine workflow
 - Keep date/time as raw strings. Assume Chicago/Central US time for display; no timezone conversion or daylight-saving handling.
 - Parse duration and price into typed values; retain raw source strings for provenance.
 - Define validation rules:
@@ -217,15 +228,15 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Re-importing the same file flags duplicates rather than creating rides; error/collapsed counts match the parser report; cleaned/discarded issue statuses persist.
 
-### Phase 4 — SQLite schema and import pipeline
+### Phase 5 — SQLite schema and import pipeline
 - Create schema initialization in `app/db.py` (auto-create on first run; optional CLI init command).
 - Build `app/ingest.py`: upload HTML → parse with `ride_parser.py` → validate/normalize → insert `imports`, `rides`, `import_issues` transactionally.
 - Store raw station strings separately from alias assignments so aliases can change later without corrupting source data.
 - Do not implement CSV export; DB is canonical storage.
 
-**Verification**: Upload `data/24_hist.html` through the app; confirm 901 complete rides imported, 20 error and 9 collapsed issues recorded, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
+**Verification**: Upload `data/24_hist.html` and `divvy_rip_20240115.html` through the app; confirm complete rides imported, error/collapsed cards recorded as issues, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
 
-### Phase 5 — Station alias management
+### Phase 6 — Station alias management
 - Build alias CRUD UI: create/edit custom names.
 - Allow multiple raw stations per alias (e.g. home includes several nearby stations).
 - Enforce one alias per raw station; allow reassignment.
@@ -234,7 +245,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Create "home" with multiple stations; import a ride whose start station maps to "home"; confirm normalized ride links to the alias. Confirm a station cannot belong to multiple aliases.
 
-### Phase 6 — Route collection by frequency
+### Phase 7 — Route collection by frequency
 - Define routes as unordered alias pairs regardless of direction; canonicalize the pair (e.g., smaller alias ID first).
 - Aggregate all-time ride counts by route; combine both directions.
 - Sort descending by frequency.
@@ -244,7 +255,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: With sample rides and aliases, route counts combine both directions, match expected all-time frequencies, and endpoint filters return correct routes.
 
-### Phase 7 — Review and strike routes
+### Phase 8 — Review and strike routes
 - Build a review page listing routes with strike controls and reason text.
 - Persist strike decisions (`route_decisions`) rather than deleting routes.
 - Striking is undoable and excludes the route only from future-needs/cost views; historical frequency remains visible.
@@ -252,7 +263,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Strike a route with a reason; confirm it persists, is excluded from future/cost views, and can be restored. Confirm historical frequency remains available.
 
-### Phase 8 — Annual cost placeholder
+### Phase 9 — Annual cost placeholder
 - Build a cost page stub with a message such as "Under construction".
 - Do **not** implement inputs, formula, or rate logic; specs says details will arrive later.
 - Reserve the page for future rate implementation; no cost-input schema is finalized now.
@@ -260,7 +271,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Confirm the cost page loads as a stub and no rate assumptions are hardcoded.
 
-### Phase 9 — Web UI integration
+### Phase 10 — Web UI integration
 - Flask routes/pages:
   - Upload/import
   - Alias management
@@ -273,15 +284,6 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Use Jinja templates and minimal client-side JS.
 
 **Verification**: Walk through upload → alias mapping → routes → review/strike → issues review → cost stub in one session.
-
-### Phase 10 — Extension capture (keep the HTML ripper)
-- Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
-- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML. Recommended manual sequence: Show More → Ride Overview → Rip Page.
-- Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
-- If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
-- Keep injected-function browser API usage consistent when editing `background.js`.
-
-**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm expandable cards are expanded and the full HTML downloads. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
 ### Phase 11 — Tests, docs, and verification
 - Add pytest tests for parser, normalization, DB import, aliases, routes, endpoint filters, strikes, quarantine cleaning/discarding, duplicates, and cost stub.
