@@ -1,6 +1,6 @@
 # Page‑HTML‑Ripper
 
-This is a minimal Chromium/Firefox extension that downloads the full HTML source of the current page to the browser’s default downloads folder.
+This is a minimal Chromium/Firefox extension that downloads the full HTML source of the current page, prompting for a save location.
 
 ## Installation (Unpacked)
 
@@ -25,7 +25,7 @@ Press **Rip All Rides** to expand every ride card and download the page HTML. **
 * **Rip Page** downloads the full HTML immediately without expanding first; use it only when expanded ride details are not needed.
 * The extension does **not** modify any site content; it merely captures the outer HTML of the page.
 * It works with any page that can be fully loaded in the browser.
-* The downloaded file is named `<page‑title>-<timestamp>.html`.
+* The download prompts for a save location and is named `<page‑title>-<timestamp>.html`.
 
 ## Limitations
 

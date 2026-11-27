@@ -46,6 +46,7 @@ async function onRipMessage(msg, sender) {
 // Handle "html" from content script or the combined Rip All Rides function
 function onHtmlMessage(msg, sender) {
   if (msg.type !== "html" || !msg.html) return;
+  console.log('Received HTML message, length:', msg.html.length);
   const { html } = msg;
   const blob = new Blob([html], { type: "text/html" });
   const url = URL.createObjectURL(blob);
@@ -53,17 +54,32 @@ function onHtmlMessage(msg, sender) {
   api.tabs.query({ active: true, lastFocusedWindow: true }).then(tabs => {
     const title = tabs[0]?.title || "page";
     const filename = `${sanitize(title)}-${Date.now()}.html`;
-    api.downloads.download({ url, filename, saveAs: false });
-    console.log('Downloading file', filename);
-    try {
-      const sendResult = api.runtime.sendMessage({ type: 'downloadStarted', filename });
-      if (sendResult && typeof sendResult.catch === 'function') {
-        sendResult.catch(() => {});
-      }
-    } catch (e) {
-      // Popup may already be closed; download still proceeds.
-    }
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    api.downloads.download({ url, filename, saveAs: true })
+      .then(downloadId => {
+        console.log('Download started, id:', downloadId, 'file:', filename);
+        try {
+          const sendResult = api.runtime.sendMessage({ type: 'downloadStarted', filename });
+          if (sendResult && typeof sendResult.catch === 'function') {
+            sendResult.catch(() => {});
+          }
+        } catch (e) {
+          // Popup may already be closed; download still proceeds.
+        }
+      })
+      .catch(e => {
+        console.error('Download failed:', e);
+        try {
+          const sendResult = api.runtime.sendMessage({ type: 'downloadFailed', message: e?.message || String(e) });
+          if (sendResult && typeof sendResult.catch === 'function') {
+            sendResult.catch(() => {});
+          }
+        } catch (sendError) {
+          // Popup may already be closed.
+        }
+      })
+      .finally(() => {
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      });
   });
 }
 
@@ -302,5 +318,7 @@ api.runtime.onMessage.addListener(async (msg, sender) => {
       return handleCapture();
     case 'rip':
       return onRipMessage(msg, sender);
+    case 'html':
+      return onHtmlMessage(msg, sender);
   }
 });

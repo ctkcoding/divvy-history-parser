@@ -59,4 +59,8 @@ api.runtime.onMessage.addListener(msg => {
     bar.style.background = '#2196f3';
     text.textContent = `Download started: ${msg.filename}`;
   }
+  if (msg.type === 'downloadFailed') {
+    bar.style.background = '#f44336';
+    text.textContent = `Download failed: ${msg.message}`;
+  }
 });
