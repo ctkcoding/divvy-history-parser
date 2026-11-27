@@ -43,7 +43,7 @@ async function onRipMessage(msg, sender) {
   }
 }
 
-// Handle "html" from content script or the combined Expand All & Rip function
+// Handle "html" from content script or the combined Rip All Rides function
 function onHtmlMessage(msg, sender) {
   if (msg.type !== "html" || !msg.html) return;
   const { html } = msg;
@@ -67,7 +67,7 @@ function onHtmlMessage(msg, sender) {
   });
 }
 
-// Manual Show More function
+// Manual Load All Rides function
 function runShowMore() {
   const extApi = (typeof browser !== 'undefined') ? browser : chrome;
   const selector = 'button[data-testid="DATA_TESTID_SHOW_MORE"]';
@@ -84,7 +84,7 @@ function runShowMore() {
       clickCount++;
       extApi.runtime.sendMessage({ type: 'showMoreProgress', count: clickCount });
 
-      console.log('Show More click', clickCount);
+      console.log('Load All Rides click', clickCount);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
     extApi.runtime.sendMessage({ type: 'showMoreFinished', count: clickCount });
@@ -105,19 +105,19 @@ function cleanupRideOverview() {
     if (overlay) {
       try {
         overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        console.log('Ride Overview: dismissed overlay', sel);
+        console.log('Ride Details: dismissed overlay', sel);
       } catch (e) {
-        console.warn('Ride Overview: failed to dismiss overlay', sel, e);
+        console.warn('Ride Details: failed to dismiss overlay', sel, e);
       }
     }
   }
   if (document.body.style.overflow === 'hidden') {
     document.body.style.overflow = 'auto';
-    console.log('Ride Overview: reset body overflow');
+    console.log('Ride Details: reset body overflow');
   }
 }
 
-// Manual Ride Overview function
+// Manual Ride Details function
 function runRideOverview() {
   const extApi = (typeof browser !== 'undefined') ? browser : chrome;
   const selector = 'button[data-testid="core-ui-icon-button"]';
@@ -137,7 +137,7 @@ function runRideOverview() {
       firstBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       clickCount++;
       extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
-      console.log('Ride Overview click', clickCount, '(first)');
+      console.log('Ride Details click', clickCount, '(first)');
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
@@ -148,7 +148,7 @@ function runRideOverview() {
       clickCount++;
       extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
 
-      console.log('Ride Overview click', clickCount);
+      console.log('Ride Details click', clickCount);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
@@ -159,8 +159,8 @@ function runRideOverview() {
   sequence();
 }
 
-// Combined Expand All & Rip function:
-// Show More -> wait for rendered rides -> Ride Overview -> wait for expansion -> send HTML.
+// Combined Rip All Rides function:
+// Load All Rides -> wait for rendered rides -> Ride Details -> wait for expansion -> send HTML.
 // Running this in the page context avoids relying on background state that MV3
 // service workers/event pages can lose between messages.
 function runExpandAll() {
@@ -183,15 +183,15 @@ function runExpandAll() {
       if (overlay) {
         try {
           overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-          console.log('Expand All & Rip: dismissed overlay', sel);
+          console.log('Rip All Rides: dismissed overlay', sel);
         } catch (e) {
-          console.warn('Expand All & Rip: failed to dismiss overlay', sel, e);
+          console.warn('Rip All Rides: failed to dismiss overlay', sel, e);
         }
       }
     }
     if (document.body.style.overflow === 'hidden') {
       document.body.style.overflow = 'auto';
-      console.log('Expand All & Rip: reset body overflow');
+      console.log('Rip All Rides: reset body overflow');
     }
   }
 
@@ -205,7 +205,7 @@ function runExpandAll() {
       showMoreClicks++;
       extApi.runtime.sendMessage({ type: 'showMoreProgress', count: showMoreClicks });
 
-      console.log('Expand All & Rip: Show More click', showMoreClicks);
+      console.log('Rip All Rides: Load All Rides click', showMoreClicks);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
     extApi.runtime.sendMessage({ type: 'showMoreFinished', count: showMoreClicks });
@@ -224,7 +224,7 @@ function runExpandAll() {
       firstBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       rideOverviewClicks++;
       extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: rideOverviewClicks });
-      console.log('Expand All & Rip: Ride Overview click', rideOverviewClicks, '(first)');
+      console.log('Rip All Rides: Ride Details click', rideOverviewClicks, '(first)');
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
@@ -235,7 +235,7 @@ function runExpandAll() {
       rideOverviewClicks++;
       extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: rideOverviewClicks });
 
-      console.log('Expand All & Rip: Ride Overview click', rideOverviewClicks);
+      console.log('Rip All Rides: Ride Details click', rideOverviewClicks);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
@@ -283,10 +283,10 @@ async function handleCapture() {
   const activeTab = await getActiveTab();
   if (!activeTab) return;
   if (!api.scripting) {
-    console.error('scripting API unavailable – cannot start Expand All & Rip.');
+    console.error('scripting API unavailable – cannot start Rip All Rides.');
     return;
   }
-  console.log('Starting Expand All & Rip for tab', activeTab.id);
+  console.log('Starting Rip All Rides for tab', activeTab.id);
   await injectFunc(activeTab.id, runExpandAll);
   console.log('runExpandAll injected');
 }

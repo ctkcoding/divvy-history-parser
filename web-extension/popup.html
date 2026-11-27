@@ -4,8 +4,11 @@
   <meta charset="utf-8">
   <title>Page Ripper</title>
   <style>
-    body {font-family:Arial,sans-serif; margin:0; padding:10px;}
-    button {font-size:1rem; padding:0.5rem 1rem; margin-right:6px;}
+    body {font-family:Arial,sans-serif; margin:0; padding:10px; width:320px; box-sizing:border-box;}
+    button {font-size:1rem; padding:0.5rem 1rem; box-sizing:border-box;}
+    #captureBtn {display:block; width:100%; margin:0 0 10px; padding:0.75rem 1rem; font-size:1.1rem; font-weight:bold; background:#4caf50; color:#fff; border:0; border-radius:4px; cursor:pointer;}
+    .secondaryButtons {display:flex; gap:6px;}
+    .secondaryButtons button {flex:1; min-width:0; margin:0; padding:0.5rem 0.5rem; white-space:normal; line-height:1.2; text-align:center;}
     #progressContainer {margin-top:8px;}
     #progressBarContainer {background:#e0e0e0; border-radius:4px; height:6px; width:100%; overflow:hidden;}
     #progressBarFill {background:#4caf50; height:100%; width:0%; transition:width 0.2s;}
@@ -13,10 +16,12 @@
   </style>
 </head>
 <body>
-  <button id="captureBtn">Expand All &amp; Rip</button>
-  <button id="showMoreBtn">Show More</button>
-  <button id="rideOverviewBtn">Ride Overview</button>
-  <button id="ripBtn">Rip Page</button>
+  <button id="captureBtn">Rip All Rides</button>
+  <div class="secondaryButtons">
+    <button id="showMoreBtn">Load All Rides</button>
+    <button id="rideOverviewBtn">Ride Details</button>
+    <button id="ripBtn">Rip Page</button>
+  </div>
 
   <div id="progressContainer">
     <div id="progressBarContainer">

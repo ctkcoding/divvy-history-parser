@@ -18,8 +18,8 @@
 ### Browser extension
 - Generic "Page-HTML-Ripper". **This remains the intended extension design** per user direction: it expands ride cards and downloads full HTML; it does not parse or extract ride data.
 - Popup actions:
-  - **Show More** repeatedly clicks `button[data-testid="DATA_TESTID_SHOW_MORE"]` until it disappears or is disabled.
-  - **Ride Overview** clicks every `button[data-testid="core-ui-icon-button"]` to expand ride cards, then cleans up overlays/scroll locks.
+  - **Load All Rides** repeatedly clicks `button[data-testid="DATA_TESTID_SHOW_MORE"]` until it disappears or is disabled.
+  - **Ride Details** clicks every `button[data-testid="core-ui-icon-button"]` to expand ride cards, then cleans up overlays/scroll locks.
   - **Rip Page** injects `content.js`, which sends the page HTML to the background script; the background downloads `<sanitized-title>-<timestamp>.html`.
 - Manifest is MV3 but declares `background.scripts` (Chrome MV3 expects `background.service_worker`; Firefox accepts scripts).
 - `background.js` uses `api = browser || chrome` for extension APIs, but the injected functions call `chrome.runtime.sendMessage` directly.
@@ -84,7 +84,7 @@
 
 | # | Existing code / README | `specs.md` requirement | Resolution |
 |---|---|---|---|
-| 1 | Extension is a generic any-page HTML ripper. | Extension extracts Divvy ride-history data. | **User decision overrides specs item 1.** Keep the existing HTML ripper (Show More → Ride Overview → Rip Page); do not add Divvy-specific parsing, page detection, or structured extraction. The app owns all processing after the full HTML is ripped. |
+| 1 | Extension is a generic any-page HTML ripper. | Extension extracts Divvy ride-history data. | **User decision overrides specs item 1.** Keep the existing HTML ripper (Load All Rides → Ride Details → Rip Page); do not add Divvy-specific parsing, page detection, or structured extraction. The app owns all processing after the full HTML is ripped. |
 | 2 | Extension downloads full-page HTML; README says parser input must be a stripped wrapper fragment. | App uploads "the file output by the extension". | **Specs overrides README.** Accept full-page extension HTML. The parser scans wrapper cards anywhere in the document; wrapper-only fragments remain supported as legacy input. |
 | 3 | Manual CLI invocation with a file path. | Web UI upload of extension output. | **Specs overrides.** Upload becomes the only ingestion path; legacy CLI is dropped per user decision. |
 | 4 | Output is CSV (`output.csv`) in the current directory. | Normalize into a db file. | **Specs overrides.** DB becomes canonical storage; CSV is dropped per user decision. |
@@ -122,7 +122,7 @@ All previously open questions are resolved; no unresolved questions remain.
 - **Web framework**: Flask + Jinja templates (confirmed).
 - **Database**: SQLite file at `app/data/divvy.db`, gitignored.
 - **Parser**: reusable `parser/ride_parser.py` module. Legacy `parser/divvy.py` CLI/CSV path is retired and not maintained.
-- **Extension**: existing generic Page-HTML-Ripper; Show More/Ride Overview/Rip Page flow; full HTML output only. No Divvy-specific parsing, page detection, or structured export.
+- **Extension**: existing generic Page-HTML-Ripper; Load All Rides/Ride Details/Rip Page flow; full HTML output only. No Divvy-specific parsing, page detection, or structured export.
 - **Single-user, local app**: no authentication.
 
 Proposed layout:
@@ -172,13 +172,13 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 ### Phase 1 — Extension capture (keep the HTML ripper)
 - Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
-- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML without expanding first. Add an **Expand All & Rip** action that runs Show More → Ride Overview → Rip Page automatically so capture cannot skip expansion.
+- Keep the Load All Rides and Ride Details buttons to expand cards and maximize captured data; Rip Page downloads the full HTML without expanding first. Add a **Rip All Rides** action that runs Load All Rides → Ride Details → Rip Page automatically so capture cannot skip expansion.
 - Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
 - If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
 - Keep injected-function browser API usage consistent when editing `background.js`.
 - Use the committed latest capture `divvy_rip_20240115.html` as the current reference: first two rides expanded, remaining rides collapsed. It will exercise app-side quarantine handling later.
 
-**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Expand All & Rip runs Show More → Ride Overview → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
+**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Rip All Rides runs Load All Rides → Ride Details → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
 ### Phase 2 — App skeleton and dependencies
 - Create the `app/` package and templates.
@@ -319,7 +319,7 @@ parser/venv/bin/python app/server.py   # local web UI
 ## Risks and gotchas
 
 - **Divvy markup drift**: data arrives in a one-time load, so no ongoing version registry is needed. Selectors still must match the uploaded HTML; prefer `data-testid` anchors with class fallbacks and quarantine structured parse failures.
-- **Incomplete captures**: `24_hist.html` contains 20 error cards and 9 collapsed/no-details cards. A raw Rip Page without Ride Overview leaves collapsed cards unusable; the app quarantines and exposes them for review.
+- **Incomplete captures**: `24_hist.html` contains 20 error cards and 9 collapsed/no-details cards. A raw Rip Page without Ride Details leaves collapsed cards unusable; the app quarantines and exposes them for review.
 - **Chrome MV3 manifest**: current `background.scripts` works for Firefox but Chrome MV3 expects `background.service_worker`.
 - **Broken venv pip script**: use `parser/venv/bin/python -m pip`.
 - **Raw date/time strings**: Chicago/Central US assumption only; no other timezone or daylight-saving handling.
@@ -330,7 +330,7 @@ parser/venv/bin/python app/server.py   # local web UI
 
 ## Acceptance criteria
 
-- Extension remains the existing full-HTML ripper; Show More/Ride Overview expand cards before Rip Page, and the app handles all parsing/normalization.
+- Extension remains the existing full-HTML ripper; Load All Rides/Ride Details expand cards before Rip Page, and the app handles all parsing/normalization.
 - Upload an extension HTML file through the web UI.
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.

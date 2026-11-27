@@ -14,7 +14,7 @@
 
 ## Extension workflow
 - Load unpacked from `web-extension/` in Chrome (`chrome://extensions`) or as a temporary add-on in Firefox (`about:debugging`).
-- To capture usable data: click **Show More** (load all rides), then **Ride Overview** (expand each card — parser needs the expanded Start/End details), then **Rip Page**. Downloads are named `<sanitized page title>-<timestamp>.html`.
+- To capture usable data: click **Load All Rides** (load all rides), then **Ride Details** (expand each card — parser needs the expanded Start/End details), then **Rip Page**. Downloads are named `<sanitized page title>-<timestamp>.html`.
 - `manifest.json` is MV3 but declares `background.scripts`. Chrome MV3 expects `background.service_worker`, so Chrome may reject/ignore this background setup; Firefox accepts scripts.
 - `background.js` uses `api = browser || chrome` at top level, but injected `runShowMore`/`runRideOverview` functions call `chrome.runtime.sendMessage` directly. Account for both browser paths when editing them.
 - `web-extension/web-ext-artifacts/page-html-ripper-1.0.xpi` is a packaged artifact, not source.

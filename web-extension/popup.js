@@ -49,11 +49,11 @@ api.runtime.onMessage.addListener(msg => {
   }
   if (msg.type === 'showMoreFinished') {
     bar.style.background = '#2196f3';
-    text.textContent = 'Show More complete';
+    text.textContent = 'Load all rides complete';
   }
   if (msg.type === 'rideOverviewFinished') {
     bar.style.background = '#2196f3';
-    text.textContent = 'All rides expanded';
+    text.textContent = 'Ride details loaded';
   }
   if (msg.type === 'downloadStarted') {
     bar.style.background = '#2196f3';
