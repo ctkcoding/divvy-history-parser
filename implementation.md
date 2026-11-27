@@ -9,7 +9,7 @@
 - `specs.md` — requirements/roadmap.
 - `README.md` — current usage and TODOs.
 - `parser/divvy.py` — current CLI parser.
-- `web-extension/manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`, `README.md`.
+- `web-extension/manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`, `offscreen.html`, `offscreen.js`, `README.md`.
 - `data/2026/Ride history _ Divvy-1735000000000.html` — current valid, up-to-date full-page capture from the extension after Rip All Rides (gitignored).
 - `data/2026/divvy_rip_20240115.html` — point-in-time snapshot of the Divvy page when the extension was built: first two rides expanded, remaining collapsed, Show More button present (gitignored).
 - `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html` — older local sample captures (gitignored).
@@ -23,8 +23,8 @@
   - **Load All Rides** repeatedly clicks `button[data-testid="DATA_TESTID_SHOW_MORE"]` until it disappears or is disabled.
   - **Ride Details** clicks every `button[data-testid="core-ui-icon-button"]` to expand ride cards, then cleans up overlays/scroll locks.
   - **Rip Page** injects `content.js`, which sends the page HTML to the background script; the background downloads `<sanitized-title>-<timestamp>.html`.
-- Manifest is MV3 but declares `background.scripts` (Chrome MV3 expects `background.service_worker`; Firefox accepts scripts).
-- `background.js` uses `api = browser || chrome` for extension APIs, but the injected functions call `chrome.runtime.sendMessage` directly.
+- Manifest is MV3 with both `background.scripts` (Firefox 121+) and `background.service_worker` (Chrome 121+); Chrome ignores scripts, Firefox uses scripts. Chrome downloads through `offscreen.html`/`offscreen.js` because MV3 service workers cannot call `URL.createObjectURL`; Firefox downloads from its background page.
+- `background.js` uses `api = browser || chrome` for extension APIs, and injected functions use `extApi = browser || chrome`.
 
 ### Parser
 - `parser/divvy.py` is a single CLI script: `python divvy.py <html-file>`.
@@ -174,15 +174,15 @@ SQLite tables (names illustrative):
 ### Phase 0 — Completed: decisions confirmed
 All open questions were resolved during planning (see Confirmed decisions). This phase requires no implementation work; proceed to Phase 1.
 
-### Phase 1 — Completed: extension capture (Chrome reconciliation deferred)
+### Phase 1 — Completed: extension capture (Chrome/Firefox compatible)
 - Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
 - Keep the Load All Rides and Ride Details buttons to expand cards and maximize captured data; Rip Page downloads the full HTML without expanding first. Add a **Rip All Rides** action that runs Load All Rides → Ride Details → Rip Page automatically so capture cannot skip expansion.
 - Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
-- If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
+- Chrome MV3 reconciliation is complete: the manifest declares both background keys (`scripts` for Firefox 121+, `service_worker` for Chrome 121+). Chrome downloads HTML through an offscreen document because MV3 service workers cannot create blob URLs; Firefox keeps its tested background-page blob download.
 - Keep injected-function browser API usage consistent when editing `background.js`.
 - Use `data/2026/divvy_rip_20240115.html` as the point-in-time snapshot reference: first two rides expanded, remaining rides collapsed, Show More button present. It will exercise app-side quarantine handling. For current valid data, use `data/2026/Ride history _ Divvy-1735000000000.html`.
 
-**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Rip All Rides runs Load All Rides → Ride Details → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
+**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Rip All Rides runs Load All Rides → Ride Details → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. In Chrome confirm the offscreen document creates the blob URL and the download starts; in Firefox confirm the background-page blob download still works. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
 ### Phase 2 — Completed: app skeleton and dependencies
 - Create the `app/` package and templates.
@@ -325,7 +325,7 @@ parser/venv/bin/python app/server.py   # local web UI
 
 - **Divvy markup drift**: data arrives in a one-time load, so no ongoing version registry is needed. Selectors still must match the uploaded HTML; prefer `data-testid` anchors with class fallbacks and quarantine structured parse failures.
 - **Incomplete captures**: `24_hist.html` contains 20 error cards and 9 collapsed/no-details cards. A raw Rip Page without Ride Details leaves collapsed cards unusable; the app quarantines and exposes them for review.
-- **Chrome MV3 manifest**: current `background.scripts` works for Firefox but Chrome MV3 expects `background.service_worker`.
+- **Chrome MV3 download path**: Chrome MV3 service workers cannot use `URL.createObjectURL`, so Chrome downloads via an offscreen document (`offscreen.html`/`offscreen.js`) with the `offscreen` permission. Firefox ignores that permission (warning) and downloads from its background page. Chrome 121+ and Firefox 121+ are required for the dual background keys.
 - **Broken venv pip script**: use `parser/venv/bin/python -m pip`.
 - **Raw date/time strings**: Chicago/Central US assumption only; no other timezone or daylight-saving handling.
 - **Duplicates**: flagged in `import_issues`; route frequency must not count them.
@@ -335,7 +335,7 @@ parser/venv/bin/python app/server.py   # local web UI
 
 ## Acceptance criteria
 
-- Extension remains the existing full-HTML ripper; Load All Rides/Ride Details expand cards before Rip Page, and the app handles all parsing/normalization.
+- Extension remains the existing full-HTML ripper; Load All Rides/Ride Details expand cards before Rip Page, and the app handles all parsing/normalization. It works in Firefox 121+ and Chrome 121+.
 - Upload an extension HTML file through the web UI.
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.

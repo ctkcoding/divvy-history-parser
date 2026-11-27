@@ -26,6 +26,73 @@ async function injectContentScript(tabId) {
   });
 }
 
+const OFFSCREEN_DOCUMENT_PATH = "offscreen.html";
+const BLOB_URL_REVOKE_DELAY_MS = 60000;
+let creatingOffscreenDocument;
+
+async function setupOffscreenDocument(path) {
+  const offscreenUrl = api.runtime.getURL(path);
+  const existingContexts = await api.runtime.getContexts({
+    contextTypes: ["OFFSCREEN_DOCUMENT"],
+    documentUrls: [offscreenUrl]
+  });
+  if (existingContexts.length > 0) return;
+
+  if (creatingOffscreenDocument) {
+    await creatingOffscreenDocument;
+    return;
+  }
+  creatingOffscreenDocument = api.offscreen.createDocument({
+    url: path,
+    reasons: ["BLOBS"],
+    justification: "MV3 service workers cannot create blob URLs; the offscreen document creates the download URL."
+  });
+  try {
+    await creatingOffscreenDocument;
+  } finally {
+    creatingOffscreenDocument = null;
+  }
+}
+
+function sanitizeFilename(str) {
+  return str.replace(/[\/\*:?"<>{}|]/g, "_");
+}
+
+async function downloadHtml(html, filename) {
+  if (typeof URL.createObjectURL === "function") {
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    try {
+      const downloadId = await api.downloads.download({ url, filename, saveAs: true });
+      setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_REVOKE_DELAY_MS);
+      return downloadId;
+    } catch (e) {
+      URL.revokeObjectURL(url);
+      throw e;
+    }
+  }
+
+  await setupOffscreenDocument(OFFSCREEN_DOCUMENT_PATH);
+  const response = await api.runtime.sendMessage({
+    type: "createBlobUrl",
+    target: "offscreen",
+    html
+  });
+  if (!response?.url) throw new Error("Offscreen document did not return a blob URL.");
+  return api.downloads.download({ url: response.url, filename, saveAs: true });
+}
+
+function notifyPopup(message) {
+  try {
+    const sendResult = api.runtime.sendMessage(message);
+    if (sendResult && typeof sendResult.catch === 'function') {
+      sendResult.catch(() => {});
+    }
+  } catch (e) {
+    // Popup may already be closed.
+  }
+}
+
 // Manual Rip Page: downloads the current page HTML without expanding rides first.
 async function onRipMessage(msg, sender) {
   if (msg.type !== "rip") return;
@@ -44,43 +111,20 @@ async function onRipMessage(msg, sender) {
 }
 
 // Handle "html" from content script or the combined Rip All Rides function
-function onHtmlMessage(msg, sender) {
+async function onHtmlMessage(msg) {
   if (msg.type !== "html" || !msg.html) return;
   console.log('Received HTML message, length:', msg.html.length);
-  const { html } = msg;
-  const blob = new Blob([html], { type: "text/html" });
-  const url = URL.createObjectURL(blob);
-  const sanitize = str => str.replace(/[\/\*:?"<>{}|]/g, "_");
-  api.tabs.query({ active: true, lastFocusedWindow: true }).then(tabs => {
-    const title = tabs[0]?.title || "page";
-    const filename = `${sanitize(title)}-${Date.now()}.html`;
-    api.downloads.download({ url, filename, saveAs: true })
-      .then(downloadId => {
-        console.log('Download started, id:', downloadId, 'file:', filename);
-        try {
-          const sendResult = api.runtime.sendMessage({ type: 'downloadStarted', filename });
-          if (sendResult && typeof sendResult.catch === 'function') {
-            sendResult.catch(() => {});
-          }
-        } catch (e) {
-          // Popup may already be closed; download still proceeds.
-        }
-      })
-      .catch(e => {
-        console.error('Download failed:', e);
-        try {
-          const sendResult = api.runtime.sendMessage({ type: 'downloadFailed', message: e?.message || String(e) });
-          if (sendResult && typeof sendResult.catch === 'function') {
-            sendResult.catch(() => {});
-          }
-        } catch (sendError) {
-          // Popup may already be closed.
-        }
-      })
-      .finally(() => {
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      });
-  });
+  const activeTab = await getActiveTab();
+  const title = activeTab?.title || "page";
+  const filename = `${sanitizeFilename(title)}-${Date.now()}.html`;
+  try {
+    const downloadId = await downloadHtml(msg.html, filename);
+    console.log('Download started, id:', downloadId, 'file:', filename);
+    notifyPopup({ type: 'downloadStarted', filename });
+  } catch (e) {
+    console.error('Download failed:', e);
+    notifyPopup({ type: 'downloadFailed', message: e?.message || String(e) });
+  }
 }
 
 // Manual Load All Rides function
@@ -307,18 +351,24 @@ async function handleCapture() {
   console.log('runExpandAll injected');
 }
 
-// Dispatch messages
-api.runtime.onMessage.addListener(async (msg, sender) => {
+// Dispatch messages. This listener is deliberately synchronous so it does not
+// respond to messages targeted at the offscreen document or popup.
+api.runtime.onMessage.addListener((msg, sender) => {
   switch (msg.type) {
     case 'showMore':
-      return handleShowMore();
+      handleShowMore();
+      break;
     case 'rideOverview':
-      return handleRideOverview();
+      handleRideOverview();
+      break;
     case 'capture':
-      return handleCapture();
+      handleCapture();
+      break;
     case 'rip':
-      return onRipMessage(msg, sender);
+      onRipMessage(msg, sender);
+      break;
     case 'html':
-      return onHtmlMessage(msg, sender);
+      onHtmlMessage(msg);
+      break;
   }
 });

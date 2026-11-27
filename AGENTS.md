@@ -23,9 +23,9 @@
 ## Extension workflow
 - Load unpacked from `web-extension/` in Chrome (`chrome://extensions`) or as a temporary add-on in Firefox (`about:debugging`).
 - To capture usable data: click **Rip All Rides** (Load All Rides → Ride Details → Rip Page automatically). Manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain available. Downloads are named `<sanitized page title>-<timestamp>.html`.
-- `manifest.json` is MV3 but declares `background.scripts`. Chrome MV3 expects `background.service_worker`, so Chrome may reject/ignore this background setup; Firefox accepts scripts. Chrome reconciliation is deferred.
+- `manifest.json` is MV3 with both `background.scripts` (Firefox 121+) and `background.service_worker` (Chrome 121+). Chrome ignores scripts; Firefox uses scripts. Chrome downloads HTML through `offscreen.html`/`offscreen.js` because MV3 service workers cannot call `URL.createObjectURL`; Firefox downloads from its background page. Firefox logs a warning for the Chrome-only `offscreen` permission but still loads.
 - `background.js` uses `api = browser || chrome` at top level, and injected functions now consistently use `extApi = browser || chrome` rather than calling `chrome.runtime.sendMessage` directly.
-- `web-extension/web-ext-artifacts/page-html-ripper-1.0.xpi` is a packaged artifact, not source.
+- `web-extension/web-ext-artifacts/page-html-ripper-1.0.xpi` is a stale packaged artifact, not source; rebuild it after manifest/background changes if distributing a Firefox package.
 
 ## App architecture and behavior
 - Uploads are capped at 20 MB with basic HTML validation; same-HTML re-imports are rejected/no-op.

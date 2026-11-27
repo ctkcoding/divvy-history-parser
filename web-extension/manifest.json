@@ -12,12 +12,20 @@
   "permissions": [
     "scripting",
     "downloads",
-    "tabs"
+    "tabs",
+    "offscreen"
   ],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["background.js"],
+    "service_worker": "background.js"
   },
   "host_permissions": [
     "<all_urls>"
-  ]
+  ],
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "strict_min_version": "121"
+    }
+  }
 }

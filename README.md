@@ -13,7 +13,7 @@ Parse, normalize, and review my Divvy ride history locally.
 Load the unpacked extension from `web-extension/`:
 
 - Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick a file in `web-extension/`.
-- Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`. Chrome MV3 background configuration is deferred; Firefox currently works with the declared background scripts.
+- Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`. Chrome 121+ and Firefox 121+ are required; the MV3 manifest declares both `background.service_worker` (Chrome) and `background.scripts` (Firefox).
 
 Use **Rip All Rides** to run Load All Rides → Ride Details → Rip Page automatically. Manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain available. Downloads are named `<sanitized page title>-<timestamp>.html`.
 
