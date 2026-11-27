@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -184,18 +185,18 @@ def test_alias_pickers_are_filterable_comboboxes(server_client):
 
     routes_response = server_client.get("/routes")
     assert routes_response.status_code == 200
-    assert b'class="alias-combobox"' in routes_response.data
+    assert b'class="alias-combobox endpoint-combobox"' in routes_response.data
     assert b'data-empty-means-all="true"' in routes_response.data
-    assert f'data-alias-id="{home_id}"'.encode() in routes_response.data
-    assert f'data-alias-id="{work_id}"'.encode() in routes_response.data
-    assert b'id="route-alias"' in routes_response.data
-    assert b'<select id="route-alias"' not in routes_response.data
+    assert f'data-endpoint-key="alias:{home_id}"'.encode() in routes_response.data
+    assert f'data-endpoint-key="alias:{work_id}"'.encode() in routes_response.data
+    assert b'id="route-endpoint-key"' in routes_response.data
+    assert b'<select id="route-endpoint-key"' not in routes_response.data
     assert b'<select id="route-endpoint"' in routes_response.data
 
     filtered_response = server_client.get("/routes?alias_id=%d" % home_id)
     assert filtered_response.status_code == 200
     assert b'value="home"' in filtered_response.data
-    assert f'value="{home_id}"'.encode() in filtered_response.data
+    assert f'value="alias:{home_id}"'.encode() in filtered_response.data
 
 
 def test_alias_assign_without_alias_id_is_rejected(server_client):
@@ -264,3 +265,206 @@ def test_duplicate_issue_cannot_be_cleaned_via_server(server_client):
     conn.close()
     response = server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
     assert b"Duplicate issues cannot be cleaned" in response.data
+
+
+def test_routes_endpoint_picker_includes_unmapped_stations_and_filters(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    conn.close()
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+
+    routes_response = server_client.get("/routes")
+    assert routes_response.status_code == 200
+    assert b'data-endpoint-key="station:Test Rd &amp; Demo Blvd"' in routes_response.data
+    assert b'data-label="Test Rd &amp; Demo Blvd"' in routes_response.data
+    assert b"unmapped" in routes_response.data
+    assert b"trips" in routes_response.data
+    assert b"routes" in routes_response.data
+
+    station_key = "station:Test Rd & Demo Blvd"
+    filtered_response = server_client.get(
+        "/routes?endpoint_key=%s&endpoint=both" % quote(station_key, safe="")
+    )
+    assert filtered_response.status_code == 200
+    assert b"Endpoint rides" in filtered_response.data
+    assert b"home" in filtered_response.data
+    assert b"Test Rd &amp; Demo Blvd" in filtered_response.data
+    assert b"1 starts" in filtered_response.data
+    assert b"1 ends" in filtered_response.data
+
+
+def test_alias_mapping_confirmation_migrates_strike(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute(
+        """
+        SELECT id FROM routes
+        WHERE endpoint_a_key = 'alias:%d'
+          AND endpoint_b_key = 'station:Test Rd & Demo Blvd'
+        """ % home_id
+    ).fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/review/%d/strike" % route_id,
+        data={"reason": "no longer commuting"},
+        follow_redirects=True,
+    )
+
+    assign_response = server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+    assert b"Confirm mapping" in assign_response.data
+    assert b"Migrate strikes to the new route(s)" in assign_response.data
+    assert b"no longer commuting" in assign_response.data
+
+    confirm_response = server_client.post(
+        "/aliases/mapping/confirm",
+        data={
+            "mode": "assign",
+            "alias_id": work_id,
+            "station_raw": "Test Rd & Demo Blvd",
+            "strike_migration": "migrate",
+        },
+        follow_redirects=True,
+    )
+    assert b"Strike decisions migrated" in confirm_response.data
+
+    conn = db.connect(server.DB_PATH)
+    migrated = conn.execute(
+        """
+        SELECT d.struck, d.reason
+        FROM routes rt
+        JOIN route_decisions d ON d.route_id = rt.id
+        WHERE rt.endpoint_a_key = 'alias:%d'
+          AND rt.endpoint_b_key = 'alias:%d'
+        """ % (home_id, work_id)
+    ).fetchone()
+    old_route = conn.execute(
+        """
+        SELECT COUNT(*) FROM routes
+        WHERE endpoint_b_key = 'station:Test Rd & Demo Blvd'
+        """
+    ).fetchone()[0]
+    conn.close()
+    assert migrated["struck"] == 1
+    assert migrated["reason"] == "no longer commuting"
+    assert old_route == 0
+
+
+def test_unassign_confirmation_migrates_strike(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute(
+        """
+        SELECT id FROM routes
+        WHERE endpoint_a_key = 'alias:%d'
+          AND endpoint_b_key = 'alias:%d'
+        """ % (home_id, work_id)
+    ).fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/review/%d/strike" % route_id,
+        data={"reason": "walk instead"},
+        follow_redirects=True,
+    )
+
+    unassign_response = server_client.post(
+        "/aliases/unassign",
+        data={"station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+    assert b"Confirm unmapping" in unassign_response.data
+    assert b"walk instead" in unassign_response.data
+
+    confirm_response = server_client.post(
+        "/aliases/mapping/confirm",
+        data={
+            "mode": "unassign",
+            "station_raw": "Test Rd & Demo Blvd",
+            "strike_migration": "migrate",
+        },
+        follow_redirects=True,
+    )
+    assert b"Strike decisions migrated" in confirm_response.data
+
+    conn = db.connect(server.DB_PATH)
+    migrated = conn.execute(
+        """
+        SELECT d.struck, d.reason
+        FROM routes rt
+        JOIN route_decisions d ON d.route_id = rt.id
+        WHERE rt.endpoint_a_key = 'alias:%d'
+          AND rt.endpoint_b_key = 'station:Test Rd & Demo Blvd'
+        """ % home_id
+    ).fetchone()
+    conn.close()
+    assert migrated["struck"] == 1
+    assert migrated["reason"] == "walk instead"
+
+
+def test_pagination_clamps_and_slices():
+    items = list(range(450))
+    page_items, page_info = server.paginate(items, 2)
+    assert len(page_items) == 200
+    assert page_items[0] == 200
+    assert page_items[-1] == 399
+    assert page_info == {
+        "total": 450,
+        "page": 2,
+        "total_pages": 3,
+        "per_page": 200,
+        "shown_from": 201,
+        "shown_to": 400,
+    }
+
+    page_items, page_info = server.paginate(items, 99)
+    assert len(page_items) == 50
+    assert page_items[0] == 400
+    assert page_items[-1] == 449
+    assert page_info["page"] == 3
+    assert page_info["shown_from"] == 401
+    assert page_info["shown_to"] == 450

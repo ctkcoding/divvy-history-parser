@@ -80,7 +80,7 @@
    - Clean and normalize uploaded ride data into a **db file**.
    - Define custom names for start/stop locations (home, work, beach, etc.).
    - Each custom name may contain multiple stations near one real-world landmark.
-   - Auto-collect routes into a list by shared start and/or end point using custom names, ordered by frequency.
+   - Auto-collect routes into a list by shared start and/or end point using custom names or unmapped raw locations, ordered by frequency.
    - Provide a review page to strike routes from future needs, with reasons such as no longer commuting or preferring to walk.
    - Provide a placeholder to calculate annual future-ride cost; detailed rate rules will be supplied later.
 
@@ -94,7 +94,7 @@
 | 4 | Output is CSV (`output.csv`) in the current directory. | Normalize into a db file. | **Specs overrides.** DB becomes canonical storage; CSV is dropped per user decision. |
 | 5 | No web UI, app, or persistence layer. | App or scripts with a web UI. | **Specs overrides.** Build a local web app around the parser and DB. |
 | 6 | README TODO: "tool for mapping meaning of stations"; parser stores raw station strings only. | Custom location names with multiple stations per name. | **Specs overrides the TODO.** Build alias + station mapping; one station belongs to exactly one alias, and an alias may contain many stations. |
-| 7 | No route concept. | Auto-collect routes by shared start/end custom names, by frequency. | **Specs adds.** User decision: a route is an unordered alias pair regardless of direction; frequency is all-time; provide endpoint-filter views for routes starting or ending at one location. |
+| 7 | No route concept. | Auto-collect routes by shared start/end custom names, by frequency. | **Specs adds.** User decision: a route is an unordered endpoint pair (alias or unmapped raw station) regardless of direction; frequency is all-time; endpoint-filter views work for aliases and unmapped stations; the dropdown ranks endpoints by trip count and shows trip/route counts. |
 | 8 | No review/decision state. | Review page to strike routes from future needs. | **Specs adds.** User decision: striking is undoable and only excludes the route from future-needs/cost views; it does not delete or hide historical data. |
 | 9 | No cost calculation. | Annual future-ride cost placeholder; rates supplied later. | **Specs adds.** User decision: stub the UI only ("Under construction"); defer inputs/formula and rate logic. |
 | 10 | Parser extracts only date/start/end fields. | "Clean up ... normalize ride history data" (broader than current fields). | **Specs overrides scope.** User decision: store expanded normalized fields (price, duration, bike ID/type, detail status); store raw card snippets only in `import_issues`, not per-ride raw HTML. |
@@ -111,7 +111,7 @@ All previously open questions are resolved; no unresolved questions remain.
 3. **Fields**: expanded normalized fields plus source metadata; raw card snippets only in `import_issues`; no per-ride raw HTML.
 4. **Incomplete/error/collapsed rides**: quarantine in `import_issues`; exclude from routes/cost; UI tab/page to review parsed preview and raw HTML, then clean into a regular ride with a `cleaned` flag or discard while retaining the issue record.
 5. **Alias uniqueness**: one station belongs to exactly one alias; reassignment is allowed.
-6. **Routes**: unordered alias pair regardless of direction; all-time frequency; endpoint-filter view for routes that start or end at one location.
+6. **Routes**: unordered endpoint pair (alias or unmapped raw station) regardless of direction; all-time frequency; endpoint-filter views for routes touching either endpoint type; dropdown ranked by trip count with trip/route counts; routes/review/cost paginate at 200 rows. Mapping/reassigning/unmapping stations with affected strikes prompts for strike migration or discard.
 7. **Striking**: undoable; only excludes the route from future-needs/cost views.
 8. **Cost placeholder**: stub UI only (e.g., "Under construction"); defer inputs/formula until rates arrive.
 9. **Duplicates**: flag duplicates and place them in `import_issues`; they do not become rides or inflate route frequency.
@@ -164,7 +164,7 @@ SQLite tables (names illustrative):
 - `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
 - `station_aliases`: custom name (home, work, beach, etc.).
 - `alias_stations`: alias_id + raw station string; unique station mapping (one alias per station); supports multiple stations per alias.
-- `routes`: canonical unordered alias pair (alias_a_id, alias_b_id), ride_count all-time, first/last seen metadata derived from ride start times as ISO local timestamps; recomputed after imports/alias changes. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias at either endpoint) with direction-specific ride counts alongside the combined frequency.
+- `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
 - No cost-input table yet; cost logic is deferred until rate details arrive.
@@ -261,6 +261,8 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: With sample rides and aliases, route counts combine both directions, match expected all-time frequencies, and endpoint filters return correct routes.
 
+**Post-implementation extension**: routes were generalized to include unmapped raw station endpoints. The routes endpoint dropdown combines aliases and unmapped stations ranked by distinct trip count then route count, with counts displayed. Routes, Review, and Cost paginate at 200 rows; endpoint filters reset to page 1. Mapping/reassigning/unmapping a station that changes struck routes shows a pre-commit confirmation dialog offering strike migration or discard; multiple affected strikes collapsing into one route combine unique reasons.
+
 ### Phase 8 — Completed: review and strike routes
 - Build a review page listing routes with strike controls and reason text.
 - Persist strike decisions (`route_decisions`) rather than deleting routes.
@@ -341,7 +343,7 @@ parser/venv/bin/python app/server.py   # local web UI
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.
-- Routes are unordered alias pairs regardless of direction, sorted by all-time frequency, with endpoint-filter views.
+- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost.
 - Review page persists strike decisions/reasons, supports undo, and excludes struck routes from future-needs/cost views while retaining historical frequency.
 - Cost page is a stub ("Under construction") with no rate logic yet.
 - Date/time raw strings are stored under the Chicago/Central US assumption; no other timezone handling.

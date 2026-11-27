@@ -1,0 +1,25 @@
+{# Shared type-to-filter endpoint combobox for aliases and unmapped stations. #}
+{% macro endpoint_picker(input_id, options, placeholder, empty_means_all=False, selected_key=None, selected_label=None) %}
+<div class="alias-combobox endpoint-combobox"
+     data-empty-means-all="{{ 'true' if empty_means_all else 'false' }}">
+  <label class="visually-hidden" for="{{ input_id }}">Endpoint</label>
+  <input id="{{ input_id }}" class="alias-input endpoint-input" type="text" autocomplete="off"
+         placeholder="{{ placeholder }}"
+         role="combobox" aria-autocomplete="list" aria-expanded="false"
+         aria-controls="{{ input_id }}-options"
+         value="{{ selected_label or '' }}">
+  <ul id="{{ input_id }}-options" class="alias-options endpoint-options" role="listbox" hidden>
+    {% for option in options %}
+      <li id="{{ input_id }}-option-{{ loop.index }}" class="alias-option endpoint-option"
+          role="option" data-endpoint-key="{{ option.key }}" data-label="{{ option.label }}"
+          data-kind="{{ option.kind }}" data-trip-count="{{ option.trip_count }}"
+          data-route-count="{{ option.route_count }}">
+        {{ option.label }}
+        {% if option.kind == 'station' %}<span class="badge warn">unmapped</span>{% endif %}
+        <span class="meta">{{ option.trip_count }} trips · {{ option.route_count }} routes</span>
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+<input type="hidden" name="endpoint_key" value="{{ selected_key or '' }}">
+{% endmacro %}

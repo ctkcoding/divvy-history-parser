@@ -6,7 +6,7 @@ This repo should cover two main parts. one is simple and the other has a few lin
 - use uploaded data to clean up the ride history data and normalize it into a db file
 - allow me to set custom names for different start and stop locations (ie home, work, beach, etc)
 - custom names should be able to have multiple stations per name since multiple stations can all be near one real-world landmark
-- auto collect routes in a list by shared start and/or end point using custom names by frequency
+- auto collect routes in a list by shared start and/or end point using custom names or unmapped raw locations by frequency
 - a review page that will allow me to strike routes from future needs
 -- ie something i don't need anymore because i wouldn't commute there (campbell to uptown)
 -- something i could just walk or use my own instead

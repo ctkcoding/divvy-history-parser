@@ -19,13 +19,24 @@ from app.aliases import (
     create_alias,
     delete_alias,
     list_aliases,
+    migrate_strike_decisions,
     rename_alias,
+    station_mapping_mode,
+    strike_migration_plan,
     unassign_station,
     unmapped_stations,
 )
 from app.cost import cost_context
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
-from app.routes import get_routes, set_strike, undo_strike
+from app.routes import (
+    alias_endpoint_key,
+    endpoint_options,
+    get_routes,
+    parse_endpoint_key,
+    rebuild_routes,
+    set_strike,
+    undo_strike,
+)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
@@ -50,10 +61,31 @@ def format_local_datetime(value: str | None) -> str:
 app.jinja_env.filters["format_local_datetime"] = format_local_datetime
 
 
+PAGE_SIZE = 200
+
+
 def db_conn():
     conn = db.connect(DB_PATH)
     db.init_db(conn)
     return conn
+
+
+def paginate(items: list, page: int | None) -> tuple[list, dict[str, int]]:
+    """Slice items into a page of PAGE_SIZE, clamping page bounds."""
+    total = len(items)
+    total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    current_page = max(1, min(page or 1, total_pages))
+    start = (current_page - 1) * PAGE_SIZE
+    end = min(start + PAGE_SIZE, total)
+    page_info = {
+        "total": total,
+        "page": current_page,
+        "total_pages": total_pages,
+        "per_page": PAGE_SIZE,
+        "shown_from": start + 1 if total else 0,
+        "shown_to": end,
+    }
+    return items[start:end], page_info
 
 
 @app.errorhandler(413)
@@ -160,12 +192,28 @@ def alias_assign():
         if alias_id is None:
             flash("Choose an alias before submitting.", "error")
         else:
+            mode = station_mapping_mode(conn, station_raw)
             try:
-                assign_station(conn, alias_id, station_raw)
-                conn.commit()
-                flash(f"Mapped '{station_raw.strip()}' to the selected alias.", "message")
+                plan = strike_migration_plan(conn, station_raw, alias_id, mode)
             except ValueError as exc:
                 flash(str(exc), "error")
+            else:
+                if plan:
+                    return render_template(
+                        "alias_mapping_confirm.html",
+                        mode=mode,
+                        alias_id=alias_id,
+                        station_raw=station_raw,
+                        groups=plan,
+                        action_url=url_for("alias_mapping_confirm"),
+                        heading=f"Confirm mapping '{station_raw.strip()}'",
+                    )
+                try:
+                    assign_station(conn, alias_id, station_raw)
+                    conn.commit()
+                    flash(f"Mapped '{station_raw.strip()}' to the selected alias.", "message")
+                except ValueError as exc:
+                    flash(str(exc), "error")
     finally:
         conn.close()
     return redirect(url_for("aliases_page"))
@@ -181,11 +229,26 @@ def alias_reassign():
             flash("Choose an alias before submitting.", "error")
         else:
             try:
-                assign_station(conn, alias_id, station_raw)
-                conn.commit()
-                flash(f"Reassigned '{station_raw.strip()}' to the selected alias.", "message")
+                plan = strike_migration_plan(conn, station_raw, alias_id, "reassign")
             except ValueError as exc:
                 flash(str(exc), "error")
+            else:
+                if plan:
+                    return render_template(
+                        "alias_mapping_confirm.html",
+                        mode="reassign",
+                        alias_id=alias_id,
+                        station_raw=station_raw,
+                        groups=plan,
+                        action_url=url_for("alias_mapping_confirm"),
+                        heading=f"Confirm reassigning '{station_raw.strip()}'",
+                    )
+                try:
+                    assign_station(conn, alias_id, station_raw)
+                    conn.commit()
+                    flash(f"Reassigned '{station_raw.strip()}' to the selected alias.", "message")
+                except ValueError as exc:
+                    flash(str(exc), "error")
     finally:
         conn.close()
     return redirect(url_for("aliases_page"))
@@ -197,11 +260,66 @@ def alias_unassign():
     try:
         station_raw = request.form.get("station_raw", "")
         try:
-            unassign_station(conn, station_raw)
-            conn.commit()
-            flash(f"Unmapped '{station_raw.strip()}' and recomputed routes.", "message")
+            plan = strike_migration_plan(conn, station_raw, None, "unassign")
         except ValueError as exc:
             flash(str(exc), "error")
+        else:
+            if plan:
+                return render_template(
+                    "alias_mapping_confirm.html",
+                    mode="unassign",
+                    alias_id=None,
+                    station_raw=station_raw,
+                    groups=plan,
+                    action_url=url_for("alias_mapping_confirm"),
+                    heading=f"Confirm unmapping '{station_raw.strip()}'",
+                )
+            try:
+                unassign_station(conn, station_raw)
+                conn.commit()
+                flash(f"Unmapped '{station_raw.strip()}' and recomputed routes.", "message")
+            except ValueError as exc:
+                flash(str(exc), "error")
+    finally:
+        conn.close()
+    return redirect(url_for("aliases_page"))
+
+
+@app.route("/aliases/mapping/confirm", methods=["POST"])
+def alias_mapping_confirm():
+    conn = db_conn()
+    try:
+        mode = request.form.get("mode", "")
+        alias_id = request.form.get("alias_id", type=int)
+        station_raw = request.form.get("station_raw", "")
+        choice = request.form.get("strike_migration", "discard")
+        if mode not in {"assign", "reassign", "unassign"}:
+            flash("Unknown mapping mode.", "error")
+            return redirect(url_for("aliases_page"))
+        if mode != "unassign" and alias_id is None:
+            flash("Choose an alias before submitting.", "error")
+            return redirect(url_for("aliases_page"))
+        try:
+            plan = strike_migration_plan(conn, station_raw, alias_id, mode)
+        except ValueError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("aliases_page"))
+
+        with conn:
+            if mode == "unassign":
+                unassign_station(conn, station_raw)
+            else:
+                assign_station(conn, alias_id, station_raw)
+            if choice == "migrate":
+                migrate_strike_decisions(conn, plan)
+
+        if mode == "unassign":
+            message = f"Unmapped '{station_raw.strip()}' and recomputed routes."
+        else:
+            message = f"Mapped '{station_raw.strip()}' to the selected alias."
+        if plan:
+            message += " Strike decisions migrated." if choice == "migrate" else " Strike decisions discarded."
+        flash(message, "message")
     finally:
         conn.close()
     return redirect(url_for("aliases_page"))
@@ -211,20 +329,44 @@ def alias_unassign():
 def routes_page():
     conn = db_conn()
     try:
+        rebuild_routes(conn)
+        conn.commit()
+
+        endpoint_key = request.args.get("endpoint_key")
         alias_id = request.args.get("alias_id", type=int)
+        if endpoint_key is None and alias_id is not None:
+            endpoint_key = alias_endpoint_key(alias_id)
+
         endpoint = request.args.get("endpoint")
-        if alias_id is None:
+        if endpoint_key is None:
             endpoint = None
-        elif endpoint not in {"start", "end", "both"}:
-            endpoint = "both"
-        routes = get_routes(conn, endpoint_alias_id=alias_id, endpoint=endpoint)
-        aliases = list_aliases(conn)
+        else:
+            try:
+                parse_endpoint_key(endpoint_key)
+            except ValueError:
+                endpoint_key = None
+                endpoint = None
+            else:
+                if endpoint not in {"start", "end", "both"}:
+                    endpoint = "both"
+
+        page = request.args.get("page", type=int)
+        routes = get_routes(conn, endpoint_key=endpoint_key, endpoint=endpoint)
+        options = endpoint_options(conn)
+        selected_label = None
+        for option in options:
+            if option["key"] == endpoint_key:
+                selected_label = option["label"]
+                break
+        sliced_routes, page_info = paginate(routes, page)
         return render_template(
             "routes.html",
-            routes=routes,
-            aliases=aliases,
-            selected_alias_id=alias_id,
+            routes=sliced_routes,
+            endpoint_options=options,
+            selected_endpoint_key=endpoint_key,
+            selected_endpoint_label=selected_label,
             selected_endpoint=endpoint,
+            page_info=page_info,
         )
     finally:
         conn.close()
@@ -234,8 +376,12 @@ def routes_page():
 def review_page():
     conn = db_conn()
     try:
+        rebuild_routes(conn)
+        conn.commit()
         routes = get_routes(conn)
-        return render_template("review.html", routes=routes)
+        page = request.args.get("page", type=int)
+        sliced_routes, page_info = paginate(routes, page)
+        return render_template("review.html", routes=sliced_routes, page_info=page_info)
     finally:
         conn.close()
 
@@ -316,8 +462,13 @@ def issue_discard(issue_id):
 def cost_page():
     conn = db_conn()
     try:
+        rebuild_routes(conn)
+        conn.commit()
         context = cost_context(conn)
-        return render_template("cost.html", context=context)
+        page = request.args.get("page", type=int)
+        sliced_routes, page_info = paginate(context["future_routes"], page)
+        context["future_routes"] = sliced_routes
+        return render_template("cost.html", context=context, page_info=page_info)
     finally:
         conn.close()
 

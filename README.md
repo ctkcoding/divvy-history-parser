@@ -35,10 +35,11 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 
 - **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
 - **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias.
-- **Routes** — unordered alias pairs sorted by all-time frequency, with endpoint filters (starts, ends, or both endpoints touching the alias), direction-specific ride counts, and first/last seen derived from ride start times in Chicago local time.
-- **Review** — strike routes with reasons (undoable); historical frequency remains visible.
+- **Routes** — unordered location pairs (aliases or unmapped stations) sorted by all-time frequency, with endpoint filters for either endpoint type, direction-specific ride counts, first/last seen derived from ride start times in Chicago local time, and pagination at 200 routes per page. The endpoint dropdown combines aliases and unmapped stations, ranked by trip count and showing trip/route counts.
+- **Review** — strike routes with reasons (undoable); unmapped-involved routes are included, and historical frequency remains visible. Paginated at 200 routes per page.
 - **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
-- **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet.
+- **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet. Paginated at 200 routes per page.
+- **Alias mapping confirmation** — when mapping, reassigning, or unmapping a station would change struck routes, a confirmation dialog asks whether to migrate or discard those strike decisions before committing.
 
 Date/time values are stored as raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling is performed. The app is local/single-user with no authentication.
 

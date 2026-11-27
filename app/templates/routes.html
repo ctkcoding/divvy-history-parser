@@ -1,27 +1,21 @@
 {% extends "base.html" %}
-{% import "_alias_picker.html" as alias_picker %}
+{% import "_endpoint_picker.html" as endpoint_picker %}
+{% import "_pagination.html" as pagination %}
 {% block title %}Routes{% endblock %}
 {% block content %}
 <section class="card">
   <h2>Routes</h2>
-  <p class="hint">Routes are unordered alias pairs; all-time frequency combines both directions.</p>
-  <p class="hint">Endpoint filters require a selected alias. “Both endpoints” shows routes where the alias is at either start or end.</p>
-  <p class="hint">First/last seen come from ride start times in Chicago local time; no UTC conversion.</p>
-
-  {% set selected_alias = namespace(name='') %}
-  {% for alias in aliases %}
-    {% if alias.id == selected_alias_id %}
-      {% set selected_alias.name = alias.name %}
-    {% endif %}
-  {% endfor %}
+  <p class="hint">Routes are unordered location pairs; all-time frequency combines both directions.</p>
+  <p class="hint">Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.</p>
+  <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
 
   <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
-    {{ alias_picker.alias_picker("route-alias", aliases, "All routes — type to filter aliases", empty_means_all=True, selected_id=selected_alias_id, selected_name=selected_alias.name) }}
+    {{ endpoint_picker.endpoint_picker("route-endpoint-key", endpoint_options, "All routes — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
     <label class="visually-hidden" for="route-endpoint">Endpoint</label>
     <select id="route-endpoint" name="endpoint">
       <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
-      <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected alias</option>
-      <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected alias</option>
+      <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected location</option>
+      <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected location</option>
     </select>
     <button type="submit">Filter</button>
     <a class="hint" href="{{ url_for('routes_page') }}">Clear</a>
@@ -30,16 +24,20 @@
   {% if routes %}
   <table>
     <tr>
-      <th>Alias pair</th>
+      <th>Location pair</th>
       <th>All-time rides</th>
-      {% if selected_alias_id and selected_endpoint %}<th>Endpoint rides</th>{% endif %}
+      {% if selected_endpoint_key and selected_endpoint %}<th>Endpoint rides</th>{% endif %}
       <th>First seen</th><th>Last seen</th><th>Status</th>
     </tr>
     {% for route in routes %}
     <tr class="{% if route.struck %}struck{% endif %}">
-      <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
+      <td>
+        {% if route.endpoint_a_kind == 'station' %}{{ route.endpoint_a_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_a_name }}{% endif %}
+        ↔
+        {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}{% endif %}
+      </td>
       <td><span class="badge">{{ route.ride_count }}</span></td>
-      {% if selected_alias_id and selected_endpoint %}
+      {% if selected_endpoint_key and selected_endpoint %}
       <td>
         {% if selected_endpoint == 'start' %}
         <span class="badge">{{ route.start_count }} starts</span>
@@ -63,6 +61,7 @@
     </tr>
     {% endfor %}
   </table>
+  {{ pagination.pagination('routes_page', page_info, endpoint_key=selected_endpoint_key, endpoint=selected_endpoint) }}
   {% else %}
   <p class="hint">No routes yet. Import rides and map stations to aliases.</p>
   {% endif %}
@@ -70,5 +69,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
+<script src="{{ url_for('static', filename='endpoint-picker.js') }}" defer></script>
 {% endblock %}

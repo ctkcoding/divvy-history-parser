@@ -59,14 +59,39 @@ CREATE TABLE IF NOT EXISTS alias_stations (
 
 CREATE TABLE IF NOT EXISTS routes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    alias_a_id INTEGER NOT NULL REFERENCES station_aliases(id) ON DELETE CASCADE,
-    alias_b_id INTEGER NOT NULL REFERENCES station_aliases(id) ON DELETE CASCADE,
+    endpoint_a_key TEXT NOT NULL,
+    endpoint_a_kind TEXT NOT NULL CHECK (endpoint_a_kind IN ('alias', 'station')),
+    endpoint_a_alias_id INTEGER REFERENCES station_aliases(id) ON DELETE CASCADE,
+    endpoint_a_station_raw TEXT,
+    endpoint_b_key TEXT NOT NULL,
+    endpoint_b_kind TEXT NOT NULL CHECK (endpoint_b_kind IN ('alias', 'station')),
+    endpoint_b_alias_id INTEGER REFERENCES station_aliases(id) ON DELETE CASCADE,
+    endpoint_b_station_raw TEXT,
     ride_count INTEGER NOT NULL DEFAULT 0,
     first_seen TEXT,
     last_seen TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (alias_a_id, alias_b_id),
-    CHECK (alias_a_id <= alias_b_id)
+    UNIQUE (endpoint_a_key, endpoint_b_key),
+    CHECK (
+        (endpoint_a_kind = 'alias' AND endpoint_a_alias_id IS NOT NULL AND endpoint_a_station_raw IS NULL)
+        OR (endpoint_a_kind = 'station' AND endpoint_a_alias_id IS NULL AND endpoint_a_station_raw IS NOT NULL)
+    ),
+    CHECK (
+        (endpoint_b_kind = 'alias' AND endpoint_b_alias_id IS NOT NULL AND endpoint_b_station_raw IS NULL)
+        OR (endpoint_b_kind = 'station' AND endpoint_b_alias_id IS NULL AND endpoint_b_station_raw IS NOT NULL)
+    ),
+    CHECK (
+        endpoint_a_key = CASE
+            WHEN endpoint_a_kind = 'alias' THEN 'alias:' || endpoint_a_alias_id
+            ELSE 'station:' || endpoint_a_station_raw
+        END
+    ),
+    CHECK (
+        endpoint_b_key = CASE
+            WHEN endpoint_b_kind = 'alias' THEN 'alias:' || endpoint_b_alias_id
+            ELSE 'station:' || endpoint_b_station_raw
+        END
+    )
 );
 
 CREATE TABLE IF NOT EXISTS route_decisions (
@@ -90,6 +115,98 @@ CREATE TABLE IF NOT EXISTS import_issues (
 );
 """
 
+NEW_ROUTES_SCHEMA = """
+CREATE TABLE routes_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    endpoint_a_key TEXT NOT NULL,
+    endpoint_a_kind TEXT NOT NULL CHECK (endpoint_a_kind IN ('alias', 'station')),
+    endpoint_a_alias_id INTEGER REFERENCES station_aliases(id) ON DELETE CASCADE,
+    endpoint_a_station_raw TEXT,
+    endpoint_b_key TEXT NOT NULL,
+    endpoint_b_kind TEXT NOT NULL CHECK (endpoint_b_kind IN ('alias', 'station')),
+    endpoint_b_alias_id INTEGER REFERENCES station_aliases(id) ON DELETE CASCADE,
+    endpoint_b_station_raw TEXT,
+    ride_count INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT,
+    last_seen TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (endpoint_a_key, endpoint_b_key),
+    CHECK (
+        (endpoint_a_kind = 'alias' AND endpoint_a_alias_id IS NOT NULL AND endpoint_a_station_raw IS NULL)
+        OR (endpoint_a_kind = 'station' AND endpoint_a_alias_id IS NULL AND endpoint_a_station_raw IS NOT NULL)
+    ),
+    CHECK (
+        (endpoint_b_kind = 'alias' AND endpoint_b_alias_id IS NOT NULL AND endpoint_b_station_raw IS NULL)
+        OR (endpoint_b_kind = 'station' AND endpoint_b_alias_id IS NULL AND endpoint_b_station_raw IS NOT NULL)
+    ),
+    CHECK (
+        endpoint_a_key = CASE
+            WHEN endpoint_a_kind = 'alias' THEN 'alias:' || endpoint_a_alias_id
+            ELSE 'station:' || endpoint_a_station_raw
+        END
+    ),
+    CHECK (
+        endpoint_b_key = CASE
+            WHEN endpoint_b_kind = 'alias' THEN 'alias:' || endpoint_b_alias_id
+            ELSE 'station:' || endpoint_b_station_raw
+        END
+    )
+);
+"""
+
+ROUTES_INDEXES = """
+CREATE INDEX IF NOT EXISTS routes_endpoint_a_key_idx ON routes(endpoint_a_key);
+CREATE INDEX IF NOT EXISTS routes_endpoint_b_key_idx ON routes(endpoint_b_key);
+CREATE INDEX IF NOT EXISTS routes_endpoint_a_alias_idx ON routes(endpoint_a_alias_id);
+CREATE INDEX IF NOT EXISTS routes_endpoint_b_alias_idx ON routes(endpoint_b_alias_id);
+CREATE INDEX IF NOT EXISTS routes_endpoint_a_station_idx ON routes(endpoint_a_station_raw);
+CREATE INDEX IF NOT EXISTS routes_endpoint_b_station_idx ON routes(endpoint_b_station_raw);
+"""
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def migrate_routes_table(conn: sqlite3.Connection) -> bool:
+    """Migrate legacy alias-pair routes to generalized endpoint routes.
+
+    Existing route IDs are copied verbatim so route_decisions survive. Foreign
+    keys are disabled around the table swap so dropping the legacy routes table
+    does not cascade-delete decisions.
+    """
+    columns = _table_columns(conn, "routes")
+    if not columns or "endpoint_a_key" in columns:
+        return False
+    if "alias_a_id" not in columns or "alias_b_id" not in columns:
+        return False
+
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(NEW_ROUTES_SCHEMA)
+        conn.execute(
+            """
+            INSERT INTO routes_new (
+                id, endpoint_a_key, endpoint_a_kind, endpoint_a_alias_id,
+                endpoint_a_station_raw, endpoint_b_key, endpoint_b_kind,
+                endpoint_b_alias_id, endpoint_b_station_raw, ride_count,
+                first_seen, last_seen, updated_at
+            )
+            SELECT id, 'alias:' || alias_a_id, 'alias', alias_a_id, NULL,
+                   'alias:' || alias_b_id, 'alias', alias_b_id, NULL,
+                   ride_count, first_seen, last_seen, updated_at
+            FROM routes
+            """
+        )
+        conn.execute("DROP TABLE routes")
+        conn.execute("ALTER TABLE routes_new RENAME TO routes")
+        conn.executescript(ROUTES_INDEXES)
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return True
+
 
 def connect(db_path=None) -> sqlite3.Connection:
     """Open SQLite with row access by column name and foreign keys enabled."""
@@ -106,8 +223,11 @@ def connect(db_path=None) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create all tables if they do not exist."""
+    """Create all tables if they do not exist and migrate legacy routes."""
     conn.executescript(SCHEMA)
+    conn.commit()
+    migrate_routes_table(conn)
+    conn.executescript(ROUTES_INDEXES)
     conn.commit()
 
 

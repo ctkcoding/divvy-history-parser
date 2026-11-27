@@ -13,7 +13,7 @@
     <p class="sub">Local ride-history archive: import rides, map stations to aliases, and review routes.</p>
     <nav class="tabs" aria-label="Pages">
       <a class="tab {% if ep in ['index', 'upload_page'] %}active{% endif %}" href="{{ url_for('index') }}">Upload</a>
-      <a class="tab {% if ep in ['aliases_page', 'aliases_create', 'alias_rename', 'alias_delete', 'alias_assign', 'alias_reassign', 'alias_unassign'] %}active{% endif %}" href="{{ url_for('aliases_page') }}">Aliases</a>
+      <a class="tab {% if ep in ['aliases_page', 'aliases_create', 'alias_rename', 'alias_delete', 'alias_assign', 'alias_reassign', 'alias_unassign', 'alias_mapping_confirm'] %}active{% endif %}" href="{{ url_for('aliases_page') }}">Aliases</a>
       <a class="tab {% if ep == 'routes_page' %}active{% endif %}" href="{{ url_for('routes_page') }}">Routes</a>
       <a class="tab {% if ep in ['review_page', 'review_strike', 'review_undo'] %}active{% endif %}" href="{{ url_for('review_page') }}">Review</a>
       <a class="tab {% if ep in ['issues_page', 'issue_clean', 'issue_discard'] %}active{% endif %}" href="{{ url_for('issues_page') }}">Issues</a>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_pagination.html" as pagination %}
 {% block title %}Review{% endblock %}
 {% block content %}
 <section class="card">
@@ -7,10 +8,14 @@
 
   {% if routes %}
   <table>
-    <tr><th>Alias pair</th><th>All-time rides</th><th>Status</th><th>Reason</th><th>Action</th></tr>
+    <tr><th>Location pair</th><th>All-time rides</th><th>Status</th><th>Reason</th><th>Action</th></tr>
     {% for route in routes %}
     <tr class="{% if route.struck %}struck{% endif %}">
-      <td>{{ route.alias_a_name }} ↔ {{ route.alias_b_name }}</td>
+      <td>
+        {% if route.endpoint_a_kind == 'station' %}{{ route.endpoint_a_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_a_name }}{% endif %}
+        ↔
+        {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}{% endif %}
+      </td>
       <td><span class="badge">{{ route.ride_count }}</span></td>
       <td>
         {% if route.struck %}
@@ -36,6 +41,7 @@
     </tr>
     {% endfor %}
   </table>
+  {{ pagination.pagination('review_page', page_info) }}
   {% else %}
   <p class="hint">No routes to review yet.</p>
   {% endif %}

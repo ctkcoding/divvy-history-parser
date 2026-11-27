@@ -1,4 +1,4 @@
-"""Route aggregation, endpoint filters, and strike decisions."""
+"""Route aggregation, endpoint filters, strike decisions, and endpoint options."""
 
 from __future__ import annotations
 
@@ -12,8 +12,54 @@ TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 
 
 def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
-    """Routes are unordered alias pairs; smaller alias ID is canonical first."""
+    """Alias-only canonical pair retained for alias route comparisons."""
     return tuple(sorted((alias_one, alias_two)))
+
+
+def normalize_station_raw(station_raw: str) -> str:
+    return " ".join(station_raw.split())
+
+
+def alias_endpoint_key(alias_id: int) -> str:
+    return f"alias:{alias_id}"
+
+
+def station_endpoint_key(station_raw: str) -> str:
+    return f"station:{normalize_station_raw(station_raw)}"
+
+
+def parse_endpoint_key(endpoint_key: str) -> tuple[str, int | str]:
+    prefix, _, value = endpoint_key.partition(":")
+    if prefix == "alias":
+        try:
+            alias_id = int(value)
+        except ValueError as exc:
+            raise ValueError(f"Invalid alias endpoint key '{endpoint_key}'.") from exc
+        if alias_id < 1:
+            raise ValueError(f"Invalid alias endpoint key '{endpoint_key}'.")
+        return ("alias", alias_id)
+    if prefix == "station":
+        station = normalize_station_raw(value)
+        if not station:
+            raise ValueError("Station endpoint key cannot be empty.")
+        return ("station", station)
+    raise ValueError("Endpoint key must start with 'alias:' or 'station:'.")
+
+
+def endpoint_sort_key(endpoint_key: str) -> tuple[int, int | str]:
+    kind, value = parse_endpoint_key(endpoint_key)
+    if kind == "alias":
+        return (0, value)
+    return (1, value.casefold())
+
+
+def canonical_endpoint_pair(
+    endpoint_a_key: str, endpoint_b_key: str
+) -> tuple[str, str]:
+    """Routes are unordered endpoint pairs; alias endpoints sort numerically first."""
+    keys = [endpoint_a_key, endpoint_b_key]
+    keys.sort(key=endpoint_sort_key)
+    return (keys[0], keys[1])
 
 
 def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) -> datetime | None:
@@ -51,29 +97,47 @@ def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) 
     return ride_date.replace(hour=hour, minute=minute)
 
 
-def rebuild_routes(conn: sqlite3.Connection) -> None:
-    """Recompute all-time route frequency and ride-derived metadata.
+def _alias_station_map(conn: sqlite3.Connection) -> dict[str, int]:
+    rows = conn.execute("SELECT station_raw, alias_id FROM alias_stations").fetchall()
+    return {row["station_raw"]: row["alias_id"] for row in rows}
 
-    Existing route IDs are preserved where possible so strike decisions survive
-    alias edits; obsolete pairs are removed. ``first_seen`` and ``last_seen``
-    come from actual ride start times, not import timestamps.
+
+def _endpoint_key_for_station(station_raw: str, alias_map: dict[str, int]) -> str:
+    station = normalize_station_raw(station_raw)
+    alias_id = alias_map.get(station)
+    if alias_id is None:
+        return station_endpoint_key(station)
+    return alias_endpoint_key(alias_id)
+
+
+def _endpoint_columns(endpoint_key: str) -> dict[str, object]:
+    kind, value = parse_endpoint_key(endpoint_key)
+    if kind == "alias":
+        return {"kind": "alias", "alias_id": value, "station_raw": None}
+    return {"kind": "station", "alias_id": None, "station_raw": value}
+
+
+def rebuild_routes(conn: sqlite3.Connection) -> None:
+    """Recompute all-time route frequency from alias or unmapped endpoints.
+
+    Existing route IDs are preserved where the endpoint pair is unchanged so
+    strike decisions survive alias edits. ``first_seen`` and ``last_seen`` come
+    from actual ride start times, not import timestamps.
     """
+    alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
-        SELECT sa.alias_id AS start_alias_id,
-               ea.alias_id AS end_alias_id,
-               r.date_raw AS date_raw,
-               r.start_time_raw AS start_time_raw
-        FROM rides r
-        JOIN alias_stations sa ON sa.station_raw = r.start_station_raw
-        JOIN alias_stations ea ON ea.station_raw = r.end_station_raw
-        WHERE r.start_station_raw IS NOT NULL AND r.end_station_raw IS NOT NULL
+        SELECT date_raw, start_time_raw, start_station_raw, end_station_raw
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
         """
     ).fetchall()
 
-    aggregated: dict[tuple[int, int], dict[str, object]] = {}
+    aggregated: dict[tuple[str, str], dict[str, object]] = {}
     for row in rows:
-        pair = canonical_pair(row["start_alias_id"], row["end_alias_id"])
+        start_key = _endpoint_key_for_station(row["start_station_raw"], alias_map)
+        end_key = _endpoint_key_for_station(row["end_station_raw"], alias_map)
+        pair = canonical_endpoint_pair(start_key, end_key)
         entry = aggregated.setdefault(pair, {"ride_count": 0, "first_seen": None, "last_seen": None})
         entry["ride_count"] += 1
         seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
@@ -86,8 +150,10 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
             entry["last_seen"] = seen_text
 
     existing = {
-        (row["alias_a_id"], row["alias_b_id"]): row["id"]
-        for row in conn.execute("SELECT id, alias_a_id, alias_b_id FROM routes").fetchall()
+        (row["endpoint_a_key"], row["endpoint_b_key"]): row["id"]
+        for row in conn.execute(
+            "SELECT id, endpoint_a_key, endpoint_b_key FROM routes"
+        ).fetchall()
     }
 
     for pair, data in aggregated.items():
@@ -101,80 +167,221 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
                 (data["ride_count"], data["first_seen"], data["last_seen"], existing[pair]),
             )
         else:
+            endpoint_a = _endpoint_columns(pair[0])
+            endpoint_b = _endpoint_columns(pair[1])
             conn.execute(
                 """
-                INSERT INTO routes (alias_a_id, alias_b_id, ride_count, first_seen, last_seen)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO routes (
+                    endpoint_a_key, endpoint_a_kind, endpoint_a_alias_id,
+                    endpoint_a_station_raw, endpoint_b_key, endpoint_b_kind,
+                    endpoint_b_alias_id, endpoint_b_station_raw,
+                    ride_count, first_seen, last_seen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (pair[0], pair[1], data["ride_count"], data["first_seen"], data["last_seen"]),
+                (
+                    pair[0],
+                    endpoint_a["kind"],
+                    endpoint_a["alias_id"],
+                    endpoint_a["station_raw"],
+                    pair[1],
+                    endpoint_b["kind"],
+                    endpoint_b["alias_id"],
+                    endpoint_b["station_raw"],
+                    data["ride_count"],
+                    data["first_seen"],
+                    data["last_seen"],
+                ),
             )
 
     for pair in existing:
         if pair not in aggregated:
             conn.execute(
-                "DELETE FROM routes WHERE alias_a_id = ? AND alias_b_id = ?", pair
+                "DELETE FROM routes WHERE endpoint_a_key = ? AND endpoint_b_key = ?",
+                pair,
             )
 
 
-def endpoint_counts(conn: sqlite3.Connection, alias_id: int) -> dict[tuple[int, int], dict[str, int]]:
-    """Per-route direction counts for a selected alias.
+def endpoint_counts(
+    conn: sqlite3.Connection, endpoint_key: str
+) -> dict[tuple[str, str], dict[str, int]]:
+    """Per-route direction counts for a selected alias or unmapped station.
 
-    ``start_count`` counts rides on the route that start at the alias and
-    ``end_count`` counts rides that end there. Self routes count each ride at
-    both endpoints, so their start and end counts equal the combined total.
+    ``start_count`` counts rides starting at the endpoint and ``end_count``
+    counts rides ending there. Self routes count each ride at both endpoints.
     """
+    kind, value = parse_endpoint_key(endpoint_key)
+    selected_key = alias_endpoint_key(value) if kind == "alias" else station_endpoint_key(value)
+    alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
-        SELECT MIN(sa.alias_id, ea.alias_id) AS alias_a_id,
-               MAX(sa.alias_id, ea.alias_id) AS alias_b_id,
-               SUM(CASE WHEN sa.alias_id = ? THEN 1 ELSE 0 END) AS start_count,
-               SUM(CASE WHEN ea.alias_id = ? THEN 1 ELSE 0 END) AS end_count
-        FROM rides r
-        JOIN alias_stations sa ON sa.station_raw = r.start_station_raw
-        JOIN alias_stations ea ON ea.station_raw = r.end_station_raw
-        WHERE sa.alias_id = ? OR ea.alias_id = ?
-        GROUP BY MIN(sa.alias_id, ea.alias_id), MAX(sa.alias_id, ea.alias_id)
-        """,
-        (alias_id, alias_id, alias_id, alias_id),
+        SELECT start_station_raw, end_station_raw
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
     ).fetchall()
-    return {
-        (row["alias_a_id"], row["alias_b_id"]): {
-            "start_count": row["start_count"],
-            "end_count": row["end_count"],
-        }
-        for row in rows
-    }
+
+    counts: dict[tuple[str, str], dict[str, int]] = {}
+    for row in rows:
+        start_key = _endpoint_key_for_station(row["start_station_raw"], alias_map)
+        end_key = _endpoint_key_for_station(row["end_station_raw"], alias_map)
+        pair = canonical_endpoint_pair(start_key, end_key)
+        entry = counts.setdefault(pair, {"start_count": 0, "end_count": 0})
+        if start_key == selected_key:
+            entry["start_count"] += 1
+        if end_key == selected_key:
+            entry["end_count"] += 1
+    return counts
+
+
+def endpoint_label(conn: sqlite3.Connection, endpoint_key: str) -> str:
+    kind, value = parse_endpoint_key(endpoint_key)
+    if kind == "alias":
+        row = conn.execute(
+            "SELECT name FROM station_aliases WHERE id = ?", (value,)
+        ).fetchone()
+        return row["name"] if row is not None else f"Alias {value}"
+    return value
+
+
+def route_pair_label(conn: sqlite3.Connection, endpoint_a_key: str, endpoint_b_key: str) -> str:
+    return f"{endpoint_label(conn, endpoint_a_key)} ↔ {endpoint_label(conn, endpoint_b_key)}"
+
+
+def endpoint_options(conn: sqlite3.Connection) -> list[dict[str, object]]:
+    """Aliases and unmapped stations ranked by trip count, then route count."""
+    alias_names = conn.execute(
+        "SELECT id, name FROM station_aliases ORDER BY name ASC"
+    ).fetchall()
+
+    alias_trip_rows = conn.execute(
+        """
+        SELECT sa.alias_id AS alias_id, COUNT(DISTINCT r.id) AS trip_count
+        FROM rides r
+        JOIN alias_stations sa
+          ON sa.station_raw = r.start_station_raw OR sa.station_raw = r.end_station_raw
+        WHERE r.start_station_raw IS NOT NULL OR r.end_station_raw IS NOT NULL
+        GROUP BY sa.alias_id
+        """
+    ).fetchall()
+    alias_trip_counts = {row["alias_id"]: row["trip_count"] for row in alias_trip_rows}
+
+    alias_route_rows = conn.execute(
+        """
+        SELECT alias_id, COUNT(DISTINCT route_id) AS route_count
+        FROM (
+            SELECT rt.id AS route_id, rt.endpoint_a_alias_id AS alias_id
+            FROM routes rt
+            WHERE rt.endpoint_a_alias_id IS NOT NULL
+            UNION ALL
+            SELECT rt.id, rt.endpoint_b_alias_id
+            FROM routes rt
+            WHERE rt.endpoint_b_alias_id IS NOT NULL
+        )
+        GROUP BY alias_id
+        """
+    ).fetchall()
+    alias_route_counts = {row["alias_id"]: row["route_count"] for row in alias_route_rows}
+
+    unmapped_rows = conn.execute(
+        """
+        SELECT station_raw, COUNT(DISTINCT ride_id) AS trip_count
+        FROM (
+            SELECT r.id AS ride_id, r.start_station_raw AS station_raw
+            FROM rides r
+            WHERE r.start_station_raw IS NOT NULL
+            UNION ALL
+            SELECT r.id, r.end_station_raw
+            FROM rides r
+            WHERE r.end_station_raw IS NOT NULL
+        )
+        WHERE station_raw NOT IN (SELECT station_raw FROM alias_stations)
+        GROUP BY station_raw
+        """
+    ).fetchall()
+
+    station_route_rows = conn.execute(
+        """
+        SELECT station_raw, COUNT(DISTINCT route_id) AS route_count
+        FROM (
+            SELECT rt.id AS route_id, rt.endpoint_a_station_raw AS station_raw
+            FROM routes rt
+            WHERE rt.endpoint_a_station_raw IS NOT NULL
+            UNION ALL
+            SELECT rt.id, rt.endpoint_b_station_raw
+            FROM routes rt
+            WHERE rt.endpoint_b_station_raw IS NOT NULL
+        )
+        GROUP BY station_raw
+        """
+    ).fetchall()
+    station_route_counts = {row["station_raw"]: row["route_count"] for row in station_route_rows}
+
+    options: list[dict[str, object]] = []
+    for alias in alias_names:
+        options.append(
+            {
+                "key": alias_endpoint_key(alias["id"]),
+                "label": alias["name"],
+                "kind": "alias",
+                "trip_count": alias_trip_counts.get(alias["id"], 0),
+                "route_count": alias_route_counts.get(alias["id"], 0),
+            }
+        )
+    for station in unmapped_rows:
+        options.append(
+            {
+                "key": station_endpoint_key(station["station_raw"]),
+                "label": station["station_raw"],
+                "kind": "station",
+                "trip_count": station["trip_count"],
+                "route_count": station_route_counts.get(station["station_raw"], 0),
+            }
+        )
+
+    options.sort(
+        key=lambda option: (
+            -option["trip_count"],
+            -option["route_count"],
+            option["label"].casefold(),
+        )
+    )
+    return options
 
 
 def get_routes(
     conn: sqlite3.Connection,
-    endpoint_alias_id: int | None = None,
+    endpoint_key: str | None = None,
     endpoint: str | None = None,
 ) -> list[sqlite3.Row | dict[str, object]]:
     """Routes sorted by all-time frequency, with optional endpoint filter.
 
     ``endpoint`` accepts ``start``, ``end``, or ``both``. ``both`` returns routes
-    touching the alias at either start or end. Filtered rows include
+    touching the endpoint at either start or end. Filtered rows include
     ``start_count`` and ``end_count`` alongside the combined ``ride_count``.
     """
     rows = conn.execute(
         """
-        SELECT rt.id, rt.alias_a_id, rt.alias_b_id, rt.ride_count,
-               rt.first_seen, rt.last_seen,
-               aa.name AS alias_a_name, ab.name AS alias_b_name,
+        SELECT rt.id,
+               rt.endpoint_a_key, rt.endpoint_a_kind, rt.endpoint_a_alias_id,
+               rt.endpoint_a_station_raw,
+               rt.endpoint_b_key, rt.endpoint_b_kind, rt.endpoint_b_alias_id,
+               rt.endpoint_b_station_raw,
+               rt.ride_count, rt.first_seen, rt.last_seen,
+               COALESCE(aa.name, rt.endpoint_a_station_raw) AS endpoint_a_name,
+               COALESCE(ab.name, rt.endpoint_b_station_raw) AS endpoint_b_name,
                COALESCE(d.struck, 0) AS struck, d.reason
         FROM routes rt
-        JOIN station_aliases aa ON aa.id = rt.alias_a_id
-        JOIN station_aliases ab ON ab.id = rt.alias_b_id
+        LEFT JOIN station_aliases aa ON aa.id = rt.endpoint_a_alias_id
+        LEFT JOIN station_aliases ab ON ab.id = rt.endpoint_b_alias_id
         LEFT JOIN route_decisions d ON d.route_id = rt.id
-        ORDER BY rt.ride_count DESC, aa.name ASC, ab.name ASC
+        ORDER BY rt.ride_count DESC, endpoint_a_name ASC, endpoint_b_name ASC
         """
     ).fetchall()
 
-    if endpoint_alias_id is not None and endpoint is not None:
+    if endpoint_key is not None and endpoint is not None:
         if endpoint not in {"start", "end", "both"}:
             raise ValueError("endpoint must be 'start', 'end', or 'both'")
-        counts = endpoint_counts(conn, endpoint_alias_id)
+        counts = endpoint_counts(conn, endpoint_key)
         if endpoint == "start":
             allowed = {pair for pair, data in counts.items() if data["start_count"] > 0}
         elif endpoint == "end":
@@ -187,7 +394,7 @@ def get_routes(
             }
         filtered = []
         for row in rows:
-            pair = (row["alias_a_id"], row["alias_b_id"])
+            pair = (row["endpoint_a_key"], row["endpoint_b_key"])
             if pair in allowed:
                 enriched = dict(row)
                 enriched["start_count"] = counts[pair]["start_count"]

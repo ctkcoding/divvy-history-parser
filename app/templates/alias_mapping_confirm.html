@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Confirm station mapping{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>{{ heading }}</h2>
+  <p class="hint">This change affects routes with strike decisions. Choose whether to migrate or discard those decisions before committing.</p>
+
+  {% if groups %}
+  <table>
+    <tr><th colspan="3">Affected routes</th></tr>
+    {% for group in groups %}
+    <tr><td colspan="3"><strong>New route: {{ group.new_label }}</strong></td></tr>
+    {% for old in group.old_routes %}
+    <tr>
+      <td>{{ old.old_label }}</td>
+      <td>{{ old.reason or '' }}</td>
+      <td>{{ group.new_label }}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  <form action="{{ action_url }}" method="post">
+    <input type="hidden" name="mode" value="{{ mode }}">
+    {% if alias_id is not none %}<input type="hidden" name="alias_id" value="{{ alias_id }}">{% endif %}
+    <input type="hidden" name="station_raw" value="{{ station_raw }}">
+    <fieldset class="strike-choice">
+      <legend>Strike decisions</legend>
+      <label><input type="radio" name="strike_migration" value="migrate" checked> Migrate strikes to the new route(s)</label>
+      <label><input type="radio" name="strike_migration" value="discard"> Discard strikes; new routes stay active</label>
+    </fieldset>
+    <div class="actions">
+      <button type="submit">Confirm</button>
+      <a class="hint" href="{{ url_for('aliases_page') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
