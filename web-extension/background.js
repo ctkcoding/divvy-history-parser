@@ -152,29 +152,63 @@ function runShowMore() {
   loop();
 }
 
-// Cleanup helper to release any overlay or scroll lock left after ride expansion
-function cleanupRideOverview() {
+// Cleanup helper to close the ride-detail modal and release any scroll lock left
+// after ride expansion. Divvy may lock scroll on html/body via inline styles or
+// classes, and a remaining overlay/focus trap can block wheel and keyboard scrolling.
+function cleanupModalAndScrollLock() {
+  // Ask the active modal to close. This is more reliable than clicking a guessed backdrop.
+  document.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'Escape', code: 'Escape', bubbles: true
+  }));
+  document.dispatchEvent(new KeyboardEvent('keyup', {
+    key: 'Escape', code: 'Escape', bubbles: true
+  }));
+
+  // Hide overlays/dialogs so they stop intercepting wheel/keyboard scroll.
+  // Keep them in the DOM so the parser can still see any ride cards inside.
   const overlaySelectors = [
     '.modal-backdrop',
     '.full-screen-overlay',
     'div[aria-modal="true"]',
-    'div[data-layer="overlay"]'
+    'div[data-layer="overlay"]',
+    '[role="dialog"]',
+    '[class*="modal"]',
+    '[class*="overlay"]',
+    '[class*="backdrop"]'
   ];
   for (const sel of overlaySelectors) {
-    const overlay = document.querySelector(sel);
-    if (overlay) {
-      try {
-        overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        console.log('Ride Details: dismissed overlay', sel);
-      } catch (e) {
-        console.warn('Ride Details: failed to dismiss overlay', sel, e);
-      }
-    }
+    document.querySelectorAll(sel).forEach(el => {
+      el.style.display = 'none';
+      el.style.pointerEvents = 'none';
+    });
   }
-  if (document.body.style.overflow === 'hidden') {
-    document.body.style.overflow = 'auto';
-    console.log('Ride Details: reset body overflow');
+
+  // Unlock scrolling on html and body. Inline !important overrides any CSS
+  // class that still sets overflow to hidden.
+  for (const el of [document.documentElement, document.body]) {
+    el.style.setProperty('overflow', 'auto', 'important');
+    el.style.setProperty('overflow-x', 'auto', 'important');
+    el.style.setProperty('overflow-y', 'auto', 'important');
+    el.style.removeProperty('position');
+    el.style.removeProperty('top');
+    el.style.removeProperty('left');
+    el.classList.remove(
+      'modal-open',
+      'scroll-lock',
+      'scrollLock',
+      'overflow-hidden',
+      'no-scroll',
+      'body-scroll-lock',
+      'is-scroll-locked'
+    );
   }
+
+  // Return focus to the page so keyboard scrolling works.
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement) {
+    active.blur();
+  }
+  window.focus();
 }
 
 // Manual Ride Details function
@@ -187,7 +221,7 @@ function runRideOverview() {
   async function sequence() {
     const buttons = Array.from(document.querySelectorAll(selector));
     if (buttons.length === 0) {
-      cleanupRideOverview();
+      cleanupModalAndScrollLock();
       extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
       return;
     }
@@ -213,7 +247,7 @@ function runRideOverview() {
     }
 
     await new Promise(r => setTimeout(r, 100));
-    cleanupRideOverview();
+    cleanupModalAndScrollLock();
     extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: clickCount });
   }
   sequence();
@@ -230,30 +264,6 @@ function runExpandAll() {
   const CLICK_DELAY_MS = 500;
   let showMoreClicks = 0;
   let rideOverviewClicks = 0;
-
-  function cleanup() {
-    const overlaySelectors = [
-      '.modal-backdrop',
-      '.full-screen-overlay',
-      'div[aria-modal="true"]',
-      'div[data-layer="overlay"]'
-    ];
-    for (const sel of overlaySelectors) {
-      const overlay = document.querySelector(sel);
-      if (overlay) {
-        try {
-          overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-          console.log('Rip All Rides: dismissed overlay', sel);
-        } catch (e) {
-          console.warn('Rip All Rides: failed to dismiss overlay', sel, e);
-        }
-      }
-    }
-    if (document.body.style.overflow === 'hidden') {
-      document.body.style.overflow = 'auto';
-      console.log('Rip All Rides: reset body overflow');
-    }
-  }
 
   async function clickShowMore() {
     while (true) {
@@ -274,7 +284,7 @@ function runExpandAll() {
   async function expandRides() {
     const buttons = Array.from(document.querySelectorAll(rideOverviewSelector));
     if (buttons.length === 0) {
-      cleanup();
+      cleanupModalAndScrollLock();
       extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
       return;
     }
@@ -300,7 +310,7 @@ function runExpandAll() {
     }
 
     await new Promise(r => setTimeout(r, 100));
-    cleanup();
+    cleanupModalAndScrollLock();
     extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: rideOverviewClicks });
   }
 
