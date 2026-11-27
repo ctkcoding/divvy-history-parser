@@ -5,6 +5,7 @@
   <h2>Routes</h2>
   <p class="hint">Routes are unordered alias pairs; all-time frequency combines both directions.</p>
   <p class="hint">Endpoint filters require a selected alias. “Both endpoints” shows routes where the alias is at either start or end.</p>
+  <p class="hint">First/last seen come from ride start times in Chicago local time; no UTC conversion.</p>
 
   <form class="row" action="{{ url_for('routes_page') }}" method="get">
     <label class="visually-hidden" for="route-alias">Alias</label>
@@ -48,8 +49,8 @@
         {% endif %}
       </td>
       {% endif %}
-      <td>{{ route.first_seen }}</td>
-      <td>{{ route.last_seen }}</td>
+      <td>{{ route.first_seen|format_local_datetime }}</td>
+      <td>{{ route.last_seen|format_local_datetime }}</td>
       <td>
         {% if route.struck %}
         <span class="badge">Struck</span>

@@ -67,6 +67,12 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"home" in routes_response.data
     assert b"work" in routes_response.data
     assert b"1" in routes_response.data
+    assert b"May 13, 2024 10:09 AM" in routes_response.data
+
+    conn = db.connect(server.DB_PATH)
+    imported_at = conn.execute("SELECT imported_at FROM imports").fetchone()[0]
+    conn.close()
+    assert imported_at.encode("utf-8") not in routes_response.data
 
     filtered_response = server_client.get(
         "/routes?alias_id=%d&endpoint=both" % home_id

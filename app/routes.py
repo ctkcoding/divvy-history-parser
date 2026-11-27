@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from datetime import datetime
 
 from app.db import connect, init_db
+
+TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 
 
 def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
@@ -12,21 +16,57 @@ def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
     return tuple(sorted((alias_one, alias_two)))
 
 
+def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) -> datetime | None:
+    """Parse a ride date and start time into a naive local datetime.
+
+    Divvy dates look like ``May 13, 2024`` and times like ``Started at
+    10:09 AM``. No UTC conversion or daylight-saving shift is applied; values
+    remain Chicago/Central local as shown in the source HTML.
+    """
+    if not date_raw or not start_time_raw:
+        return None
+    date_text = " ".join(date_raw.split())
+    ride_date = None
+    for fmt in ("%B %d, %Y", "%b %d, %Y"):
+        try:
+            ride_date = datetime.strptime(date_text, fmt)
+            break
+        except ValueError:
+            continue
+    if ride_date is None:
+        return None
+
+    match = TIME_RE.search(start_time_raw)
+    if match is None:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    meridiem = match.group(3).upper()
+    if hour < 1 or hour > 12 or minute > 59:
+        return None
+    if meridiem == "PM" and hour != 12:
+        hour += 12
+    elif meridiem == "AM" and hour == 12:
+        hour = 0
+    return ride_date.replace(hour=hour, minute=minute)
+
+
 def rebuild_routes(conn: sqlite3.Connection) -> None:
-    """Recompute all-time route frequency from mapped rides.
+    """Recompute all-time route frequency and ride-derived metadata.
 
     Existing route IDs are preserved where possible so strike decisions survive
-    alias edits; obsolete pairs are removed.
+    alias edits; obsolete pairs are removed. ``first_seen`` and ``last_seen``
+    come from actual ride start times, not import timestamps.
     """
     rows = conn.execute(
         """
         SELECT sa.alias_id AS start_alias_id,
                ea.alias_id AS end_alias_id,
-               im.imported_at AS imported_at
+               r.date_raw AS date_raw,
+               r.start_time_raw AS start_time_raw
         FROM rides r
         JOIN alias_stations sa ON sa.station_raw = r.start_station_raw
         JOIN alias_stations ea ON ea.station_raw = r.end_station_raw
-        JOIN imports im ON im.id = r.import_id
         WHERE r.start_station_raw IS NOT NULL AND r.end_station_raw IS NOT NULL
         """
     ).fetchall()
@@ -36,11 +76,14 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
         pair = canonical_pair(row["start_alias_id"], row["end_alias_id"])
         entry = aggregated.setdefault(pair, {"ride_count": 0, "first_seen": None, "last_seen": None})
         entry["ride_count"] += 1
-        imported_at = row["imported_at"]
-        if entry["first_seen"] is None or imported_at < entry["first_seen"]:
-            entry["first_seen"] = imported_at
-        if entry["last_seen"] is None or imported_at > entry["last_seen"]:
-            entry["last_seen"] = imported_at
+        seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+        if seen_at is None:
+            continue
+        seen_text = seen_at.strftime("%Y-%m-%d %H:%M")
+        if entry["first_seen"] is None or seen_text < entry["first_seen"]:
+            entry["first_seen"] = seen_text
+        if entry["last_seen"] is None or seen_text > entry["last_seen"]:
+            entry["last_seen"] = seen_text
 
     existing = {
         (row["alias_a_id"], row["alias_b_id"]): row["id"]

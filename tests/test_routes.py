@@ -1,6 +1,8 @@
+from datetime import datetime
+
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
-from app.routes import canonical_pair, get_routes, rebuild_routes
+from app.routes import canonical_pair, get_routes, parse_ride_start_datetime, rebuild_routes
 from tests.helpers import load_fixture
 
 
@@ -106,9 +108,37 @@ def test_duplicates_do_not_inflate_route_frequency(memory_db):
     assert duplicate_issue is not None
 
 
+def test_parse_ride_start_datetime_handles_local_time():
+    assert parse_ride_start_datetime("May 13, 2024", "Started at 10:09 AM") == datetime(
+        2026, 11, 24, 16, 31
+    )
+    assert parse_ride_start_datetime("May 13, 2024", "Started at 12:05 AM") == datetime(
+        2026, 11, 24, 0, 5
+    )
+    assert parse_ride_start_datetime("May 13, 2024", "Started at 12:05 PM") == datetime(
+        2026, 11, 24, 12, 5
+    )
+    assert parse_ride_start_datetime(None, "Started at 10:09 AM") is None
+    assert parse_ride_start_datetime("May 13, 2024", None) is None
+
+
 def test_route_first_and_last_seen_metadata(memory_db):
     setup_aliases(memory_db, "routes.html")
-    route = get_routes(memory_db)[0]
-    assert route["first_seen"]
-    assert route["last_seen"]
-    assert route["first_seen"] <= route["last_seen"]
+    routes = get_routes(memory_db)
+    home_work = routes[0]
+    home_home = routes[1]
+
+    assert home_work["first_seen"] == "2024-05-02 08:00"
+    assert home_work["last_seen"] == "2024-05-13 16:31"
+    assert home_work["first_seen"] <= home_work["last_seen"]
+
+    assert home_home["first_seen"] == "2024-04-18 09:00"
+    assert home_home["last_seen"] == "2024-04-18 09:00"
+
+
+def test_route_metadata_ignores_import_timestamp(memory_db):
+    setup_aliases(memory_db, "routes.html")
+    imported_at = memory_db.execute("SELECT imported_at FROM imports").fetchone()[0]
+    routes = get_routes(memory_db)
+    assert routes[0]["first_seen"] != imported_at
+    assert routes[0]["last_seen"] != imported_at

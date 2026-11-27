@@ -35,7 +35,7 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 
 - **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
 - **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias.
-- **Routes** — unordered alias pairs sorted by all-time frequency, with endpoint filters (starts, ends, or both endpoints touching the alias) and direction-specific ride counts.
+- **Routes** — unordered alias pairs sorted by all-time frequency, with endpoint filters (starts, ends, or both endpoints touching the alias), direction-specific ride counts, and first/last seen derived from ride start times in Chicago local time.
 - **Review** — strike routes with reasons (undoable); historical frequency remains visible.
 - **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
 - **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet.

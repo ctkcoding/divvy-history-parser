@@ -164,7 +164,7 @@ SQLite tables (names illustrative):
 - `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
 - `station_aliases`: custom name (home, work, beach, etc.).
 - `alias_stations`: alias_id + raw station string; unique station mapping (one alias per station); supports multiple stations per alias.
-- `routes`: canonical unordered alias pair (alias_a_id, alias_b_id), ride_count all-time, first/last seen metadata; recomputed after imports/alias changes. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias at either endpoint) with direction-specific ride counts alongside the combined frequency.
+- `routes`: canonical unordered alias pair (alias_a_id, alias_b_id), ride_count all-time, first/last seen metadata derived from ride start times as ISO local timestamps; recomputed after imports/alias changes. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias at either endpoint) with direction-specific ride counts alongside the combined frequency.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
 - No cost-input table yet; cost logic is deferred until rate details arrive.

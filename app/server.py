@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -31,6 +32,22 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 app.secret_key = "local-single-user-divvy-app"
 
 DB_PATH = os.environ.get("DIVVY_DB_PATH", str(db.DEFAULT_DB_PATH))
+
+
+def format_local_datetime(value: str | None) -> str:
+    """Render stored local ISO timestamps as friendly Chicago-local text."""
+    if not value:
+        return "Unknown"
+    try:
+        dt = datetime.strptime(value, "%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return value
+    hour = dt.hour % 12 or 12
+    meridiem = "AM" if dt.hour < 12 else "PM"
+    return f"{dt.strftime('%B')} {dt.day}, {dt.year} {hour}:{dt.minute:02d} {meridiem}"
+
+
+app.jinja_env.filters["format_local_datetime"] = format_local_datetime
 
 
 def db_conn():
