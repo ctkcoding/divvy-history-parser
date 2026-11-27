@@ -1,7 +1,7 @@
 This repo should cover two main parts. one is simple and the other has a few linked uses
 
 1. a browser extention to extract ride history data from divvy website
-2. another app or set of scripts with a web ui to let me
+2. a server side app that runs in a docker or podman container and serves a web ui to let me:
 - upload the file output by the extension
 - use uploaded data to clean up the ride history data and normalize it into a db file
 - allow me to set custom names for different start and stop locations (ie home, work, beach, etc)
