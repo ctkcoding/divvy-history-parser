@@ -172,13 +172,13 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 ### Phase 1 — Extension capture (keep the HTML ripper)
 - Keep the extension as the existing generic full-HTML ripper. Do not add Divvy-specific parsing, page detection, structured export, or post-processing logic.
-- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML. Recommended manual sequence: Show More → Ride Overview → Rip Page.
+- Keep the Show More and Ride Overview buttons to expand cards and maximize captured data; Rip Page downloads the full HTML without expanding first. Add an **Expand All & Rip** action that runs Show More → Ride Overview → Rip Page automatically so capture cannot skip expansion.
 - Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
 - If Chrome is a target, reconcile MV3 `background.scripts` with Chrome's `background.service_worker` requirement; Firefox currently accepts scripts.
 - Keep injected-function browser API usage consistent when editing `background.js`.
 - Use the committed latest capture `divvy_rip_20240115.html` as the current reference: first two rides expanded, remaining rides collapsed. It will exercise app-side quarantine handling later.
 
-**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm expandable cards are expanded and the full HTML downloads. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
+**Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Expand All & Rip runs Show More → Ride Overview → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
 ### Phase 2 — App skeleton and dependencies
 - Create the `app/` package and templates.

@@ -18,9 +18,10 @@ function resetProgress() {
   text.textContent = '0 clicks';
 }
 
-document.getElementById('ripBtn').addEventListener('click', () => {
-  api.runtime.sendMessage({ type: 'rip' });
-  window.close();
+document.getElementById('captureBtn').addEventListener('click', () => {
+  resetProgress();
+  document.getElementById('progressText').textContent = 'Expanding all rides...';
+  api.runtime.sendMessage({ type: 'capture' });
 });
 
 document.getElementById('showMoreBtn').addEventListener('click', () => {
@@ -33,14 +34,29 @@ document.getElementById('rideOverviewBtn').addEventListener('click', () => {
   api.runtime.sendMessage({ type: 'rideOverview' });
 });
 
-// listen for progress updates
+document.getElementById('ripBtn').addEventListener('click', () => {
+  api.runtime.sendMessage({ type: 'rip' });
+  window.close();
+});
+
+// listen for progress and status updates
 api.runtime.onMessage.addListener(msg => {
+  const bar = document.getElementById('progressBarFill');
+  const text = document.getElementById('progressText');
+
   if (msg.type === 'showMoreProgress' || msg.type === 'rideOverviewProgress') {
     updateProgress(msg.count);
   }
-  if (msg.type === 'showMoreFinished' || msg.type === 'rideOverviewFinished') {
-    // change bar color to indicate completion
-    const bar = document.getElementById('progressBarFill');
-    bar.style.background = '#2196f3'; // blue when finished
+  if (msg.type === 'showMoreFinished') {
+    bar.style.background = '#2196f3';
+    text.textContent = 'Show More complete';
+  }
+  if (msg.type === 'rideOverviewFinished') {
+    bar.style.background = '#2196f3';
+    text.textContent = 'All rides expanded';
+  }
+  if (msg.type === 'downloadStarted') {
+    bar.style.background = '#2196f3';
+    text.textContent = `Download started: ${msg.filename}`;
   }
 });

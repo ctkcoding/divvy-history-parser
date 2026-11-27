@@ -1,4 +1,4 @@
-// background.js – handles messaging and download
+// background.js – handles messaging, ride expansion, and HTML download
 const api = (typeof browser !== 'undefined') ? browser : chrome;
 
 if (!api.scripting) {
@@ -7,28 +7,43 @@ if (!api.scripting) {
 
 console.log('Background worker initialized, api:', api);
 
-// Existing Show Page logic
+async function getActiveTab() {
+  const tabs = await api.tabs.query({ active: true, lastFocusedWindow: true });
+  return tabs[0];
+}
+
+async function injectFunc(tabId, func) {
+  await api.scripting.executeScript({
+    target: { tabId },
+    func
+  });
+}
+
+async function injectContentScript(tabId) {
+  await api.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"]
+  });
+}
+
+// Manual Rip Page: downloads the current page HTML without expanding rides first.
 async function onRipMessage(msg, sender) {
   if (msg.type !== "rip") return;
   try {
-    const tabs = await api.tabs.query({ active: true, lastFocusedWindow: true });
-    const activeTab = tabs[0];
+    const activeTab = await getActiveTab();
     if (!activeTab) return;
     if (!api.scripting) {
       console.error('scripting API unavailable – cannot inject content script.');
       return;
     }
-    await api.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      files: ["content.js"]
-    });
+    await injectContentScript(activeTab.id);
     console.log('Injected content script into tab', activeTab.id);
   } catch (e) {
     console.error('Error in onRipMessage:', e);
   }
 }
 
-// Handle "html" from content script
+// Handle "html" from content script or the combined Expand All & Rip function
 function onHtmlMessage(msg, sender) {
   if (msg.type !== "html" || !msg.html) return;
   const { html } = msg;
@@ -40,42 +55,45 @@ function onHtmlMessage(msg, sender) {
     const filename = `${sanitize(title)}-${Date.now()}.html`;
     api.downloads.download({ url, filename, saveAs: false });
     console.log('Downloading file', filename);
+    try {
+      const sendResult = api.runtime.sendMessage({ type: 'downloadStarted', filename });
+      if (sendResult && typeof sendResult.catch === 'function') {
+        sendResult.catch(() => {});
+      }
+    } catch (e) {
+      // Popup may already be closed; download still proceeds.
+    }
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
 }
 
-// Inline content‑script functions for "showMore" and "rideOverview"
-
+// Manual Show More function
 function runShowMore() {
-  // selector that matches the provided button
+  const extApi = (typeof browser !== 'undefined') ? browser : chrome;
   const selector = 'button[data-testid="DATA_TESTID_SHOW_MORE"]';
-  // delay between simulated clicks
   const CLICK_DELAY_MS = 500;
   let clickCount = 0;
 
   async function loop() {
     while (true) {
       const btn = document.querySelector(selector);
-      if (!btn) break; // button no longer present
-      // if button is disabled via native disabled attribute or aria-disabled
+      if (!btn) break;
       if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') break;
 
-      // dispatch a real click event to emulate user interaction
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       clickCount++;
-      chrome.runtime.sendMessage({ type: 'showMoreProgress', count: clickCount });
+      extApi.runtime.sendMessage({ type: 'showMoreProgress', count: clickCount });
 
       console.log('Show More click', clickCount);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
-    chrome.runtime.sendMessage({ type: 'showMoreFinished', count: clickCount });
+    extApi.runtime.sendMessage({ type: 'showMoreFinished', count: clickCount });
   }
   loop();
 }
 
-// Cleanup helper to release any overlay or scroll lock that might remain after the ride‑overview flow
+// Cleanup helper to release any overlay or scroll lock left after ride expansion
 function cleanupRideOverview() {
-  // close any overlay that intercepts input (custom selector list; adjust as needed)
   const overlaySelectors = [
     '.modal-backdrop',
     '.full-screen-overlay',
@@ -85,7 +103,6 @@ function cleanupRideOverview() {
   for (const sel of overlaySelectors) {
     const overlay = document.querySelector(sel);
     if (overlay) {
-      // attempt to dismiss by clicking
       try {
         overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         console.log('Ride Overview: dismissed overlay', sel);
@@ -94,15 +111,15 @@ function cleanupRideOverview() {
       }
     }
   }
-  // reset body scroll lock if it was applied
   if (document.body.style.overflow === 'hidden') {
     document.body.style.overflow = 'auto';
     console.log('Ride Overview: reset body overflow');
   }
 }
 
+// Manual Ride Overview function
 function runRideOverview() {
-  // selector for the "Ride Overview" buttons
+  const extApi = (typeof browser !== 'undefined') ? browser : chrome;
   const selector = 'button[data-testid="core-ui-icon-button"]';
   const CLICK_DELAY_MS = 500;
   let clickCount = 0;
@@ -110,80 +127,180 @@ function runRideOverview() {
   async function sequence() {
     const buttons = Array.from(document.querySelectorAll(selector));
     if (buttons.length === 0) {
-      chrome.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
-      // cleanup anyway
       cleanupRideOverview();
+      extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
       return;
     }
 
-    // Click the first button
     const firstBtn = buttons[0];
     if (!firstBtn.disabled && firstBtn.getAttribute('aria-disabled') !== 'true') {
       firstBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       clickCount++;
-      chrome.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
+      extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
       console.log('Ride Overview click', clickCount, '(first)');
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
-    // Click remaining buttons
     for (let i = 1; i < buttons.length; i++) {
       const btn = buttons[i];
       if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') break;
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       clickCount++;
-      chrome.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
+      extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: clickCount });
 
       console.log('Ride Overview click', clickCount);
       await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
     }
 
-    chrome.runtime.sendMessage({ type: 'rideOverviewFinished', count: clickCount });
-    // give the page time to process the final click before cleanup
     await new Promise(r => setTimeout(r, 100));
     cleanupRideOverview();
+    extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: clickCount });
   }
+  sequence();
+}
+
+// Combined Expand All & Rip function:
+// Show More -> wait for rendered rides -> Ride Overview -> wait for expansion -> send HTML.
+// Running this in the page context avoids relying on background state that MV3
+// service workers/event pages can lose between messages.
+function runExpandAll() {
+  const extApi = (typeof browser !== 'undefined') ? browser : chrome;
+  const showMoreSelector = 'button[data-testid="DATA_TESTID_SHOW_MORE"]';
+  const rideOverviewSelector = 'button[data-testid="core-ui-icon-button"]';
+  const CLICK_DELAY_MS = 500;
+  let showMoreClicks = 0;
+  let rideOverviewClicks = 0;
+
+  function cleanup() {
+    const overlaySelectors = [
+      '.modal-backdrop',
+      '.full-screen-overlay',
+      'div[aria-modal="true"]',
+      'div[data-layer="overlay"]'
+    ];
+    for (const sel of overlaySelectors) {
+      const overlay = document.querySelector(sel);
+      if (overlay) {
+        try {
+          overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          console.log('Expand All & Rip: dismissed overlay', sel);
+        } catch (e) {
+          console.warn('Expand All & Rip: failed to dismiss overlay', sel, e);
+        }
+      }
+    }
+    if (document.body.style.overflow === 'hidden') {
+      document.body.style.overflow = 'auto';
+      console.log('Expand All & Rip: reset body overflow');
+    }
+  }
+
+  async function clickShowMore() {
+    while (true) {
+      const btn = document.querySelector(showMoreSelector);
+      if (!btn) break;
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') break;
+
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      showMoreClicks++;
+      extApi.runtime.sendMessage({ type: 'showMoreProgress', count: showMoreClicks });
+
+      console.log('Expand All & Rip: Show More click', showMoreClicks);
+      await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
+    }
+    extApi.runtime.sendMessage({ type: 'showMoreFinished', count: showMoreClicks });
+  }
+
+  async function expandRides() {
+    const buttons = Array.from(document.querySelectorAll(rideOverviewSelector));
+    if (buttons.length === 0) {
+      cleanup();
+      extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: 0 });
+      return;
+    }
+
+    const firstBtn = buttons[0];
+    if (!firstBtn.disabled && firstBtn.getAttribute('aria-disabled') !== 'true') {
+      firstBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      rideOverviewClicks++;
+      extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: rideOverviewClicks });
+      console.log('Expand All & Rip: Ride Overview click', rideOverviewClicks, '(first)');
+      await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
+    }
+
+    for (let i = 1; i < buttons.length; i++) {
+      const btn = buttons[i];
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') break;
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      rideOverviewClicks++;
+      extApi.runtime.sendMessage({ type: 'rideOverviewProgress', count: rideOverviewClicks });
+
+      console.log('Expand All & Rip: Ride Overview click', rideOverviewClicks);
+      await new Promise(r => setTimeout(r, CLICK_DELAY_MS));
+    }
+
+    await new Promise(r => setTimeout(r, 100));
+    cleanup();
+    extApi.runtime.sendMessage({ type: 'rideOverviewFinished', count: rideOverviewClicks });
+  }
+
+  async function sequence() {
+    await clickShowMore();
+    // Let the page render newly loaded rides before expanding them.
+    await new Promise(r => setTimeout(r, 500));
+    await expandRides();
+    // Let the page settle after cleanup before capturing the HTML.
+    await new Promise(r => setTimeout(r, 300));
+
+    const doctype = document.doctype ? document.doctype.outerHTML + "\n" : "";
+    const html = doctype + document.documentElement.outerHTML;
+    extApi.runtime.sendMessage({ type: 'html', html });
+  }
+
   sequence();
 }
 
 async function handleShowMore() {
   console.log('handleShowMore called');
-  const tabs = await api.tabs.query({ active: true, lastFocusedWindow: true });
-  const activeTab = tabs[0];
+  const activeTab = await getActiveTab();
   if (!activeTab) return;
   console.log('Active tab id:', activeTab.id);
-  await api.scripting.executeScript({
-    target: { tabId: activeTab.id },
-    func: runShowMore,
-    args: []
-  });
+  await injectFunc(activeTab.id, runShowMore);
   console.log('runShowMore injected');
 }
 
 async function handleRideOverview() {
   console.log('handleRideOverview called');
-  const tabs = await api.tabs.query({ active: true, lastFocusedWindow: true });
-  const activeTab = tabs[0];
+  const activeTab = await getActiveTab();
   if (!activeTab) return;
   console.log('Active tab id:', activeTab.id);
-  await api.scripting.executeScript({
-    target: { tabId: activeTab.id },
-    func: runRideOverview,
-    args: []
-  });
+  await injectFunc(activeTab.id, runRideOverview);
   console.log('runRideOverview injected');
 }
 
-// Dispatch messages
+async function handleCapture() {
+  console.log('handleCapture called');
+  const activeTab = await getActiveTab();
+  if (!activeTab) return;
+  if (!api.scripting) {
+    console.error('scripting API unavailable – cannot start Expand All & Rip.');
+    return;
+  }
+  console.log('Starting Expand All & Rip for tab', activeTab.id);
+  await injectFunc(activeTab.id, runExpandAll);
+  console.log('runExpandAll injected');
+}
 
-api.runtime.onMessage.addListener((msg, sender) => {
+// Dispatch messages
+api.runtime.onMessage.addListener(async (msg, sender) => {
   switch (msg.type) {
     case 'showMore':
       return handleShowMore();
     case 'rideOverview':
       return handleRideOverview();
+    case 'capture':
+      return handleCapture();
     case 'rip':
       return onRipMessage(msg, sender);
   }
 });
-
