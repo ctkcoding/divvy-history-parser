@@ -211,3 +211,7 @@ data/*
 output.csv
 
 /web-extension/web-ext-artifacts/*
+
+$ Apple files
+.DS_Store
+._.DS_Store
