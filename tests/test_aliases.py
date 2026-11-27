@@ -1,6 +1,13 @@
 import pytest
 
-from app.aliases import assign_station, create_alias, delete_alias, list_aliases, unmapped_stations
+from app.aliases import (
+    assign_station,
+    create_alias,
+    delete_alias,
+    list_aliases,
+    unassign_station,
+    unmapped_stations,
+)
 from app.ingest import ingest_html
 from app.routes import get_routes, rebuild_routes
 from tests.helpers import load_fixture
@@ -68,6 +75,31 @@ def test_alias_reassignment_recomputes_routes(memory_db):
     assert routes[0]["alias_a_name"] == "home"
     assert routes[0]["alias_b_name"] == "home"
     assert routes[0]["ride_count"] == 3
+
+
+def test_unassign_station_recomputes_routes(memory_db):
+    ingest(memory_db, "routes.html")
+    home = create_alias(memory_db, "home")
+    work = create_alias(memory_db, "work")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, work, "Test Rd & Demo Blvd")
+    rebuild_routes(memory_db)
+    assert len(get_routes(memory_db)) == 2
+
+    unassign_station(memory_db, "Test Rd & Demo Blvd")
+    routes = get_routes(memory_db)
+    assert len(routes) == 1
+    assert routes[0]["alias_a_name"] == "home"
+    assert routes[0]["alias_b_name"] == "home"
+    assert routes[0]["ride_count"] == 1
+    assert "Test Rd & Demo Blvd" in {
+        row["station_raw"] for row in unmapped_stations(memory_db)
+    }
+
+
+def test_unassign_station_requires_mapped_station(memory_db):
+    with pytest.raises(ValueError, match="is not mapped"):
+        unassign_station(memory_db, "Example Ave & Sample St")
 
 
 def test_delete_alias_recomputes_routes(memory_db):

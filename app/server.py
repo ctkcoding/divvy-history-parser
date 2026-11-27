@@ -13,7 +13,15 @@ if PROJECT_ROOT not in sys.path:
 from flask import Flask, flash, redirect, render_template, request, url_for
 
 from app import db
-from app.aliases import assign_station, create_alias, delete_alias, list_aliases, rename_alias, unmapped_stations
+from app.aliases import (
+    assign_station,
+    create_alias,
+    delete_alias,
+    list_aliases,
+    rename_alias,
+    unassign_station,
+    unmapped_stations,
+)
 from app.cost import cost_context
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
 from app.routes import get_routes, set_strike, undo_strike
@@ -136,6 +144,39 @@ def alias_assign():
             assign_station(conn, alias_id, station_raw)
             conn.commit()
             flash(f"Mapped '{station_raw.strip()}' to the selected alias.", "message")
+        except ValueError as exc:
+            flash(str(exc), "error")
+    finally:
+        conn.close()
+    return redirect(url_for("aliases_page"))
+
+
+@app.route("/aliases/reassign", methods=["POST"])
+def alias_reassign():
+    conn = db_conn()
+    try:
+        alias_id = request.form.get("alias_id", type=int)
+        station_raw = request.form.get("station_raw", "")
+        try:
+            assign_station(conn, alias_id, station_raw)
+            conn.commit()
+            flash(f"Reassigned '{station_raw.strip()}' to the selected alias.", "message")
+        except ValueError as exc:
+            flash(str(exc), "error")
+    finally:
+        conn.close()
+    return redirect(url_for("aliases_page"))
+
+
+@app.route("/aliases/unassign", methods=["POST"])
+def alias_unassign():
+    conn = db_conn()
+    try:
+        station_raw = request.form.get("station_raw", "")
+        try:
+            unassign_station(conn, station_raw)
+            conn.commit()
+            flash(f"Unmapped '{station_raw.strip()}' and recomputed routes.", "message")
         except ValueError as exc:
             flash(str(exc), "error")
     finally:

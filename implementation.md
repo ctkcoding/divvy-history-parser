@@ -246,6 +246,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Allow multiple raw stations per alias (e.g. home includes several nearby stations).
 - Enforce one alias per raw station; allow reassignment.
 - Show unmapped stations and let the user map them.
+- Show mapped stations with reassign/unmap controls; reassignment and unmapping recompute routes.
 - Store alias assignments in DB; recompute route data when aliases change.
 
 **Verification**: Create "home" with multiple stations; import a ride whose start station maps to "home"; confirm normalized ride links to the alias. Confirm a station cannot belong to multiple aliases.

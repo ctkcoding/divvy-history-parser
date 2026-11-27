@@ -152,71 +152,64 @@ function runShowMore() {
   loop();
 }
 
-// Cleanup helper to close the ride-detail modal and release any scroll lock left
-// after ride expansion. Divvy may lock scroll on html/body via inline styles or
-// classes, and a remaining overlay/focus trap can block wheel and keyboard scrolling.
-function cleanupModalAndScrollLock() {
-  // Ask the active modal to close. This is more reliable than clicking a guessed backdrop.
-  document.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'Escape', code: 'Escape', bubbles: true
-  }));
-  document.dispatchEvent(new KeyboardEvent('keyup', {
-    key: 'Escape', code: 'Escape', bubbles: true
-  }));
-
-  // Hide overlays/dialogs so they stop intercepting wheel/keyboard scroll.
-  // Keep them in the DOM so the parser can still see any ride cards inside.
-  const overlaySelectors = [
-    '.modal-backdrop',
-    '.full-screen-overlay',
-    'div[aria-modal="true"]',
-    'div[data-layer="overlay"]',
-    '[role="dialog"]',
-    '[class*="modal"]',
-    '[class*="overlay"]',
-    '[class*="backdrop"]'
-  ];
-  for (const sel of overlaySelectors) {
-    document.querySelectorAll(sel).forEach(el => {
-      el.style.display = 'none';
-      el.style.pointerEvents = 'none';
-    });
-  }
-
-  // Unlock scrolling on html and body. Inline !important overrides any CSS
-  // class that still sets overflow to hidden.
-  for (const el of [document.documentElement, document.body]) {
-    el.style.setProperty('overflow', 'auto', 'important');
-    el.style.setProperty('overflow-x', 'auto', 'important');
-    el.style.setProperty('overflow-y', 'auto', 'important');
-    el.style.removeProperty('position');
-    el.style.removeProperty('top');
-    el.style.removeProperty('left');
-    el.classList.remove(
-      'modal-open',
-      'scroll-lock',
-      'scrollLock',
-      'overflow-hidden',
-      'no-scroll',
-      'body-scroll-lock',
-      'is-scroll-locked'
-    );
-  }
-
-  // Return focus to the page so keyboard scrolling works.
-  const active = document.activeElement;
-  if (active && active !== document.body && active !== document.documentElement) {
-    active.blur();
-  }
-  window.focus();
-}
-
 // Manual Ride Details function
 function runRideOverview() {
   const extApi = (typeof browser !== 'undefined') ? browser : chrome;
   const selector = 'button[data-testid="core-ui-icon-button"]';
   const CLICK_DELAY_MS = 500;
   let clickCount = 0;
+
+  // Defined inside the injected function so it is serialized into the page
+  // context by both Firefox and Chrome scripting.executeScript.
+  function cleanupModalAndScrollLock() {
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', bubbles: true
+    }));
+    document.dispatchEvent(new KeyboardEvent('keyup', {
+      key: 'Escape', code: 'Escape', bubbles: true
+    }));
+
+    const overlaySelectors = [
+      '.modal-backdrop',
+      '.full-screen-overlay',
+      'div[aria-modal="true"]',
+      'div[data-layer="overlay"]',
+      '[role="dialog"]',
+      '[class*="modal"]',
+      '[class*="overlay"]',
+      '[class*="backdrop"]'
+    ];
+    for (const sel of overlaySelectors) {
+      document.querySelectorAll(sel).forEach(el => {
+        el.style.display = 'none';
+        el.style.pointerEvents = 'none';
+      });
+    }
+
+    for (const el of [document.documentElement, document.body]) {
+      el.style.setProperty('overflow', 'auto', 'important');
+      el.style.setProperty('overflow-x', 'auto', 'important');
+      el.style.setProperty('overflow-y', 'auto', 'important');
+      el.style.removeProperty('position');
+      el.style.removeProperty('top');
+      el.style.removeProperty('left');
+      el.classList.remove(
+        'modal-open',
+        'scroll-lock',
+        'scrollLock',
+        'overflow-hidden',
+        'no-scroll',
+        'body-scroll-lock',
+        'is-scroll-locked'
+      );
+    }
+
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) {
+      active.blur();
+    }
+    window.focus();
+  }
 
   async function sequence() {
     const buttons = Array.from(document.querySelectorAll(selector));
@@ -264,6 +257,58 @@ function runExpandAll() {
   const CLICK_DELAY_MS = 500;
   let showMoreClicks = 0;
   let rideOverviewClicks = 0;
+
+  // Defined inside the injected function so it is serialized into the page
+  // context by both Firefox and Chrome scripting.executeScript.
+  function cleanupModalAndScrollLock() {
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', bubbles: true
+    }));
+    document.dispatchEvent(new KeyboardEvent('keyup', {
+      key: 'Escape', code: 'Escape', bubbles: true
+    }));
+
+    const overlaySelectors = [
+      '.modal-backdrop',
+      '.full-screen-overlay',
+      'div[aria-modal="true"]',
+      'div[data-layer="overlay"]',
+      '[role="dialog"]',
+      '[class*="modal"]',
+      '[class*="overlay"]',
+      '[class*="backdrop"]'
+    ];
+    for (const sel of overlaySelectors) {
+      document.querySelectorAll(sel).forEach(el => {
+        el.style.display = 'none';
+        el.style.pointerEvents = 'none';
+      });
+    }
+
+    for (const el of [document.documentElement, document.body]) {
+      el.style.setProperty('overflow', 'auto', 'important');
+      el.style.setProperty('overflow-x', 'auto', 'important');
+      el.style.setProperty('overflow-y', 'auto', 'important');
+      el.style.removeProperty('position');
+      el.style.removeProperty('top');
+      el.style.removeProperty('left');
+      el.classList.remove(
+        'modal-open',
+        'scroll-lock',
+        'scrollLock',
+        'overflow-hidden',
+        'no-scroll',
+        'body-scroll-lock',
+        'is-scroll-locked'
+      );
+    }
+
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) {
+      active.blur();
+    }
+    window.focus();
+  }
 
   async function clickShowMore() {
     while (true) {

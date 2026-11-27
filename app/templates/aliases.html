@@ -25,7 +25,29 @@
       <td>{{ alias.name }}</td>
       <td>
         {% if alias.stations %}
-          {% for station in alias.stations %}<span class="chip">{{ station }}</span>{% endfor %}
+          {% for station in alias.stations %}
+          <div class="station-row">
+            <span class="chip">{{ station }}</span>
+            {% if aliases|length > 1 %}
+            <form class="inline" action="{{ url_for('alias_reassign') }}" method="post">
+              <input type="hidden" name="station_raw" value="{{ station }}">
+              <label class="visually-hidden" for="reassign-{{ alias.id }}-{{ loop.index }}">New alias</label>
+              <select id="reassign-{{ alias.id }}-{{ loop.index }}" name="alias_id">
+                {% for target in aliases %}
+                  {% if target.id != alias.id %}
+                  <option value="{{ target.id }}">{{ target.name }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+              <button type="submit">Reassign</button>
+            </form>
+            {% endif %}
+            <form class="inline" action="{{ url_for('alias_unassign') }}" method="post">
+              <input type="hidden" name="station_raw" value="{{ station }}">
+              <button type="submit">Unmap</button>
+            </form>
+          </div>
+          {% endfor %}
         {% else %}
           <span class="hint">No stations mapped</span>
         {% endif %}

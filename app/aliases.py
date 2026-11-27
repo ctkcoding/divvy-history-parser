@@ -59,6 +59,19 @@ def assign_station(conn: sqlite3.Connection, alias_id: int, station_raw: str) ->
     rebuild_routes(conn)
 
 
+def unassign_station(conn: sqlite3.Connection, station_raw: str) -> None:
+    station = " ".join(station_raw.split())
+    if not station:
+        raise ValueError("Station name cannot be empty.")
+    cursor = conn.execute(
+        "DELETE FROM alias_stations WHERE station_raw = ?",
+        (station,),
+    )
+    if cursor.rowcount == 0:
+        raise ValueError(f"Station '{station}' is not mapped.")
+    rebuild_routes(conn)
+
+
 def list_aliases(conn: sqlite3.Connection) -> list[dict[str, object]]:
     aliases = conn.execute(
         "SELECT id, name FROM station_aliases ORDER BY name ASC"

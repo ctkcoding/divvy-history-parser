@@ -87,6 +87,64 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"No active routes yet." not in cost_response.data
 
 
+def test_alias_reassign_and_unassign_via_server(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    aliases_response = server_client.get("/aliases")
+    assert b"Reassign" in aliases_response.data
+    assert b"Unmap" in aliases_response.data
+
+    reassign_response = server_client.post(
+        "/aliases/reassign",
+        data={"alias_id": home_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+    assert b"Reassigned" in reassign_response.data
+
+    conn = db.connect(server.DB_PATH)
+    alias_id = conn.execute(
+        "SELECT alias_id FROM alias_stations WHERE station_raw = ?",
+        ("Test Rd & Demo Blvd",),
+    ).fetchone()[0]
+    conn.close()
+    assert alias_id == home_id
+
+    unassign_response = server_client.post(
+        "/aliases/unassign",
+        data={"station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+    assert b"Unmapped" in unassign_response.data
+
+    conn = db.connect(server.DB_PATH)
+    mapped = conn.execute(
+        "SELECT COUNT(*) FROM alias_stations WHERE station_raw = ?",
+        ("Test Rd & Demo Blvd",),
+    ).fetchone()[0]
+    conn.close()
+    assert mapped == 0
+
+    aliases_response = server_client.get("/aliases")
+    assert b"Test Rd &amp; Demo Blvd" in aliases_response.data
+
+
 def test_upload_validation_and_duplicate_reimport(server_client):
     upload(server_client, "complete.html")
     duplicate_response = upload(server_client, "complete.html")
