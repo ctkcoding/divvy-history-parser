@@ -137,6 +137,7 @@ def test_cost_settings_defaults_and_historical_parking_rate(memory_db):
     assert COST_SETTINGS_DEFAULTS["cost_membership_tier"] == "non_member"
     assert COST_SETTINGS_DEFAULTS["cost_membership_fee"] == "143.90"
     assert COST_SETTINGS_DEFAULTS["cost_parking_share"] == "18.75"
+    assert COST_SETTINGS_DEFAULTS["cost_parking_source"] == "manual"
     assert COST_SETTINGS_DEFAULTS["cost_tax_rate"] == "15"
     assert COST_SETTINGS_DEFAULTS["annual_classic_free_minutes"] == "60"
     assert COST_SETTINGS_DEFAULTS["cost_projection_multiplier"] == "1.0"
@@ -146,6 +147,7 @@ def test_cost_settings_defaults_and_historical_parking_rate(memory_db):
     assert settings["tier_label"] == "Non-member single ride"
     assert settings["membership_fee"] == pytest.approx(143.90)
     assert settings["parking_share"] == pytest.approx(18.75)
+    assert settings["parking_source"] == "manual"
     assert settings["tax_rate"] == pytest.approx(15.0)
     assert settings["annual_classic_free_minutes"] == pytest.approx(60.0)
 
@@ -162,6 +164,7 @@ def test_cost_settings_validation_and_persistence(memory_db):
             "cost_duration_mode": "fixed_minutes",
             "cost_fixed_minutes": "15",
             "cost_parking_share": "18.75",
+            "cost_parking_source": "observed",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "15",
             "cost_projection_basis": "after_pivot",
@@ -173,10 +176,12 @@ def test_cost_settings_validation_and_persistence(memory_db):
     assert db.get_setting(memory_db, "cost_membership_fee", None) == "99.00"
     assert db.get_setting(memory_db, "cost_projection_basis", None) == "after_pivot"
     assert db.get_setting(memory_db, "cost_custom_ebike_percent", None) == "50.00"
+    assert db.get_setting(memory_db, "cost_parking_source", None) == "observed"
 
     settings = load_cost_settings(memory_db)
     assert settings["tier"] == "annual_member"
     assert settings["membership_fee"] == pytest.approx(99.0)
+    assert settings["parking_source"] == "observed"
     assert settings["custom_ebike_percent"] == pytest.approx(50.0)
     assert settings["fixed_minutes"] == pytest.approx(15.0)
     assert settings["projection_multiplier"] == pytest.approx(2.0)
@@ -189,6 +194,8 @@ def test_cost_settings_validation_and_persistence(memory_db):
         save_cost_settings(memory_db, {"cost_membership_fee": "abc"})
     with pytest.raises(ValueError, match="Parking share must be at most 100"):
         save_cost_settings(memory_db, {"cost_parking_share": "101"})
+    with pytest.raises(ValueError, match="Unknown parking share source"):
+        save_cost_settings(memory_db, {"cost_parking_source": "automatic"})
 
 
 def test_observed_parking_share_from_price_items(memory_db):
@@ -224,6 +231,57 @@ def test_observed_parking_share_from_price_items(memory_db):
     )
     memory_db.commit()
     assert observed_parking_share(memory_db) == pytest.approx(50.0)
+
+
+def test_observed_parking_share_filters_active_pairs_and_basis(memory_db):
+    import_id = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash) VALUES ('basis.html', 'basis-hash')"
+    ).lastrowid
+    parking_items = [
+        {"label": "Parking fee (out of station)", "amount_raw": "$2.00", "amount": 2.0},
+        {"label": "Total", "amount_raw": "$2.00", "amount": 2.0},
+    ]
+    no_parking_items = [
+        {"label": "Free unlock", "amount_raw": "$0.00", "amount": 0.0},
+        {"label": "Total", "amount_raw": "$0.00", "amount": 0.0},
+    ]
+    memory_db.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, bike_type, price_items, has_parking_fee,
+            details_status, dedup_key
+        ) VALUES
+        (?, 'May 13, 2024', 'A', 'Started at 8:00 AM', 'B',
+         'cosmo', ?, 1, 'complete', 'basis-a-b-after-parking'),
+        (?, 'May 2, 2024', 'A', 'Started at 8:00 AM', 'B',
+         'electric_v2', ?, 0, 'complete', 'basis-a-b-after-no-parking'),
+        (?, 'February 14, 2024', 'A', 'Started at 8:00 AM', 'B',
+         'cosmo', ?, 1, 'complete', 'basis-a-b-before-parking'),
+        (?, 'May 13, 2024', 'C', 'Started at 8:00 AM', 'D',
+         'cosmo', ?, 1, 'complete', 'basis-c-d-after-parking')
+        """,
+        (
+            import_id,
+            json.dumps(parking_items),
+            import_id,
+            json.dumps(no_parking_items),
+            import_id,
+            json.dumps(parking_items),
+            import_id,
+            json.dumps(parking_items),
+        ),
+    )
+    memory_db.commit()
+
+    active_pairs = {("station:A", "station:B")}
+    assert observed_parking_share(memory_db, active_pairs, "all_time") == pytest.approx(
+        66.67
+    )
+    assert observed_parking_share(memory_db, active_pairs, "after_pivot") == pytest.approx(
+        50.0
+    )
+    assert observed_parking_share(memory_db) == pytest.approx(75.0)
 
 
 def test_cost_context_enriches_routes_and_totals(memory_db):
@@ -331,6 +389,85 @@ def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
     assert old_route["projected_rides_per_year"] == 0.0
     assert "No rides on/after January 1, 2024" in old_route["projection_note"]
     assert old_route["annual_cost"] == 0.0
+
+
+def test_bike_mix_and_duration_follow_projection_basis(memory_db):
+    setup_routes(memory_db)
+    import_id = memory_db.execute("SELECT id FROM imports LIMIT 1").fetchone()[0]
+    memory_db.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, duration_minutes, bike_type,
+            details_status, dedup_key
+        ) VALUES (?, 'February 14, 2024', 'Example Ave & Sample St',
+                  'Started at 8:00 AM', 'Test Rd & Demo Blvd',
+                  10.0, 'classic_v2', 'complete', 'pre-pivot-home-work')
+        """,
+        (import_id,),
+    )
+    memory_db.commit()
+    rebuild_routes(memory_db)
+
+    all_time = cost_context(memory_db)
+    home_work = route_by_names(all_time["future_routes"], "home", "work")
+    assert home_work["classic_pct"] == pytest.approx(66.7)
+    assert home_work["ebike_pct"] == pytest.approx(33.3)
+    assert home_work["average_duration"] == pytest.approx(12.33, abs=0.01)
+
+    save_cost_settings(memory_db, {"cost_projection_basis": "after_pivot"})
+    after_pivot = cost_context(memory_db)
+    home_work_after = route_by_names(after_pivot["future_routes"], "home", "work")
+    assert home_work_after["classic_pct"] == pytest.approx(50.0)
+    assert home_work_after["ebike_pct"] == pytest.approx(50.0)
+    assert home_work_after["average_duration"] == pytest.approx(13.5)
+
+
+def test_cost_routes_ranked_by_modeled_annual_cost(memory_db):
+    setup_routes(memory_db)
+    context = cost_context(memory_db)
+    costs = [route["annual_cost"] for route in context["future_routes"]]
+    assert costs == sorted(costs, reverse=True)
+    assert context["future_routes"][0]["endpoint_a_name"] == "home"
+    assert context["future_routes"][0]["endpoint_b_name"] == "work"
+
+
+def test_parking_source_toggle_uses_observed_rate(memory_db):
+    setup_routes(memory_db)
+    save_cost_settings(
+        memory_db,
+        {
+            "cost_parking_source": "observed",
+            "cost_projection_basis": "all_time",
+        },
+    )
+    observed_context = cost_context(memory_db)
+    assert observed_context["observed_parking_share"] == pytest.approx(0.0)
+    assert observed_context["effective_parking_share"] == pytest.approx(0.0)
+    assert observed_context["totals"]["parking"] == pytest.approx(0.0)
+    assert observed_context["settings"]["parking_share"] == pytest.approx(18.75)
+
+    save_cost_settings(memory_db, {"cost_parking_source": "manual"})
+    manual_context = cost_context(memory_db)
+    assert manual_context["effective_parking_share"] == pytest.approx(18.75)
+    assert manual_context["totals"]["parking"] > 0
+
+
+def test_observed_parking_falls_back_to_manual_when_price_items_missing(memory_db):
+    setup_routes(memory_db)
+    memory_db.execute("UPDATE rides SET price_items = NULL")
+    memory_db.commit()
+    save_cost_settings(
+        memory_db,
+        {
+            "cost_parking_source": "observed",
+            "cost_projection_basis": "all_time",
+        },
+    )
+    context = cost_context(memory_db)
+    assert context["observed_parking_share"] is None
+    assert context["effective_parking_share"] == pytest.approx(18.75)
+    assert "falls back" in context["parking_source_note"]
 
 
 def test_cost_view_excludes_struck_routes(memory_db):

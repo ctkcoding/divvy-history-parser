@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS rides (
     price_total REAL,
     price_items TEXT,
     has_parking_fee INTEGER NOT NULL DEFAULT 0,
+    free_ebike_program INTEGER NOT NULL DEFAULT 0,
     bike_id TEXT,
     bike_type TEXT,
     details_status TEXT NOT NULL
@@ -240,6 +241,11 @@ def migrate_rides_columns(conn: sqlite3.Connection) -> bool:
     if "has_parking_fee" not in columns:
         conn.execute(
             "ALTER TABLE rides ADD COLUMN has_parking_fee INTEGER NOT NULL DEFAULT 0"
+        )
+        changed = True
+    if "free_ebike_program" not in columns:
+        conn.execute(
+            "ALTER TABLE rides ADD COLUMN free_ebike_program INTEGER NOT NULL DEFAULT 0"
         )
         changed = True
     return changed

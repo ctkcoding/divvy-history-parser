@@ -50,6 +50,13 @@
     <label for="cost-fixed-minutes">Fixed minutes</label>
     <input id="cost-fixed-minutes" type="number" min="0" step="0.1" name="cost_fixed_minutes" value="{{ '%.1f'|format(context.settings.fixed_minutes) }}">
 
+    <label for="cost-parking-source">Parking share source</label>
+    <select id="cost-parking-source" name="cost_parking_source">
+      {% for option in context.parking_source_options %}
+      <option value="{{ option.value }}" {% if context.settings.parking_source == option.value %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+
     <label for="cost-parking-share">E-bike parking-use share (%)</label>
     <input id="cost-parking-share" type="number" min="0" max="100" step="0.01" name="cost_parking_share" value="{{ '%.2f'|format(context.settings.parking_share) }}">
     <label><input type="checkbox" name="cost_parking_waiver" value="1" {% if context.settings.parking_waiver %}checked{% endif %}> Apply parking-fee waiver ($0 parking)</label>
@@ -66,18 +73,32 @@
     <button type="submit">Save settings</button>
   </form>
 
+  <h3>Annual totals</h3>
+  <table>
+    <tr><th>Upfront membership fee</th><td>{{ "$%.2f"|format(context.totals.upfront_fee) }}</td></tr>
+    <tr><th>Ride fees (including unlock fees)</th><td>{{ "$%.2f"|format(context.totals.ride_fees) }}</td></tr>
+    <tr><th>E-bike parking</th><td>{{ "$%.2f"|format(context.totals.parking) }}</td></tr>
+    <tr><th>Chicago transaction tax</th><td>{{ "$%.2f"|format(context.totals.tax) }}</td></tr>
+    <tr><th>Annual total</th><td>{{ "$%.2f"|format(context.totals.annual_total) }}</td></tr>
+  </table>
+  <p class="hint">Totals cover {{ context.totals.active_routes }} active routes {% if context.settings.projection_basis == 'all_time' %}across the archive span ({{ context.archive_days }} days){% else %}using rides on/after {{ context.pivot_label }} ({{ context.after_days }} days){% endif %} before pagination. Upfront membership fee is included only for the annual member tier with the include toggle enabled.</p>
+
   <p class="hint">Annual member classic bikes are free up to {{ context.settings.annual_classic_free_minutes|round(1) }} minutes, then $0.20/min. This overrides the generic 45-minute rule and is stored as a configurable setting.</p>
   <p class="hint">Annual member e-bike rides charge $0.20/min through 30 minutes; minutes 31–45 are covered by the $6.00 cap; minutes beyond 45 cost $0.20/min.</p>
-  <p class="hint">Parking and tax apply only to e-bike rides. Parking defaults to {{ context.settings.parking_share|round(2) }}% occurrence (observed historical rate); tax defaults to {{ context.settings.tax_rate|round(2) }}% Chicago transaction tax. Non-member parking is $3.00 and annual-member parking is $2.00, reduced to $0 when the waiver is enabled.</p>
+  <p class="hint">Parking and tax apply only to e-bike rides. Modeled parking uses {{ context.effective_parking_share|round(2) }}% occurrence from the {{ context.settings.parking_source }} source; tax defaults to {{ context.settings.tax_rate|round(2) }}% Chicago transaction tax. Non-member parking is $3.00 and annual-member parking is $2.00, reduced to $0 when the waiver is enabled.</p>
   {% if context.observed_parking_share is not none %}
-  <p class="hint">Captured e-bike parking-use rate in the imported rides: {{ context.observed_parking_share|round(2) }}%.</p>
+  <p class="hint">Observed parking-use rate for {{ context.observed_parking_label }}: {{ context.observed_parking_share|round(2) }}%.</p>
   {% else %}
-  <p class="hint">Captured price items are not available yet; the historical parking-use rate remains 18.75% from the larger 2026 capture.</p>
+  <p class="hint">Captured price items are not available for {{ context.observed_parking_label }}; observed parking cannot be computed.</p>
   {% endif %}
-  <p class="hint">Projection basis annualizes either all-time active-route rides over the archive span or rides on/after {{ context.pivot_label }} using the existing post-pivot rate. Routes with no recent rides show projected rides/year 0 with a note and remain visible. The multiplier adjusts either basis.</p>
-  <p class="hint">Bike mix shows each route's actual historical vehicle shares; modeled cost uses the selected bike assumption and duration mode.</p>
+  {% if context.parking_source_note %}
+  <p class="hint">{{ context.parking_source_note }}</p>
+  {% endif %}
+  <p class="hint">Projection basis annualizes either all-time active-route rides over the archive span or rides on/after {{ context.pivot_label }} using the existing post-pivot rate. Bike mix and duration use the same basis and only active routes; routes with no post-pivot vehicle data show projected rides/year 0 with a note and remain visible. The multiplier adjusts either basis.</p>
+  <p class="hint">Bike mix shows each active route's vehicle shares for the selected basis; modeled cost uses the selected bike assumption and duration mode.</p>
 
-  <h3>Active routes (struck routes excluded)</h3>
+  <h3>Active routes (struck routes excluded, ranked by modeled annual cost)</h3>
+  <p class="hint">Rows are ranked by modeled annual cost, highest first; pagination preserves this order.</p>
   {% if context.future_routes %}
   <table>
     <tr>
@@ -118,19 +139,9 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('cost_page', page_info, label='active routes') }}
+  {{ pagination.pagination('cost_page', page_info, label='active routes ranked by modeled annual cost') }}
   {% else %}
   <p class="hint">No active routes yet.</p>
   {% endif %}
-
-  <h3>Annual totals</h3>
-  <table>
-    <tr><th>Upfront membership fee</th><td>{{ "$%.2f"|format(context.totals.upfront_fee) }}</td></tr>
-    <tr><th>Ride fees (including unlock fees)</th><td>{{ "$%.2f"|format(context.totals.ride_fees) }}</td></tr>
-    <tr><th>E-bike parking</th><td>{{ "$%.2f"|format(context.totals.parking) }}</td></tr>
-    <tr><th>Chicago transaction tax</th><td>{{ "$%.2f"|format(context.totals.tax) }}</td></tr>
-    <tr><th>Annual total</th><td>{{ "$%.2f"|format(context.totals.annual_total) }}</td></tr>
-  </table>
-  <p class="hint">Totals cover {{ context.totals.active_routes }} active routes across the archive span ({{ context.archive_days }} days) before pagination. Upfront membership fee is included only for the annual member tier with the include toggle enabled.</p>
 </section>
 {% endblock %}

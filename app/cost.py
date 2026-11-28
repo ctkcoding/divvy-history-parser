@@ -9,6 +9,7 @@ import sqlite3
 from app import db
 from app import pricing
 from app.routes import (
+    PIVOT_DATE,
     PIVOT_LABEL,
     _alias_station_map,
     _endpoint_key_for_station,
@@ -28,6 +29,7 @@ COST_SETTING_KEYS = (
     "cost_duration_mode",
     "cost_fixed_minutes",
     "cost_parking_share",
+    "cost_parking_source",
     "cost_parking_waiver",
     "cost_tax_rate",
     "cost_projection_basis",
@@ -44,6 +46,7 @@ COST_SETTINGS_DEFAULTS = {
     "cost_duration_mode": "historical_average",
     "cost_fixed_minutes": "20",
     "cost_parking_share": "18.75",
+    "cost_parking_source": "manual",
     "cost_parking_waiver": "0",
     "cost_tax_rate": "15",
     "cost_projection_basis": "all_time",
@@ -67,6 +70,11 @@ DURATION_MODE_OPTIONS = [
     {"value": "historical_average", "label": "Historical average duration"},
     {"value": "fixed_minutes", "label": "Fixed minutes"},
     {"value": "per_vehicle_average", "label": "Per-vehicle historical average"},
+]
+
+PARKING_SOURCE_OPTIONS = [
+    {"value": "manual", "label": "Manual parking share"},
+    {"value": "observed", "label": "Observed active-route parking rate"},
 ]
 
 PROJECTION_BASIS_OPTIONS = [
@@ -123,6 +131,12 @@ def validate_cost_settings(values: dict[str, str | None]) -> dict[str, str]:
     if projection_basis not in {"all_time", "after_pivot"}:
         raise ValueError("Unknown projection basis.")
 
+    parking_source = (
+        values.get("cost_parking_source") or COST_SETTINGS_DEFAULTS["cost_parking_source"]
+    )
+    if parking_source not in {"manual", "observed"}:
+        raise ValueError("Unknown parking share source.")
+
     membership_fee = _parse_number(
         values, "cost_membership_fee", "Membership fee", minimum=0
     )
@@ -172,6 +186,7 @@ def validate_cost_settings(values: dict[str, str | None]) -> dict[str, str]:
         "cost_duration_mode": duration_mode,
         "cost_fixed_minutes": f"{fixed_minutes:.2f}",
         "cost_parking_share": f"{parking_share:.2f}",
+        "cost_parking_source": parking_source,
         "cost_parking_waiver": parking_waiver,
         "cost_tax_rate": f"{tax_rate:.2f}",
         "cost_projection_basis": projection_basis,
@@ -209,6 +224,7 @@ def load_cost_settings(conn: sqlite3.Connection) -> dict[str, object]:
         "duration_mode": validated["cost_duration_mode"],
         "fixed_minutes": float(validated["cost_fixed_minutes"]),
         "parking_share": float(validated["cost_parking_share"]),
+        "parking_source": validated["cost_parking_source"],
         "parking_waiver": validated["cost_parking_waiver"] == "1",
         "tax_rate": float(validated["cost_tax_rate"]),
         "projection_basis": validated["cost_projection_basis"],
@@ -217,12 +233,22 @@ def load_cost_settings(conn: sqlite3.Connection) -> dict[str, object]:
     }
 
 
-def _route_ride_stats(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, float]]:
-    """Per-route vehicle counts and duration sums from normalized rides."""
+def _route_ride_stats(
+    conn: sqlite3.Connection,
+    active_pairs: set[tuple[str, str]],
+    basis: str,
+) -> dict[tuple[str, str], dict[str, float]]:
+    """Per-route vehicle counts and duration sums for active routes and basis.
+
+    ``basis`` is ``all_time`` or ``after_pivot``. Post-pivot stats include only
+    rides whose start timestamp parses and falls on/after ``PIVOT_DATE``. Struck
+    routes are excluded because only active route pairs are aggregated.
+    """
     alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
-        SELECT start_station_raw, end_station_raw, bike_type, duration_minutes
+        SELECT start_station_raw, end_station_raw, bike_type, duration_minutes,
+               date_raw, start_time_raw
         FROM rides
         WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
         """
@@ -234,6 +260,12 @@ def _route_ride_stats(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[st
             _endpoint_key_for_station(row["start_station_raw"], alias_map),
             _endpoint_key_for_station(row["end_station_raw"], alias_map),
         )
+        if pair not in active_pairs:
+            continue
+        if basis == "after_pivot":
+            seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+            if seen_at is None or seen_at < PIVOT_DATE:
+                continue
         entry = stats.setdefault(
             pair,
             {
@@ -423,21 +455,44 @@ def _modeled_route(
     return item
 
 
-def observed_parking_share(conn: sqlite3.Connection) -> float | None:
-    """Derive the historical e-bike parking-use rate from captured price items."""
+def observed_parking_share(
+    conn: sqlite3.Connection,
+    active_pairs: set[tuple[str, str]] | None = None,
+    basis: str = "all_time",
+) -> float | None:
+    """Derive the e-bike parking-use rate from captured price items.
+
+    When ``active_pairs`` is provided, only rides on those canonical route pairs
+    are counted. ``basis`` filters rides to post-pivot dates when set to
+    ``after_pivot``. Returns ``None`` when no eligible price-item rows exist.
+    """
+    alias_map = _alias_station_map(conn) if active_pairs is not None else None
     rows = conn.execute(
         """
-        SELECT price_items, has_parking_fee
+        SELECT start_station_raw, end_station_raw, bike_type, price_items,
+               has_parking_fee, date_raw, start_time_raw
         FROM rides
         WHERE bike_type IN ('cosmo', 'electric_v2')
           AND price_items IS NOT NULL
         """
     ).fetchall()
-    if not rows:
-        return None
 
     parking = 0
+    eligible = 0
     for row in rows:
+        if active_pairs is not None:
+            pair = canonical_endpoint_pair(
+                _endpoint_key_for_station(row["start_station_raw"], alias_map),
+                _endpoint_key_for_station(row["end_station_raw"], alias_map),
+            )
+            if pair not in active_pairs:
+                continue
+        if basis == "after_pivot":
+            seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+            if seen_at is None or seen_at < PIVOT_DATE:
+                continue
+
+        eligible += 1
         if row["has_parking_fee"]:
             parking += 1
             continue
@@ -451,20 +506,47 @@ def observed_parking_share(conn: sqlite3.Connection) -> float | None:
             if label.startswith("parking fee") and isinstance(amount, (int, float)) and amount > 0:
                 parking += 1
                 break
-    return round(parking / len(rows) * 100, 2)
+
+    if eligible == 0:
+        return None
+    return round(parking / eligible * 100, 2)
 
 
 def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
     """Enrich active routes with projection, bike mix, duration, and modeled cost.
 
     Totals are computed across every active route before pagination; struck routes
-    are excluded via ``get_active_routes``.
+    are excluded via ``get_active_routes``. Bike mix, duration, and observed parking
+    follow the selected projection basis and only include active route pairs.
+    Routes are ranked by modeled annual cost descending before pagination.
     """
     settings = load_cost_settings(conn)
     period_stats = route_period_stats(conn)
     archive_days = _archive_span_days(conn)
     routes = enrich_route_period_stats(get_active_routes(conn), period_stats)
-    ride_stats = _route_ride_stats(conn)
+    active_pairs = {
+        (route["endpoint_a_key"], route["endpoint_b_key"]) for route in routes
+    }
+    basis = settings["projection_basis"]
+    basis_label = (
+        "all-time active routes"
+        if basis == "all_time"
+        else f"active routes on/after {PIVOT_LABEL}"
+    )
+    ride_stats = _route_ride_stats(conn, active_pairs, basis)
+    observed_parking = observed_parking_share(conn, active_pairs, basis)
+
+    effective_settings = dict(settings)
+    parking_source_note = None
+    if settings["parking_source"] == "observed":
+        if observed_parking is not None:
+            effective_settings["parking_share"] = observed_parking
+            parking_source_note = f"Modeled parking uses the observed rate for {basis_label}."
+        else:
+            parking_source_note = (
+                f"No observed parking data for {basis_label}; modeling falls back "
+                f"to the manual {settings['parking_share']:.2f}% share."
+            )
 
     modeled_routes: list[dict[str, object]] = []
     for route in routes:
@@ -481,8 +563,17 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
             "ebike_duration_count": 0.0,
         }
         modeled_routes.append(
-            _modeled_route(route, stats, settings, period_stats, archive_days)
+            _modeled_route(route, stats, effective_settings, period_stats, archive_days)
         )
+
+    modeled_routes.sort(
+        key=lambda route: (
+            -route["annual_cost"],
+            -route["projected_rides_per_year"],
+            route["endpoint_a_name"].casefold(),
+            route["endpoint_b_name"].casefold(),
+        )
+    )
 
     upfront_fee = (
         settings["membership_fee"]
@@ -509,10 +600,14 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
         "bike_assumption_options": BIKE_ASSUMPTION_OPTIONS,
         "duration_mode_options": DURATION_MODE_OPTIONS,
         "projection_basis_options": PROJECTION_BASIS_OPTIONS,
+        "parking_source_options": PARKING_SOURCE_OPTIONS,
         "future_routes": modeled_routes,
         "totals": totals,
         "archive_days": archive_days,
         "after_days": period_stats["after_days"],
-        "observed_parking_share": observed_parking_share(conn),
+        "observed_parking_share": observed_parking,
+        "observed_parking_label": basis_label,
+        "effective_parking_share": effective_settings["parking_share"],
+        "parking_source_note": parking_source_note,
         "pivot_label": PIVOT_LABEL,
     }

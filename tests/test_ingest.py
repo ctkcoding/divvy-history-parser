@@ -3,7 +3,13 @@ import json
 import pytest
 
 from app import ingest
-from app.ingest import IngestError, clean_issue, discard_issue, ingest_html
+from app.ingest import (
+    IngestError,
+    backfill_price_items,
+    clean_issue,
+    discard_issue,
+    ingest_html,
+)
 from tests.helpers import load_fixture
 
 
@@ -99,6 +105,18 @@ def test_ingest_stores_price_items_and_parking_flag(memory_db):
     assert "Parking fee (out of station)" in labels
     assert "Parking fee waiver" in labels
     assert items[labels.index("Parking fee waiver")]["amount"] == -2.0
+    assert ride["free_ebike_program"] == 0
+
+
+def test_ingest_free_low_assist_program_flag(memory_db):
+    result = ingest_fixture(memory_db, "free_low_assist.html")
+    assert result["inserted_rides"] == 1
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["bike_type"] == "cosmo"
+    assert ride["price_total"] == 0.0
+    assert ride["free_ebike_program"] == 1
+    labels = [item["label"] for item in json.loads(ride["price_items"])]
+    assert "Ebike ride with low assist" in labels
 
 
 def test_clean_collapsed_issue_into_cleaned_ride(memory_db):
@@ -148,3 +166,56 @@ def test_already_processed_issue_rejected(memory_db):
     discard_issue(issue_id, conn=memory_db)
     with pytest.raises(IngestError, match="already discarded"):
         clean_issue(issue_id, conn=memory_db)
+
+
+def test_backfill_price_items_updates_null_columns(memory_db):
+    ingest_fixture(memory_db, "complete.html")
+    memory_db.execute(
+        "UPDATE rides SET price_items = NULL, has_parking_fee = 0, free_ebike_program = 0"
+    )
+    memory_db.commit()
+
+    result = backfill_price_items(
+        memory_db, load_fixture("complete.html"), filename="complete.html"
+    )
+    assert result["updated"] == 1
+    assert result["skipped"] == 0
+    assert result["missing"] == 0
+
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["price_items"] is not None
+    assert ride["has_parking_fee"] == 0
+    assert ride["free_ebike_program"] == 0
+    labels = [item["label"] for item in json.loads(ride["price_items"])]
+    assert "Free unlock" in labels
+    assert "Total" in labels
+
+    second = backfill_price_items(
+        memory_db, load_fixture("complete.html"), filename="complete.html"
+    )
+    assert second["updated"] == 0
+    assert second["skipped"] == 1
+
+
+def test_backfill_sets_free_program_flag(memory_db):
+    ingest_fixture(memory_db, "free_low_assist.html")
+    memory_db.execute(
+        "UPDATE rides SET price_items = NULL, free_ebike_program = 0"
+    )
+    memory_db.commit()
+
+    result = backfill_price_items(
+        memory_db, load_fixture("free_low_assist.html"), filename="free_low_assist.html"
+    )
+    assert result["updated"] == 1
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["free_ebike_program"] == 1
+    assert ride["price_items"] is not None
+
+
+def test_backfill_rejects_mismatched_source_html(memory_db):
+    ingest_fixture(memory_db, "complete.html")
+    with pytest.raises(IngestError, match="does not match"):
+        backfill_price_items(
+            memory_db, load_fixture("error.html"), filename="error.html"
+        )

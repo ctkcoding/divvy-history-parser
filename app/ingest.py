@@ -13,6 +13,8 @@ from app.db import connect, init_db
 from app.routes import rebuild_routes
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+FREE_EBIKE_PROGRAM_LABEL = "ebike ride with low assist"
+FREE_EBIKE_BIKE_TYPES = {"cosmo", "electric_v2"}
 
 
 class IngestError(Exception):
@@ -49,6 +51,20 @@ def parsed_preview(record: dict[str, Any]) -> str:
     return json.dumps(preview, sort_keys=True)
 
 
+def free_ebike_program(record: dict[str, Any]) -> int:
+    """Flag a free e-bike ride whose price breakdown shows the low-assist label."""
+    if record.get("bike_type") not in FREE_EBIKE_BIKE_TYPES:
+        return 0
+    if record.get("price_total") != 0:
+        return 0
+    for item in record.get("price_items") or []:
+        label = str(item.get("label") or "").casefold()
+        amount = item.get("amount")
+        if label == FREE_EBIKE_PROGRAM_LABEL and isinstance(amount, (int, float)) and amount == 0:
+            return 1
+    return 0
+
+
 def _insert_issue(conn: sqlite3.Connection, import_id: int, record: dict[str, Any], reason: str) -> None:
     conn.execute(
         """
@@ -66,8 +82,8 @@ def _insert_ride(conn: sqlite3.Connection, import_id: int, record: dict[str, Any
             import_id, date_raw, start_station_raw, start_time_raw, end_station_raw,
             end_time_raw, duration_raw, duration_minutes, price_summary_raw,
             price_total_raw, price_total, price_items, has_parking_fee,
-            bike_id, bike_type, details_status, cleaned, dedup_key
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            free_ebike_program, bike_id, bike_type, details_status, cleaned, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             import_id,
@@ -83,6 +99,7 @@ def _insert_ride(conn: sqlite3.Connection, import_id: int, record: dict[str, Any
             record.get("price_total"),
             json.dumps(record.get("price_items") or []),
             1 if record.get("has_parking_fee") else 0,
+            free_ebike_program(record),
             record.get("bike_id"),
             record.get("bike_type"),
             record["details_status"],
@@ -213,6 +230,75 @@ def ingest_html(
     finally:
         if owns_connection:
             conn.close()
+
+
+def backfill_price_items(
+    conn: sqlite3.Connection,
+    html: str,
+    filename: str | None = None,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Backfill price breakdown columns from an already imported HTML capture.
+
+    The source HTML hash must match an existing ``imports`` row. Rides are matched
+    by dedup key and only null price-item columns are updated unless ``overwrite``
+    is set. The function does not create rides or rebuild routes.
+    """
+    validate_html(filename or "backfill.html", html)
+    html_hash = hashlib.sha256(html.encode("utf-8")).hexdigest()
+    import_row = conn.execute(
+        "SELECT id, filename FROM imports WHERE html_hash = ?", (html_hash,)
+    ).fetchone()
+    if import_row is None:
+        raise IngestError("Source HTML does not match any imported HTML; nothing was backfilled.")
+
+    records = parse_rides(html)
+    updated = 0
+    skipped = 0
+    missing = 0
+    ignored = 0
+
+    with conn:
+        for record in records:
+            if record["details_status"] != "complete" or record.get("parse_error"):
+                ignored += 1
+                continue
+            dedup_key = make_dedup_key(record)
+            ride = conn.execute(
+                "SELECT id, price_items FROM rides WHERE dedup_key = ?", (dedup_key,)
+            ).fetchone()
+            if ride is None:
+                missing += 1
+                continue
+            if ride["price_items"] is not None and not overwrite:
+                skipped += 1
+                continue
+            conn.execute(
+                """
+                UPDATE rides
+                SET price_items = ?, has_parking_fee = ?, free_ebike_program = ?
+                WHERE id = ?
+                """,
+                (
+                    json.dumps(record.get("price_items") or []),
+                    1 if record.get("has_parking_fee") else 0,
+                    free_ebike_program(record),
+                    ride["id"],
+                ),
+            )
+            updated += 1
+
+    return {
+        "status": "backfilled",
+        "import_id": import_row["id"],
+        "filename": import_row["filename"],
+        "html_hash": html_hash,
+        "records": len(records),
+        "updated": updated,
+        "skipped": skipped,
+        "missing": missing,
+        "ignored": ignored,
+    }
 
 
 def _issue_row(conn: sqlite3.Connection, issue_id: int) -> sqlite3.Row:

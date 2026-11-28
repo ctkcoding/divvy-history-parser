@@ -212,6 +212,7 @@ def test_init_db_adds_pricing_columns_to_existing_rides_table():
     }
     assert "price_items" in columns
     assert "has_parking_fee" in columns
+    assert "free_ebike_program" in columns
     conn.close()
 
 

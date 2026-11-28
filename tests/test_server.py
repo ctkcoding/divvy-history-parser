@@ -118,10 +118,15 @@ def test_cost_page_shows_two_tiers_settings_and_totals(server_client):
     assert b"D4E" not in response.data
     assert b"All non-struck rides (all-time)" in response.data
     assert b"Rides on/after January 1, 2024" in response.data
+    assert b"Manual parking share" in response.data
+    assert b"Observed active-route parking rate" in response.data
     assert b"Annual totals" in response.data
     assert b"Upfront membership fee" in response.data
     assert b"Ride fees (including unlock fees)" in response.data
     assert b"Chicago transaction tax" in response.data
+    assert response.data.index(b"Settings") < response.data.index(b"Annual totals")
+    assert response.data.index(b"Annual totals") < response.data.index(b"Active routes")
+    assert b"ranked by modeled annual cost" in response.data
 
 
 def test_cost_settings_post_validates_and_persists(server_client):
@@ -136,6 +141,7 @@ def test_cost_settings_post_validates_and_persists(server_client):
             "cost_duration_mode": "fixed_minutes",
             "cost_fixed_minutes": "15",
             "cost_parking_share": "18.75",
+            "cost_parking_source": "observed",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "15",
             "cost_projection_basis": "after_pivot",
@@ -156,9 +162,13 @@ def test_cost_settings_post_validates_and_persists(server_client):
     basis = conn.execute(
         "SELECT value FROM app_settings WHERE key = 'cost_projection_basis'"
     ).fetchone()[0]
+    parking_source = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'cost_parking_source'"
+    ).fetchone()[0]
     conn.close()
     assert tier == "annual_member"
     assert basis == "after_pivot"
+    assert parking_source == "observed"
 
     invalid = server_client.post(
         "/cost",
@@ -171,6 +181,7 @@ def test_cost_settings_post_validates_and_persists(server_client):
             "cost_duration_mode": "historical_average",
             "cost_fixed_minutes": "20",
             "cost_parking_share": "18.75",
+            "cost_parking_source": "manual",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "150",
             "cost_projection_basis": "after_pivot",
