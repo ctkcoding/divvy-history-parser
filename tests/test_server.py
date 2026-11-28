@@ -734,6 +734,55 @@ def test_rides_page_paginates_each_section_independently(server_client):
     assert b"issue_page=1" in response.data
 
 
+def test_review_strike_and_undo_preserve_page_and_anchor(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    review_response = server_client.get("/review")
+    assert b'name="page" value="1"' in review_response.data
+    assert b'id="route-' in review_response.data
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute("SELECT id FROM routes LIMIT 1").fetchone()[0]
+    conn.close()
+
+    struck = server_client.post(
+        f"/review/{route_id}/strike",
+        data={"reason": "test", "page": "2"},
+        follow_redirects=False,
+    )
+    assert struck.status_code == 302
+    struck_location = struck.headers["Location"]
+    assert "page=2" in struck_location
+    assert f"#route-{route_id}" in struck_location
+
+    undone = server_client.post(
+        f"/review/{route_id}/undo",
+        data={"page": "2"},
+        follow_redirects=False,
+    )
+    assert undone.status_code == 302
+    undone_location = undone.headers["Location"]
+    assert "page=2" in undone_location
+    assert f"#route-{route_id}" in undone_location
+
+
 def test_pagination_clamps_and_slices():
     items = list(range(450))
     page_items, page_info = server.paginate(items, 2)

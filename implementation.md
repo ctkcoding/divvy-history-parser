@@ -282,6 +282,8 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Strike a route with a reason; confirm it persists, is excluded from future/cost views, and can be restored. Confirm historical frequency remains available.
 
+**Post-implementation extension**: route location pairs on `/review` open a modal MapLibre dialog backed by `/review/map.json` (`geo.route_map_focus`). Alias endpoints show centroid coordinates plus member stations; unmapped station endpoints show actual station coordinates; the route line connects located endpoints, is blue for active routes, and grey/dashed for struck routes. The dialog loads assets only when `map_enabled` is `1` and links unlocated endpoints to the Map tab. Strike and undo forms submit the current pagination page, and redirects return to that page anchored at the affected route row (`#route-<id>`) instead of jumping to the top of page 1.
+
 ### Phase 9 — Completed: annual cost placeholder
 - Build a cost page stub with a message such as "Under construction".
 - Do **not** implement inputs, formula, or rate logic; specs says details will arrive later.

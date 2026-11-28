@@ -525,7 +525,30 @@ def review_page():
         routes = get_routes(conn)
         page = request.args.get("page", type=int)
         sliced_routes, page_info = paginate(routes, page)
-        return render_template("review.html", routes=sliced_routes, page_info=page_info)
+        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        return render_template(
+            "review.html",
+            routes=sliced_routes,
+            page_info=page_info,
+            map_enabled=enabled,
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/review/map.json")
+def review_map_data():
+    conn = db_conn()
+    try:
+        route_id = request.args.get("route_id", type=int)
+        if route_id is None:
+            return jsonify({"error": "Provide route_id."}), 400
+        try:
+            data = geo.route_map_focus(conn, route_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        conn.commit()
+        return jsonify(data)
     finally:
         conn.close()
 
@@ -543,7 +566,11 @@ def review_strike(route_id):
             flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("review_page"))
+    page = request.form.get("page", type=int)
+    anchor = f"route-{route_id}"
+    if page is not None:
+        return redirect(url_for("review_page", page=page, _anchor=anchor))
+    return redirect(url_for("review_page", _anchor=anchor))
 
 
 @app.route("/review/<int:route_id>/undo", methods=["POST"])
@@ -555,7 +582,11 @@ def review_undo(route_id):
         flash("Route restored.", "message")
     finally:
         conn.close()
-    return redirect(url_for("review_page"))
+    page = request.form.get("page", type=int)
+    anchor = f"route-{route_id}"
+    if page is not None:
+        return redirect(url_for("review_page", page=page, _anchor=anchor))
+    return redirect(url_for("review_page", _anchor=anchor))
 
 
 @app.route("/issues")

@@ -505,6 +505,58 @@ def test_aliases_map_json_station_and_alias_focus(map_client):
     assert alias_payload["attribution"] == "Protomaps © OpenStreetMap contributors"
 
 
+def test_review_map_json_route_focus(map_client):
+    client, _ = map_client
+    setup_one_direction(client)
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute("SELECT id FROM routes LIMIT 1").fetchone()[0]
+    conn.close()
+
+    payload = client.get(f"/review/map.json?route_id={route_id}").get_json()
+    focus = payload["focus"]
+    assert focus["kind"] == "route"
+    assert focus["route_id"] == route_id
+    assert focus["ride_count"] == 1
+    assert focus["struck"] is False
+    assert len(focus["route_line"]["geometry"]["coordinates"]) == 2
+    assert len(focus["frame_bounds"]) == 2
+    assert payload["attribution"] == "Protomaps © OpenStreetMap contributors"
+
+
+def test_review_map_json_validation(map_client):
+    client, _ = map_client
+    missing = client.get("/review/map.json")
+    assert missing.status_code == 400
+    assert "Provide route_id" in missing.get_json()["error"]
+
+    unknown = client.get("/review/map.json?route_id=999")
+    assert unknown.status_code == 400
+    assert "does not exist" in unknown.get_json()["error"]
+
+
+def test_review_page_gates_map_assets(map_client):
+    client, fake_manager = map_client
+    setup_one_direction(client)
+
+    disabled = client.get("/review")
+    assert disabled.status_code == 200
+    assert b'class="name-link review-map-trigger"' in disabled.data
+    assert b"data-route-id=" in disabled.data
+    assert b"review-map-dialog" not in disabled.data
+    assert b"vendor/map/maplibre-gl.js" not in disabled.data
+    assert b"vendor/map/pmtiles.js" not in disabled.data
+
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    enabled = client.get("/review")
+    assert enabled.status_code == 200
+    assert b"review-map-dialog" in enabled.data
+    assert b"vendor/map/maplibre-gl.css" in enabled.data
+    assert b"vendor/map/maplibre-gl.js" in enabled.data
+    assert b"vendor/map/pmtiles.js" in enabled.data
+    assert b"review-map.js" in enabled.data
+
+
 def test_aliases_map_json_validation(map_client):
     client, _ = map_client
     missing = client.get("/aliases/map.json")

@@ -5,6 +5,7 @@ from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
 from app.routes import (
     alias_endpoint_key,
+    get_routes,
     rebuild_routes,
     set_strike,
     station_endpoint_key,
@@ -470,3 +471,88 @@ def test_alias_map_focus_rejects_missing_or_ambiguous_targets(memory_db):
         geo.alias_map_focus(memory_db, alias_id=1, station_raw="Example Ave & Sample St")
     with pytest.raises(ValueError, match="does not exist"):
         geo.alias_map_focus(memory_db, alias_id=999)
+
+
+def test_route_map_focus_alias_endpoints(memory_db):
+    setup_home_work(memory_db)
+    route = get_routes(memory_db)[0]
+    focus = geo.route_map_focus(memory_db, route["id"])["focus"]
+
+    assert focus["kind"] == "route"
+    assert focus["route_id"] == route["id"]
+    assert focus["ride_count"] == route["ride_count"]
+    assert focus["struck"] is False
+    assert all(endpoint["kind"] == "alias" for endpoint in focus["endpoints"])
+    assert all(endpoint["located"] for endpoint in focus["endpoints"])
+    assert focus["route_line"]["geometry"]["coordinates"]
+    assert len(focus["route_line"]["geometry"]["coordinates"]) == 2
+    assert focus["route_line"]["properties"]["ride_count"] == route["ride_count"]
+    assert len(focus["frame_bounds"]) == 2
+    assert "All-time rides" in focus["caption"]
+    assert "Active" in focus["caption"]
+
+
+def test_route_map_focus_station_endpoint(memory_db):
+    ingest_html("routes.html", load_fixture("routes.html"), conn=memory_db)
+    home = create_alias(memory_db, "home")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    rebuild_routes(memory_db)
+    memory_db.commit()
+
+    station_route = next(
+        route
+        for route in get_routes(memory_db)
+        if route["endpoint_a_kind"] == "station" or route["endpoint_b_kind"] == "station"
+    )
+    focus = geo.route_map_focus(memory_db, station_route["id"])["focus"]
+
+    assert focus["kind"] == "route"
+    assert any(endpoint["kind"] == "station" for endpoint in focus["endpoints"])
+    assert focus["located"] is True
+    assert focus["route_line"]["geometry"]["coordinates"]
+    assert len(focus["frame_bounds"]) == 2
+
+
+def test_route_map_focus_struck_route_keeps_reason(memory_db):
+    setup_home_work(memory_db)
+    route = get_routes(memory_db)[0]
+    set_strike(memory_db, route["id"], "no longer commuting")
+
+    focus = geo.route_map_focus(memory_db, route["id"])["focus"]
+    assert focus["struck"] is True
+    assert focus["reason"] == "no longer commuting"
+    assert focus["route_line"]["properties"]["struck"] == 1
+    assert "Struck" in focus["caption"]
+    assert "no longer commuting" in focus["caption"]
+
+
+def test_route_map_focus_unlocated_endpoint(memory_db):
+    setup_home_work(memory_db)
+    memory_db.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = '9999 Unknown Test Ave'
+        WHERE id = (
+            SELECT id FROM rides
+            WHERE end_station_raw = 'Test Rd & Demo Blvd'
+            LIMIT 1
+        )
+        """
+    )
+    rebuild_routes(memory_db)
+    memory_db.commit()
+
+    station_route = next(
+        route
+        for route in get_routes(memory_db)
+        if route["endpoint_a_kind"] == "station" or route["endpoint_b_kind"] == "station"
+    )
+    focus = geo.route_map_focus(memory_db, station_route["id"])["focus"]
+    assert focus["located"] is False
+    assert focus["route_line"] is None
+    assert any(item["name"] == "9999 Unknown Test Ave" for item in focus["unlocated"])
+
+
+def test_route_map_focus_rejects_missing_route(memory_db):
+    with pytest.raises(ValueError, match="does not exist"):
+        geo.route_map_focus(memory_db, 999)

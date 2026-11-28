@@ -9,6 +9,8 @@ This repo should cover two main parts. one is simple and the other has a few lin
 - custom names should be able to have multiple stations per name since multiple stations can all be near one real-world landmark
 - auto collect routes in a list by shared start and/or end point using custom names or unmapped raw locations by frequency
 - a review page that will allow me to strike routes from future needs
+  - clicking a route’s location pair opens a focused offline map dialog showing alias centroid/member stations or unmapped station coordinates plus the route line; active routes are blue and struck routes grey/dashed
+  - strike/undo actions preserve the current pagination page and scroll back to the affected route row instead of jumping to the top
 -- ie something i don't need anymore because i wouldn't commute there (campbell to uptown)
 -- something i could just walk or use my own instead
 - a placeholder to let me calculate the cost for future rides over the course of a year. I will provide detail on how rates are calculated when we get to this implementation

@@ -974,6 +974,117 @@ def route_map_data(
     }
 
 
+def route_map_focus(conn: sqlite3.Connection, route_id: int) -> dict[str, object]:
+    """Build focused map context for one Review route.
+
+    Alias endpoints use centroid coordinates plus member stations; unmapped
+    station endpoints use actual station coordinates. The route line connects
+    located endpoints, and frame bounds cover endpoints and alias members.
+    """
+    sync_station_locations(conn)
+    route = next(
+        (item for item in get_routes(conn) if item["id"] == route_id), None
+    )
+    if route is None:
+        raise ValueError(f"Route {route_id} does not exist.")
+
+    item = dict(route)
+    aliases = _alias_rows(conn)
+    stations = _unmapped_station_rows(conn)
+    endpoints = []
+    for key, kind in (
+        (item["endpoint_a_key"], item["endpoint_a_kind"]),
+        (item["endpoint_b_key"], item["endpoint_b_kind"]),
+    ):
+        endpoint = (
+            _endpoint_location(conn, key, aliases, stations)
+            if kind == "alias"
+            else _raw_endpoint_location(conn, key)
+        )
+        endpoints.append(endpoint)
+
+    endpoint_a, endpoint_b = endpoints
+    route_line = None
+    if endpoint_a["located"] and endpoint_b["located"]:
+        route_line = {
+            "type": "Feature",
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [
+                    [endpoint_a["longitude"], endpoint_a["latitude"]],
+                    [endpoint_b["longitude"], endpoint_b["latitude"]],
+                ],
+            },
+            "properties": {
+                "route_id": route_id,
+                "endpoint_a_name": endpoint_a["name"],
+                "endpoint_b_name": endpoint_b["name"],
+                "ride_count": item["ride_count"],
+                "struck": 1 if item["struck"] else 0,
+                "reason": item["reason"] or "",
+            },
+        }
+
+    coordinates: list[tuple[float, float]] = []
+    for endpoint in endpoints:
+        if endpoint["located"]:
+            coordinates.append((endpoint["latitude"], endpoint["longitude"]))
+        if endpoint["kind"] == "alias":
+            for member in endpoint["stations"]:
+                if member["latitude"] is not None and member["longitude"] is not None:
+                    coordinates.append((member["latitude"], member["longitude"]))
+
+    bounds = frame_bounds([], coordinates) if coordinates else None
+
+    unlocated = []
+    for endpoint in endpoints:
+        if not endpoint["located"]:
+            unlocated.append(
+                {
+                    "name": endpoint["name"],
+                    "kind": endpoint["kind"],
+                    "station_raw": endpoint.get("station_raw"),
+                    "geocode_error": endpoint.get("geocode_error"),
+                }
+            )
+        elif endpoint["kind"] == "alias":
+            for member in endpoint["stations"]:
+                if member["latitude"] is None or member["longitude"] is None:
+                    unlocated.append(
+                        {
+                            "name": member["station_raw"],
+                            "kind": "alias_member",
+                            "alias": endpoint["name"],
+                            "geocode_error": member["geocode_error"],
+                        }
+                    )
+
+    status = "Struck" if item["struck"] else "Active"
+    caption = f"All-time rides: {item['ride_count']} · {status}"
+    if item["reason"]:
+        caption += f" · Reason: {item['reason']}"
+
+    focus = {
+        "kind": "route",
+        "title": f"{endpoint_a['name']} ↔ {endpoint_b['name']}",
+        "route_id": route_id,
+        "ride_count": item["ride_count"],
+        "struck": bool(item["struck"]),
+        "reason": item["reason"],
+        "endpoints": endpoints,
+        "route_line": route_line,
+        "frame_bounds": bounds,
+        "located": bool(endpoint_a["located"] and endpoint_b["located"]),
+        "unlocated": unlocated,
+        "caption": caption,
+    }
+    return {
+        "focus": focus,
+        "bbox": list(CHICAGO_BBOX),
+        "attribution": "Protomaps © OpenStreetMap contributors",
+    }
+
+
 def ensure_geo(db_path=None) -> sqlite3.Connection:
     conn = connect(db_path)
     init_db(conn)
