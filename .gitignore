@@ -222,6 +222,9 @@ tests/tmp/
 
 /web-extension/web-ext-artifacts/*
 
-$ Apple files
+# Apple files
 .DS_Store
 ._.DS_Store
+
+# data backup
+photon_data_backup
