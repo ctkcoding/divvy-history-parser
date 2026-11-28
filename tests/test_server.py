@@ -330,9 +330,49 @@ def test_routes_page_combines_seen_and_shows_trend(server_client):
     assert b"<th>First seen</th>" not in response.data
     assert b"<th>Last seen</th>" not in response.data
     assert b"more after" in response.data
-    assert b'class="trend light-green"' in response.data
+    assert b'class="trend after-mid"' in response.data
+    assert b"0 before / 2 after" in response.data
     assert b"First" in response.data
     assert b"Last" in response.data
+
+
+def test_routes_page_filters_by_frequency_trend(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    after_response = server_client.get("/routes?trend=" + quote("more after"))
+    assert after_response.status_code == 200
+    assert b"<table>" in after_response.data
+    assert b"more after" in after_response.data
+    assert b'class="trend after-mid"' in after_response.data
+    assert b"0 before / 2 after" in after_response.data
+
+    before_response = server_client.get("/routes?trend=" + quote("more before"))
+    assert before_response.status_code == 200
+    assert b"<table>" not in before_response.data
+    assert b"No routes match the current filters." in before_response.data
+
+    even_response = server_client.get("/routes?trend=" + quote("about even"))
+    assert even_response.status_code == 200
+    assert b"<table>" not in even_response.data
+    assert b"No routes match the current filters." in even_response.data
 
 
 def test_patterns_page_shows_statistical_windows(server_client):

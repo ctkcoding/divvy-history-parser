@@ -8,7 +8,7 @@
   <p class="hint">Routes are unordered location pairs; all-time frequency combines both directions.</p>
   <p class="hint">Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.</p>
   <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
-  <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. Colors rank routes globally among routes active in the winning period: grey least, light green middle, deep green most frequent.</p>
+  <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. More before uses red shades, more after uses green shades, and about even uses grey/black. Higher-ranked frequency gets darker, more intense red or green.</p>
 
   <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
     {{ endpoint_picker.endpoint_picker("route-endpoint-key", endpoint_options, "All routes — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
@@ -17,6 +17,13 @@
       <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
       <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected location</option>
       <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected location</option>
+    </select>
+    <label class="visually-hidden" for="route-trend">Frequency trend</label>
+    <select id="route-trend" name="trend">
+      <option value="" {% if not selected_trend %}selected{% endif %}>All frequency trends</option>
+      <option value="more before" {% if selected_trend == 'more before' %}selected{% endif %}>More before</option>
+      <option value="more after" {% if selected_trend == 'more after' %}selected{% endif %}>More after</option>
+      <option value="about even" {% if selected_trend == 'about even' %}selected{% endif %}>About even</option>
     </select>
     <button type="submit">Filter</button>
     <a class="hint" href="{{ url_for('routes_page') }}">Clear</a>
@@ -55,8 +62,9 @@
         <span class="seen-line"><span class="seen-label">Last</span> {{ route.last_seen|format_local_datetime }}</span>
       </td>
       <td>
-        <span class="trend {{ route.trend_tier }}"
+        <span class="trend {{ route.trend_class }}"
               title="{{ route.rides_before_pivot }} before / {{ route.rides_after_pivot }} after; {{ route.before_rate_per_year|round(1) }}/yr before vs {{ route.after_rate_per_year|round(1) }}/yr after">{{ route.trend }}</span>
+        <span class="trend-counts">{{ route.rides_before_pivot }} before / {{ route.rides_after_pivot }} after</span>
       </td>
       <td>
         {% if route.struck %}
@@ -68,9 +76,9 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('routes_page', page_info, endpoint_key=selected_endpoint_key, endpoint=selected_endpoint) }}
+  {{ pagination.pagination('routes_page', page_info, endpoint_key=selected_endpoint_key, endpoint=selected_endpoint, trend=selected_trend) }}
   {% else %}
-  <p class="hint">No routes yet. Import rides and map stations to aliases.</p>
+  <p class="hint">No routes match the current filters. Import rides and map stations to aliases if needed.</p>
   {% endif %}
 </section>
 {% endblock %}

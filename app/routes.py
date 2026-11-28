@@ -118,6 +118,23 @@ def frequency_tier(rate: float, active_rates: list[float]) -> str:
     return "deep-green"
 
 
+def trend_color_class(trend: str, tier: str) -> str:
+    """Map a trend and frequency tier to a CSS color class."""
+    if trend == "more before":
+        return {
+            "grey": "before-low",
+            "light-green": "before-mid",
+            "deep-green": "before-high",
+        }[tier]
+    if trend == "more after":
+        return {
+            "grey": "after-low",
+            "light-green": "after-mid",
+            "deep-green": "after-high",
+        }[tier]
+    return "even-low" if tier == "grey" else "even-high"
+
+
 def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
     """Before/after pivot counts, normalized rates, trends, and tiers.
 
@@ -170,6 +187,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
             after_active[pair] = after_count / after_days * 365
 
     route_stats: dict[tuple[str, str], dict[str, object]] = {}
+    even_active: dict[tuple[str, str], float] = {}
     for pair, (before_count, after_count) in counts.items():
         before_rate = before_count / before_days * 365 if before_days else 0.0
         after_rate = after_count / after_days * 365 if after_days else 0.0
@@ -180,8 +198,9 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
             trend = "more after"
             tier = frequency_tier(after_rate, list(after_active.values()))
         else:
-            trend = "even"
+            trend = "about even"
             tier = "grey"
+            even_active[pair] = before_rate
         route_stats[pair] = {
             "rides_before_pivot": before_count,
             "rides_after_pivot": after_count,
@@ -189,7 +208,20 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
             "after_rate_per_year": round(after_rate, 2),
             "trend": trend,
             "trend_tier": tier,
+            "trend_class": trend_color_class(trend, tier),
         }
+
+    even_levels = sorted(set(even_active.values()))
+    for pair in even_active:
+        if len(even_active) <= 1:
+            tier = "grey"
+        elif len(even_levels) >= 3:
+            tier = frequency_tier(even_active[pair], list(even_active.values()))
+        else:
+            position = even_levels.index(even_active[pair])
+            tier = "grey" if position < len(even_levels) / 2 else "light-green"
+        route_stats[pair]["trend_tier"] = tier
+        route_stats[pair]["trend_class"] = trend_color_class("about even", tier)
 
     return {
         "pivot_date": PIVOT_DATE,
@@ -217,8 +249,9 @@ def enrich_route_period_stats(
                     "rides_after_pivot": 0,
                     "before_rate_per_year": 0.0,
                     "after_rate_per_year": 0.0,
-                    "trend": "even",
+                    "trend": "about even",
                     "trend_tier": "grey",
+                    "trend_class": "even-low",
                 }
             )
         else:

@@ -170,9 +170,22 @@ table.preview th { width: 12rem; }
 
 /* before/after pivot trend label colors */
 .trend { font-weight: 600; }
-.trend.grey { color: var(--muted); }
-.trend.light-green { color: #4f9f68; }
-.trend.deep-green { color: var(--ok); }
+.trend.before-low { color: #c97a75; }
+.trend.before-mid { color: var(--bad); }
+.trend.before-high { color: #8f1d13; }
+.trend.after-low { color: #8fc59a; }
+.trend.after-mid { color: #4f9f68; }
+.trend.after-high { color: var(--ok); }
+.trend.even-low { color: var(--muted); }
+.trend.even-high { color: var(--fg); }
+
+.trend-counts {
+  display: block;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 400;
+  margin-top: .15rem;
+}
 
 /* stacked detected-window lines inside one cell */
 .window-line { display: block; margin: .1rem 0; }

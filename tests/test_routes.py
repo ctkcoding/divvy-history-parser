@@ -11,6 +11,7 @@ from app.routes import (
     enrich_route_period_stats,
     frequency_tier,
     get_routes,
+    trend_color_class,
     parse_ride_start_datetime,
     rebuild_routes,
     route_period_stats,
@@ -405,8 +406,65 @@ def test_route_period_stats_marks_even_rates(memory_db):
     home_work = canonical_endpoint_pair(
         alias_endpoint_key(home), alias_endpoint_key(work)
     )
-    assert stats["routes"][home_work]["trend"] == "even"
+    assert stats["routes"][home_work]["trend"] == "about even"
     assert stats["routes"][home_work]["trend_tier"] == "grey"
+    assert stats["routes"][home_work]["trend_class"] == "even-low"
+
+
+def test_route_period_stats_ranks_even_routes_by_frequency(memory_db):
+    import_id = add_period_import(memory_db, "period-even-ranks")
+    home, work = setup_period_aliases(memory_db)
+    earliest = PIVOT_DATE - timedelta(days=180)
+    latest = PIVOT_DATE + timedelta(days=180)
+
+    add_period_ride(
+        memory_db,
+        import_id,
+        earliest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "even-low-before",
+    )
+    add_period_ride(
+        memory_db,
+        import_id,
+        latest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "even-low-after",
+    )
+
+    for index in range(3):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Test Rd & Demo Blvd",
+            "Test Rd & Demo Blvd",
+            f"even-high-before-{index}",
+        )
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Test Rd & Demo Blvd",
+            "Test Rd & Demo Blvd",
+            f"even-high-after-{index}",
+        )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    home_work = canonical_endpoint_pair(
+        alias_endpoint_key(home), alias_endpoint_key(work)
+    )
+    work_work = canonical_endpoint_pair(
+        alias_endpoint_key(work), alias_endpoint_key(work)
+    )
+
+    assert stats["routes"][home_work]["trend"] == "about even"
+    assert stats["routes"][home_work]["trend_class"] == "even-low"
+    assert stats["routes"][work_work]["trend"] == "about even"
+    assert stats["routes"][work_work]["trend_class"] == "even-high"
 
 
 def test_route_period_stats_includes_unmapped_station(memory_db):
@@ -472,7 +530,10 @@ def test_enrich_route_period_stats_adds_fields(memory_db):
     rebuild_routes(memory_db)
     stats = route_period_stats(memory_db)
     routes = enrich_route_period_stats(get_routes(memory_db), stats)
-    assert all("trend" in route and "trend_tier" in route for route in routes)
+    assert all(
+        "trend" in route and "trend_tier" in route and "trend_class" in route
+        for route in routes
+    )
 
     filtered = enrich_route_period_stats(
         get_routes(
@@ -491,3 +552,15 @@ def test_frequency_tier_uses_distinct_levels():
     assert frequency_tier(9.0, levels) == "deep-green"
     assert frequency_tier(1.0, [1.0]) == "light-green"
     assert frequency_tier(1.0, [1.0, 2.0]) == "light-green"
+
+
+def test_trend_color_class_maps_trend_and_tier():
+    assert trend_color_class("more before", "grey") == "before-low"
+    assert trend_color_class("more before", "light-green") == "before-mid"
+    assert trend_color_class("more before", "deep-green") == "before-high"
+    assert trend_color_class("more after", "grey") == "after-low"
+    assert trend_color_class("more after", "light-green") == "after-mid"
+    assert trend_color_class("more after", "deep-green") == "after-high"
+    assert trend_color_class("about even", "grey") == "even-low"
+    assert trend_color_class("about even", "light-green") == "even-high"
+    assert trend_color_class("about even", "deep-green") == "even-high"

@@ -354,10 +354,16 @@ def routes_page():
                 if endpoint not in {"start", "end", "both"}:
                     endpoint = "both"
 
+        trend_filter = request.args.get("trend")
+        if trend_filter not in {"more before", "more after", "about even"}:
+            trend_filter = None
+
         page = request.args.get("page", type=int)
         routes = get_routes(conn, endpoint_key=endpoint_key, endpoint=endpoint)
         period_stats = route_period_stats(conn)
         routes = enrich_route_period_stats(routes, period_stats)
+        if trend_filter:
+            routes = [route for route in routes if route["trend"] == trend_filter]
         options = endpoint_options(conn)
         selected_label = None
         for option in options:
@@ -372,6 +378,7 @@ def routes_page():
             selected_endpoint_key=endpoint_key,
             selected_endpoint_label=selected_label,
             selected_endpoint=endpoint,
+            selected_trend=trend_filter,
             page_info=page_info,
             pivot_label=PIVOT_LABEL,
         )
