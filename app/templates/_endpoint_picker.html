@@ -15,7 +15,10 @@
           data-kind="{{ option.kind }}" data-trip-count="{{ option.trip_count }}"
           data-route-count="{{ option.route_count }}">
         {{ option.label }}
-        {% if option.kind == 'station' %}<span class="badge warn">unmapped</span>{% endif %}
+        {% if option.kind == 'station' %}
+          {% if option.alias %}<span class="meta">{{ option.alias }}</span>{% endif %}
+          {% if not option.mapped %}<span class="badge warn">unmapped</span>{% endif %}
+        {% endif %}
         <span class="meta">{{ option.trip_count }} trips · {{ option.route_count }} routes</span>
       </li>
     {% endfor %}

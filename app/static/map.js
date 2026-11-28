@@ -12,6 +12,7 @@
     return;
   }
 
+  var routeMode = canvas.dataset.routeMode || "alias";
   var endpointKey = canvas.dataset.endpointKey || "";
   var endpoint = canvas.dataset.endpoint || "";
   var statusEl = document.getElementById("map-status");
@@ -369,7 +370,9 @@
     var locatedRides = rides.features.length;
     setStatus(
       locatedRoutes +
-        " located routes, " +
+        " located " +
+        (routeMode === "station" ? "station routes" : "alias routes") +
+        ", " +
         locatedRides +
         " ride endpoints, " +
         stations.features.length +
@@ -379,7 +382,7 @@
 
   function loadData(map) {
     var url = "/map/data.json";
-    var query = [];
+    var query = ["route_mode=" + encodeURIComponent(routeMode)];
     if (endpointKey) query.push("endpoint_key=" + encodeURIComponent(endpointKey));
     if (endpoint) query.push("endpoint=" + encodeURIComponent(endpoint));
     if (query.length) url += "?" + query.join("&");

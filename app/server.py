@@ -40,6 +40,7 @@ from app.routes import (
     rebuild_routes,
     route_period_stats,
     set_strike,
+    station_endpoint_options,
     trim_routes_for_period,
     undo_strike,
 )
@@ -531,6 +532,10 @@ def map_page():
         else:
             backend_status = PHOTON_MANAGER.stop()
 
+        route_mode = request.args.get("route_mode", "alias")
+        if route_mode not in {"alias", "station"}:
+            route_mode = "alias"
+
         endpoint_key = request.args.get("endpoint_key")
         alias_id = request.args.get("alias_id", type=int)
         if endpoint_key is None and alias_id is not None:
@@ -546,10 +551,22 @@ def map_page():
                 endpoint_key = None
                 endpoint = None
             else:
-                if endpoint not in {"start", "end", "both"}:
+                options = (
+                    endpoint_options(conn)
+                    if route_mode == "alias"
+                    else station_endpoint_options(conn)
+                )
+                if endpoint_key not in {option["key"] for option in options}:
+                    endpoint_key = None
+                    endpoint = None
+                elif endpoint not in {"start", "end", "both"}:
                     endpoint = "both"
 
-        options = endpoint_options(conn)
+        options = (
+            endpoint_options(conn)
+            if route_mode == "alias"
+            else station_endpoint_options(conn)
+        )
         selected_label = None
         for option in options:
             if option["key"] == endpoint_key:
@@ -560,6 +577,7 @@ def map_page():
             "map.html",
             map_enabled=enabled,
             backend_status=backend_status,
+            route_mode=route_mode,
             endpoint_options=options,
             selected_endpoint_key=endpoint_key,
             selected_endpoint_label=selected_label,
@@ -718,6 +736,10 @@ def map_data():
         rebuild_routes(conn)
         conn.commit()
 
+        route_mode = request.args.get("route_mode", "alias")
+        if route_mode not in {"alias", "station"}:
+            return jsonify({"error": "route_mode must be 'alias' or 'station'."}), 400
+
         endpoint_key = request.args.get("endpoint_key")
         alias_id = request.args.get("alias_id", type=int)
         if endpoint_key is None and alias_id is not None:
@@ -731,6 +753,20 @@ def map_data():
                 parse_endpoint_key(endpoint_key)
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
+            kind, value = parse_endpoint_key(endpoint_key)
+            if route_mode == "station" and kind != "station":
+                return jsonify(
+                    {"error": "Station route filtering requires a station endpoint key."}
+                ), 400
+            if route_mode == "alias" and kind == "station":
+                mapped = conn.execute(
+                    "SELECT 1 FROM alias_stations WHERE station_raw = ?",
+                    (value,),
+                ).fetchone()
+                if mapped is not None:
+                    return jsonify(
+                        {"error": "Alias route filtering cannot use an alias-mapped station endpoint."}
+                    ), 400
             if endpoint not in {"start", "end", "both"}:
                 endpoint = "both"
 
@@ -743,6 +779,7 @@ def map_data():
             endpoint_key=endpoint_key,
             endpoint=endpoint,
             period=None if period == "all" else period,
+            route_mode=route_mode,
         )
         conn.commit()
         return jsonify(data)

@@ -329,6 +329,8 @@ parser/venv/bin/python app/server.py   # local web UI
 
 **Verification**: Upload the current capture; confirm snapshot coordinates populate, the map tab loads offline assets only when enabled, route/ride markers render, endpoint filters return direction-specific counts, struck routes are grey/dashed, range requests return `206`, and unlocated strings are manually correctable.
 
+**Post-implementation extension**: the map gained a `route_mode` filter. `alias` keeps alias-endpoint aggregation and centroid/unmapped endpoint lines with the existing alias/unmapped endpoint dropdown. `station` aggregates routes by raw station pairs (`routes.get_station_routes`) independent of aliases, draws lines between actual station coordinates, and switches the endpoint dropdown to all raw stations appearing in rides (`routes.station_endpoint_options`). Raw-station endpoint filters use actual ride direction; station routes inherit struck/reason from their alias route pair; ride markers always use actual start/end stations. Switching modes clears endpoint selections that do not exist in the new mode's options.
+
 ### Phase 13 — Completed: Photon backend and address lookup
 - Pin Photon `1.3.0` and GraphHopper USA dump `photon-dump-usa-1.0-latest.jsonl.zst` (5,160,246,423 bytes compressed); stream-filter concatenated JSONL place objects intersecting Chicago bbox while preserving dump header/country records; import the filtered JSONL into `photon_data/photon_data` with `java -jar photon.jar import -import-file <filtered> -data-dir photon_data -languages en`.
 - Add `scripts/build_photon_db.sh` (download → `zstd` stream → filter → import → size check) and `scripts/filter_photon_dump.py`. The script pre-creates `photon_data/photon_data/node_1/config/opensearch.yml` with embedded OpenSearch disk thresholds disabled (`cluster.routing.allocation.disk.threshold_enabled: false`, watermarks at 99%), because Photon's default flood-stage watermark blocks indexing on a nearly full host disk.
@@ -427,6 +429,7 @@ docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_da
 - The Map tab is fully offline: vendored MapLibre/PMTiles/Protomaps assets, host-mounted local PMTiles served with HTTP range support, and a self-hosted Photon geocoder on `127.0.0.1:2322`.
 - Exact Divvy station names resolve from the bundled City snapshot; address-style strings resolve through Photon structured/free-text search; failures become `unlocated` with manual override forms.
 - Map JSON shows alias/unmapped stations, route endpoints, ride-level start/end markers, direction-specific counts for endpoint filters, struck routes grey/dashed, and attribution “Protomaps © OpenStreetMap contributors”.
+- Map route grouping offers alias-endpoint routes (centroid lines) or raw-station routes (actual station-coordinate lines); endpoint filters and options follow the selected grouping, ride markers always use actual stations, and raw-station routes inherit struck/reason from their alias route pair.
 - Map toggle starts/stops Photon; app exit terminates it; duplicate processes are guarded.
 - PMTiles and Photon DB are host-mounted and excluded from the image; the container bundles Java 21 and the pinned Photon jar.
 - Tests mock Photon HTTP/subprocess, use the committed PMTiles fixture, and do not hit external services.

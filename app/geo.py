@@ -13,8 +13,10 @@ from app.routes import (
     canonical_endpoint_pair,
     endpoint_options,
     get_routes,
+    get_station_routes,
     normalize_station_raw,
     parse_endpoint_key,
+    station_endpoint_options,
 )
 
 DIVVY_STATIONS_PATH = Path(__file__).resolve().parent / "data" / "divvy_stations.csv"
@@ -495,6 +497,34 @@ def _endpoint_location(
     }
 
 
+def _raw_endpoint_location(
+    conn: sqlite3.Connection, endpoint_key: str
+) -> dict[str, object]:
+    """Resolve a raw-station endpoint location for station-mode routes."""
+    kind, value = parse_endpoint_key(endpoint_key)
+    if kind != "station":
+        raise ValueError(
+            "Station route endpoint locations require a station endpoint key."
+        )
+    station_raw = normalize_station(value)
+    location = station_location(conn, station_raw)
+    return {
+        "key": endpoint_key,
+        "kind": "station",
+        "station_raw": station_raw,
+        "name": station_raw,
+        "latitude": location["latitude"] if location is not None else None,
+        "longitude": location["longitude"] if location is not None else None,
+        "source": location["source"] if location is not None else None,
+        "geocode_error": location["geocode_error"] if location is not None else None,
+        "located": bool(
+            location is not None
+            and location["latitude"] is not None
+            and location["longitude"] is not None
+        ),
+    }
+
+
 def _ride_rows(conn: sqlite3.Connection, route_ids: dict[tuple[str, str], dict[str, object]]) -> list[dict[str, object]]:
     rows = conn.execute(
         """
@@ -552,42 +582,80 @@ def route_map_data(
     endpoint_key: str | None = None,
     endpoint: str | None = None,
     period: str | None = None,
+    route_mode: str = "alias",
 ) -> dict[str, object]:
-    """Build JSON-ready map data for aliases, stations, routes, rides, and failures."""
+    """Build JSON-ready map data for aliases, stations, routes, rides, and failures.
+
+    ``route_mode`` selects alias-endpoint aggregation (centroid route lines) or
+    raw-station aggregation (actual station-coordinate route lines). Ride markers
+    always use the actual raw station start/end coordinates.
+    """
+    if route_mode not in {"alias", "station"}:
+        raise ValueError("route_mode must be 'alias' or 'station'")
+
     sync_station_locations(conn)
     aliases = _alias_rows(conn)
     stations = _unmapped_station_rows(conn)
-    routes = get_routes(
-        conn,
-        endpoint_key=endpoint_key,
-        endpoint=endpoint,
-        period=period,
-    )
 
     route_ids: dict[tuple[str, str], dict[str, object]] = {}
     route_items: list[dict[str, object]] = []
-    for route in routes:
-        item = dict(route)
-        pair = (item["endpoint_a_key"], item["endpoint_b_key"])
-        route_ids[pair] = item
-        item["endpoint_a_location"] = _endpoint_location(
-            conn, item["endpoint_a_key"], aliases, stations
+    if route_mode == "alias":
+        routes = get_routes(
+            conn,
+            endpoint_key=endpoint_key,
+            endpoint=endpoint,
+            period=period,
         )
-        item["endpoint_b_location"] = _endpoint_location(
-            conn, item["endpoint_b_key"], aliases, stations
+        for route in routes:
+            item = dict(route)
+            pair = (item["endpoint_a_key"], item["endpoint_b_key"])
+            route_ids[pair] = item
+            item["endpoint_a_location"] = _endpoint_location(
+                conn, item["endpoint_a_key"], aliases, stations
+            )
+            item["endpoint_b_location"] = _endpoint_location(
+                conn, item["endpoint_b_key"], aliases, stations
+            )
+            item["located"] = bool(
+                item["endpoint_a_location"]["located"]
+                and item["endpoint_b_location"]["located"]
+            )
+            route_items.append(item)
+        options = endpoint_options(conn)
+    else:
+        routes = get_station_routes(
+            conn,
+            endpoint_key=endpoint_key,
+            endpoint=endpoint,
+            period=period,
         )
-        item["located"] = bool(
-            item["endpoint_a_location"]["located"] and item["endpoint_b_location"]["located"]
-        )
-        route_items.append(item)
+        # Ride markers retain alias-route strike decisions even while route lines
+        # are drawn at raw-station level.
+        for route in get_routes(conn):
+            route_ids[(route["endpoint_a_key"], route["endpoint_b_key"])] = dict(route)
+        for route in routes:
+            item = dict(route)
+            item["endpoint_a_location"] = _raw_endpoint_location(
+                conn, item["endpoint_a_key"]
+            )
+            item["endpoint_b_location"] = _raw_endpoint_location(
+                conn, item["endpoint_b_key"]
+            )
+            item["located"] = bool(
+                item["endpoint_a_location"]["located"]
+                and item["endpoint_b_location"]["located"]
+            )
+            route_items.append(item)
+        options = station_endpoint_options(conn)
 
     return {
+        "route_mode": route_mode,
         "aliases": aliases,
         "stations": stations,
         "routes": route_items,
         "rides": _ride_rows(conn, route_ids),
         "unlocated": unlocated_stations(conn),
-        "endpoint_options": endpoint_options(conn),
+        "endpoint_options": options,
         "bbox": list(CHICAGO_BBOX),
         "attribution": "Protomaps © OpenStreetMap contributors",
     }

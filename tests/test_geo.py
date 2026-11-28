@@ -1,7 +1,13 @@
 from app import geo
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
-from app.routes import alias_endpoint_key, rebuild_routes, set_strike
+from app.routes import (
+    alias_endpoint_key,
+    rebuild_routes,
+    set_strike,
+    station_endpoint_key,
+    station_endpoint_options,
+)
 from tests.helpers import load_fixture
 
 
@@ -240,6 +246,112 @@ def test_route_map_data_includes_located_rides_and_unlocated_entries(memory_db):
     assert rides
     assert any(not ride["end_located"] for ride in rides)
     assert any(ride["start_located"] for ride in rides)
+
+
+def test_route_map_data_station_mode_groups_by_raw_stations(memory_db):
+    setup_home_work(memory_db)
+
+    data = geo.route_map_data(memory_db, route_mode="station")
+    assert data["route_mode"] == "station"
+    assert len(data["routes"]) == 2
+
+    routes = {
+        (route["endpoint_a_name"], route["endpoint_b_name"]): route
+        for route in data["routes"]
+    }
+    pair = routes[("Example Ave & Sample St", "Test Rd & Demo Blvd")]
+    assert pair["ride_count"] == 2
+    assert pair["located"] is True
+    assert pair["endpoint_a_location"]["kind"] == "station"
+    assert pair["endpoint_a_location"]["latitude"] == 41.910535
+    assert pair["endpoint_a_location"]["longitude"] == -87.689556
+    assert pair["endpoint_b_location"]["latitude"] == 41.91552
+    assert pair["endpoint_b_location"]["longitude"] == -87.687022
+
+    self_route = routes[("Example Ave & Sample St", "Example Ave & Sample St")]
+    assert self_route["ride_count"] == 1
+
+    options = data["endpoint_options"]
+    assert options
+    assert all(option["kind"] == "station" for option in options)
+    assert all(option["mapped"] for option in options)
+    assert {option["alias"] for option in options} == {"home", "work"}
+    assert options[0]["trip_count"] >= options[-1]["trip_count"]
+
+
+def test_station_mode_endpoint_filter_uses_raw_station_direction(memory_db):
+    ingest_html("one_direction.html", load_fixture("one_direction.html"), conn=memory_db)
+    home = create_alias(memory_db, "home")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    rebuild_routes(memory_db)
+    memory_db.commit()
+
+    campbell_key = station_endpoint_key("Example Ave & Sample St")
+    starts = geo.route_map_data(
+        memory_db, route_mode="station", endpoint_key=campbell_key, endpoint="start"
+    )
+    assert starts["routes"] == []
+
+    ends = geo.route_map_data(
+        memory_db, route_mode="station", endpoint_key=campbell_key, endpoint="end"
+    )
+    assert len(ends["routes"]) == 1
+    route = ends["routes"][0]
+    assert route["start_count"] == 0
+    assert route["end_count"] == 1
+    assert route["endpoint_a_name"] == "Example Ave & Sample St"
+    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+
+
+def test_station_mode_strike_propagates_from_alias_route(memory_db):
+    setup_home_work(memory_db)
+
+    alias_data = geo.route_map_data(memory_db)
+    alias_route = next(
+        route
+        for route in alias_data["routes"]
+        if route["endpoint_a_name"] == "home" and route["endpoint_b_name"] == "work"
+    )
+    set_strike(memory_db, alias_route["id"], "station strike")
+    memory_db.commit()
+
+    station_data = geo.route_map_data(memory_db, route_mode="station")
+    station_route = next(
+        route
+        for route in station_data["routes"]
+        if route["endpoint_a_name"] == "Example Ave & Sample St"
+        and route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    )
+    assert station_route["id"] == alias_route["id"]
+    assert station_route["struck"] == 1
+    assert station_route["reason"] == "station strike"
+
+
+def test_station_endpoint_options_include_mapped_stations(memory_db):
+    setup_home_work(memory_db)
+
+    options = station_endpoint_options(memory_db)
+    by_label = {option["label"]: option for option in options}
+    assert set(by_label) == {
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+    }
+    assert by_label["Example Ave & Sample St"]["mapped"] is True
+    assert by_label["Example Ave & Sample St"]["alias"] == "home"
+    assert by_label["Test Rd & Demo Blvd"]["alias"] == "work"
+    assert by_label["Example Ave & Sample St"]["key"] == (
+        "station:Example Ave & Sample St"
+    )
+    assert by_label["Example Ave & Sample St"]["route_count"] == 2
+
+
+def test_route_map_data_rejects_invalid_route_mode(memory_db):
+    try:
+        geo.route_map_data(memory_db, route_mode="centroid")
+    except ValueError as exc:
+        assert "route_mode" in str(exc)
+    else:
+        raise AssertionError("expected route_mode validation error")
 
 
 def test_resolve_station_returns_existing_manual_override(memory_db):

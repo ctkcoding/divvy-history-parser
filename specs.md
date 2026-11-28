@@ -16,6 +16,7 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - address-style raw strings not covered by City station data resolve through a local self-hosted Photon geocoder (no external requests)
   - locations that cannot be resolved are listed as unlocated and can be corrected with a manual latitude/longitude override
   - alias stations, unmapped stations, route endpoints, and ride-level start/end markers are shown; endpoint filters use actual ride direction and show direction-specific counts
+  - route grouping can switch between alias endpoints (centroid lines) and actual raw station endpoints (station-coordinate lines); endpoint filters follow the selected grouping, and ride markers always show actual start/end stations
   - struck routes are greyed/dashed on the map
   - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
   - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it

@@ -100,6 +100,33 @@ def setup_one_direction(client):
     return home_id
 
 
+def setup_home_work(client):
+    upload(client, "routes.html")
+    client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute(
+        "SELECT id FROM station_aliases WHERE name = 'home'"
+    ).fetchone()[0]
+    work_id = conn.execute(
+        "SELECT id FROM station_aliases WHERE name = 'work'"
+    ).fetchone()[0]
+    conn.close()
+
+    client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+    return home_id, work_id
+
+
 def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
     client, fake_manager = map_client
     response = client.get("/map")
@@ -223,6 +250,87 @@ def test_map_data_flags_struck_routes(map_client):
     ).get_json()
     assert payload["routes"][0]["struck"] == 1
     assert payload["routes"][0]["reason"] == "test"
+
+
+def test_map_page_station_mode_lists_raw_station_options(map_client):
+    client, fake_manager = map_client
+    setup_home_work(client)
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    response = client.get("/map?route_mode=station")
+    assert response.status_code == 200
+    assert b"Actual station routes" in response.data
+    assert b'data-route-mode="station"' in response.data
+    assert b"Example Ave &amp; Sample St" in response.data
+    assert b"Test Rd &amp; Demo Blvd" in response.data
+    assert b"home" in response.data
+    assert b"work" in response.data
+
+
+def test_map_data_station_mode_groups_raw_stations(map_client):
+    client, _ = map_client
+    setup_home_work(client)
+    payload = client.get("/map/data.json?route_mode=station").get_json()
+    assert payload["route_mode"] == "station"
+    assert len(payload["routes"]) == 2
+    assert all(route["endpoint_a_location"]["kind"] == "station" for route in payload["routes"])
+    assert all(route["located"] for route in payload["routes"])
+    assert all(option["kind"] == "station" for option in payload["endpoint_options"])
+    assert all(option["mapped"] for option in payload["endpoint_options"])
+
+
+def test_map_data_station_mode_endpoint_filter(map_client):
+    client, _ = map_client
+    setup_one_direction(client)
+    station_key = quote("station:Example Ave & Sample St", safe="")
+
+    starts = client.get(
+        f"/map/data.json?route_mode=station&endpoint_key={station_key}&endpoint=start"
+    )
+    assert starts.status_code == 200
+    assert starts.get_json()["routes"] == []
+
+    ends = client.get(
+        f"/map/data.json?route_mode=station&endpoint_key={station_key}&endpoint=end"
+    )
+    assert ends.status_code == 200
+    payload = ends.get_json()
+    assert len(payload["routes"]) == 1
+    route = payload["routes"][0]
+    assert route["endpoint_a_name"] == "Example Ave & Sample St"
+    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert route["start_count"] == 0
+    assert route["end_count"] == 1
+
+
+def test_map_data_rejects_invalid_route_mode_and_incompatible_endpoint(map_client):
+    client, _ = map_client
+    setup_one_direction(client)
+    invalid = client.get("/map/data.json?route_mode=centroid")
+    assert invalid.status_code == 400
+    assert "route_mode" in invalid.get_json()["error"]
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute(
+        "SELECT id FROM station_aliases WHERE name = 'home'"
+    ).fetchone()[0]
+    conn.close()
+
+    alias_key = quote(f"alias:{home_id}", safe="")
+    incompatible = client.get(
+        f"/map/data.json?route_mode=station&endpoint_key={alias_key}&endpoint=both"
+    )
+    assert incompatible.status_code == 400
+    assert "station endpoint key" in incompatible.get_json()["error"]
+
+
+def test_map_page_clears_incompatible_endpoint_when_switching_modes(map_client):
+    client, _ = map_client
+    home_id = setup_one_direction(client)
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    response = client.get(f"/map?route_mode=station&endpoint_key=alias:{home_id}")
+    assert response.status_code == 200
+    assert b'data-endpoint-key=""' in response.data
+    assert b'data-endpoint=""' in response.data
 
 
 def test_map_geocode_caches_photon_coordinates(map_client):
