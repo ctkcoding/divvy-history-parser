@@ -110,21 +110,11 @@
     return { type: "FeatureCollection", features: features };
   }
 
-  function circleFeatures(focus) {
-    if (!focus.radius_circle) {
-      return { type: "FeatureCollection", features: [] };
-    }
-    return { type: "FeatureCollection", features: [focus.radius_circle] };
-  }
-
   function boundsOf(focus) {
-    var coordinates = [];
-    var circle = focus.radius_circle;
-    if (circle && circle.geometry && circle.geometry.coordinates) {
-      (circle.geometry.coordinates[0] || []).forEach(function (pair) {
-        coordinates.push(pair);
-      });
+    if (focus.frame_bounds && focus.frame_bounds.length === 2) {
+      return focus.frame_bounds;
     }
+    var coordinates = [];
     (focus.stations || []).forEach(function (member) {
       if (located(member)) coordinates.push([member.longitude, member.latitude]);
     });
@@ -166,25 +156,6 @@
 
   function layerDefinitions() {
     return [
-      {
-        id: "focus-circle-fill",
-        type: "fill",
-        source: "focus-circle",
-        paint: {
-          "fill-color": "#147d3c",
-          "fill-opacity": 0.08
-        }
-      },
-      {
-        id: "focus-circle-outline",
-        type: "line",
-        source: "focus-circle",
-        paint: {
-          "line-color": "#147d3c",
-          "line-width": 1.5,
-          "line-opacity": 0.75
-        }
-      },
       {
         id: "focus-alias-member-points",
         type: "circle",
@@ -250,8 +221,7 @@
 
   function drawFocus(map, focus) {
     var collections = {
-      "focus-stations": stationFeatures(focus),
-      "focus-circle": circleFeatures(focus)
+      "focus-stations": stationFeatures(focus)
     };
     Object.keys(collections).forEach(function (sourceId) {
       var existing = map.getSource(sourceId);

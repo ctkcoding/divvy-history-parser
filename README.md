@@ -35,7 +35,7 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 
 - **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
 - **Rides** — raw parsed ride data in two sections: normalized rides (raw station names plus alias badges, status/cleaned badges) and pending/discarded quarantine cards with status badges and counts. An upload dropdown filters both sections, and each section paginates at 200 rows independently.
-- **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias. Clicking an alias name or an unmapped station name opens a focused offline map dialog: 1-mile radius around an unmapped station, 1/2-mile radius around an alias centroid, or a 1/4-mile radius around the outlier station when a member is more than 1/2 mile from the centroid.
+- **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias. Clicking an alias name or an unmapped station name opens a focused offline map dialog framed to include a 1-mile radius around an unmapped station, a 1/2-mile radius around an alias centroid, plus an extra 1/4-mile radius past the outlier station when a member is more than 1/2 mile from the centroid. The radii frame the viewport only; no literal circle is drawn.
 - **Routes** — unordered location pairs (aliases or unmapped stations) sorted by all-time frequency, with endpoint filters for either endpoint type, direction-specific ride counts, first/last seen derived from ride start times in Chicago local time, and pagination at 200 routes per page. The endpoint dropdown combines aliases and unmapped stations, ranked by trip count and showing trip/route counts.
 - **Review** — strike routes with reasons (undoable); unmapped-involved routes are included, and historical frequency remains visible. Paginated at 200 routes per page.
 - **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
@@ -47,7 +47,7 @@ Date/time values are stored as raw strings under the Chicago/Central US assumpti
 
 ## Offline map
 
-The map tab is fully offline. It uses vendored MapLibre GL JS `5.0.0`, `pmtiles` `4.5.0`, and Protomaps theme assets under `app/static/vendor/map/`, with attribution “Protomaps © OpenStreetMap contributors”. Tiles come from the local Flask route `/map/tiles/chicago.pmtiles` (HTTP range support), backed by the host-mounted `app/data/chicago.pmtiles` (Protomaps build `20261127.pmtiles`, Chicago bbox `-87.95,41.60,-87.50,42.15`, maxzoom 15). The Aliases tab reuses the same assets through `/aliases/map.json` and a focus dialog, loading map assets only when the Map backend toggle is enabled.
+The map tab is fully offline. It uses vendored MapLibre GL JS `5.0.0`, `pmtiles` `4.5.0`, and Protomaps theme assets under `app/static/vendor/map/`, with attribution “Protomaps © OpenStreetMap contributors”. Tiles come from the local Flask route `/map/tiles/chicago.pmtiles` (HTTP range support), backed by the host-mounted `app/data/chicago.pmtiles` (Protomaps build `20261127.pmtiles`, Chicago bbox `-87.95,41.60,-87.50,42.15`, maxzoom 15). The Aliases tab reuses the same assets through `/aliases/map.json` and a focus dialog, loading map assets only when the Map backend toggle is enabled. Focus radii define viewport framing bounds; no radius circle is rendered.
 
 Station coordinates resolve in this order:
 

@@ -460,8 +460,10 @@ def test_aliases_map_json_station_and_alias_focus(map_client):
     assert station_focus["kind"] == "station"
     assert station_focus["located"] is True
     assert station_focus["radius_miles"] == 1.0
-    assert station_focus["radius_circle"]["properties"]["radius_miles"] == 1.0
-    assert station_focus["center"]["latitude"] == 41.910535
+    assert "radius_circle" not in station_focus
+    assert len(station_focus["frame_bounds"]) == 2
+    assert station_focus["frame_bounds"][0][1] <= station_focus["center"]["latitude"]
+    assert station_focus["center"]["latitude"] <= station_focus["frame_bounds"][1][1]
 
     alias_payload = client.get(
         "/aliases/map.json?alias_id={}".format(home_id)
@@ -471,6 +473,10 @@ def test_aliases_map_json_station_and_alias_focus(map_client):
     assert alias_focus["located"] is True
     assert alias_focus["radius_miles"] == 0.5
     assert alias_focus["center"] == alias_focus["centroid"]
+    assert "radius_circle" not in alias_focus
+    assert len(alias_focus["frame_bounds"]) == 2
+    assert alias_focus["frame_bounds"][0][1] <= alias_focus["centroid"]["latitude"]
+    assert alias_focus["centroid"]["latitude"] <= alias_focus["frame_bounds"][1][1]
     assert alias_focus["stations"][0]["station_raw"] == "Example Ave & Sample St"
     assert alias_payload["attribution"] == "Protomaps © OpenStreetMap contributors"
 

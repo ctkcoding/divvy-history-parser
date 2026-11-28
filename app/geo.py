@@ -100,6 +100,57 @@ def radius_circle(
     }
 
 
+def circle_bounds(
+    latitude: float, longitude: float, radius_miles: float
+) -> list[list[float]]:
+    """Return ``[[minLon, minLat], [maxLon, maxLat]]`` for a radius circle."""
+    ring = radius_circle(latitude, longitude, radius_miles)["geometry"]["coordinates"][0]
+    longitudes = [point[0] for point in ring]
+    latitudes = [point[1] for point in ring]
+    return [
+        [min(longitudes), min(latitudes)],
+        [max(longitudes), max(latitudes)],
+    ]
+
+
+def frame_bounds(
+    circles: list[tuple[float, float, float]],
+    coordinates: list[tuple[float, float]],
+) -> list[list[float]]:
+    """Union radius-circle bounds and marker coordinates into a viewport bounds."""
+    min_longitude = None
+    min_latitude = None
+    max_longitude = None
+    max_latitude = None
+
+    def include(longitude: float, latitude: float) -> None:
+        nonlocal min_longitude, min_latitude, max_longitude, max_latitude
+        if min_longitude is None:
+            min_longitude = longitude
+            min_latitude = latitude
+            max_longitude = longitude
+            max_latitude = latitude
+            return
+        min_longitude = min(min_longitude, longitude)
+        min_latitude = min(min_latitude, latitude)
+        max_longitude = max(max_longitude, longitude)
+        max_latitude = max(max_latitude, latitude)
+
+    for latitude, longitude, radius_miles in circles:
+        bounds = circle_bounds(latitude, longitude, radius_miles)
+        include(bounds[0][0], bounds[0][1])
+        include(bounds[1][0], bounds[1][1])
+    for latitude, longitude in coordinates:
+        include(longitude, latitude)
+
+    if min_longitude is None:
+        return []
+    return [
+        [min_longitude, min_latitude],
+        [max_longitude, max_latitude],
+    ]
+
+
 def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, float]]:
     """Load the bundled City of Chicago Divvy station snapshot by station name.
 
@@ -521,12 +572,13 @@ def alias_map_focus(
     alias_id: int | None = None,
     station_raw: str | None = None,
 ) -> dict[str, object]:
-    """Build focused map context for one unmapped station or one alias.
+    """Build focused map framing for one unmapped station or one alias.
 
-    Unmapped stations use a 1-mile radius around the station. Aliases normally
-    use a 1/2-mile radius around the centroid; when a member is farther than
-    1/2 mile from the centroid, a 1/4-mile radius around that outlier station
-    is used while all located members remain on the map.
+    Unmapped stations frame at least a 1-mile radius around the station. Aliases
+    frame at least a 1/2-mile radius around the centroid; when a member is
+    farther than 1/2 mile from the centroid, an extra 1/4-mile radius around
+    that outlier station is included while all located members remain visible.
+    No radius circle is drawn; the radii only define the viewport bounds.
     """
     sync_station_locations(conn)
 
@@ -563,15 +615,16 @@ def alias_map_focus(
             "stations": [member],
             "unlocated": [] if located else [member],
             "located": located,
-            "radius_circle": (
-                radius_circle(
-                    member["latitude"], member["longitude"], STATION_CONTEXT_RADIUS_MILES
+            "frame_bounds": (
+                frame_bounds(
+                    [(member["latitude"], member["longitude"], STATION_CONTEXT_RADIUS_MILES)],
+                    [(member["latitude"], member["longitude"])],
                 )
                 if located
                 else None
             ),
             "caption": (
-                "1-mile radius around this station"
+                "View includes at least a 1-mile radius around this station"
                 if located
                 else "No coordinates yet for this station"
             ),
@@ -618,7 +671,7 @@ def alias_map_focus(
         "stations": members,
         "unlocated": unlocated,
         "located": bool(located_members),
-        "radius_circle": None,
+        "frame_bounds": None,
         "caption": "No coordinates yet for this alias",
     }
 
@@ -638,29 +691,47 @@ def alias_map_focus(
             farthest["latitude"],
             farthest["longitude"],
         )
+        framing_circles = [
+            (
+                centroid["latitude"],
+                centroid["longitude"],
+                ALIAS_CLUSTER_RADIUS_MILES,
+            )
+        ]
+        framing_coordinates = [
+            (member["latitude"], member["longitude"]) for member in located_members
+        ] + [(centroid["latitude"], centroid["longitude"])]
+
         if spread_miles > ALIAS_CLUSTER_RADIUS_MILES:
             radius_miles = ALIAS_OUTLIER_RADIUS_MILES
             center = {
                 "latitude": farthest["latitude"],
                 "longitude": farthest["longitude"],
             }
+            framing_circles.append(
+                (
+                    farthest["latitude"],
+                    farthest["longitude"],
+                    ALIAS_OUTLIER_RADIUS_MILES,
+                )
+            )
             caption = (
-                f"1/4-mile radius around outlier station '{farthest['station_raw']}' "
-                f"({spread_miles:.2f} mi from the alias centroid)"
+                "View includes at least a 1/2-mile radius around the alias centroid "
+                f"plus a 1/4-mile radius past outlier station '{farthest['station_raw']}' "
+                f"({spread_miles:.2f} mi from the centroid)"
             )
         else:
             radius_miles = ALIAS_CLUSTER_RADIUS_MILES
             center = centroid
-            caption = "1/2-mile radius around the alias centroid"
+            caption = "View includes at least a 1/2-mile radius around the alias centroid"
+
         focus.update(
             {
                 "radius_miles": radius_miles,
                 "center": center,
                 "farthest_station": farthest,
                 "spread_miles": spread_miles,
-                "radius_circle": radius_circle(
-                    center["latitude"], center["longitude"], radius_miles
-                ),
+                "frame_bounds": frame_bounds(framing_circles, framing_coordinates),
                 "caption": caption,
             }
         )

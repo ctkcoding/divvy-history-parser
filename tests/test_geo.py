@@ -399,7 +399,11 @@ def test_alias_map_focus_station_uses_one_mile_radius(memory_db):
     assert focus["radius_miles"] == 1.0
     assert focus["center"]["latitude"] == 41.910535
     assert focus["center"]["longitude"] == -87.689556
-    assert focus["radius_circle"]["properties"]["radius_miles"] == 1.0
+    assert "radius_circle" not in focus
+    bounds = focus["frame_bounds"]
+    assert len(bounds) == 2
+    assert bounds[0][1] <= focus["center"]["latitude"] <= bounds[1][1]
+    assert bounds[1][1] - bounds[0][1] > 0.025
     assert focus["unlocated"] == []
 
 
@@ -410,7 +414,8 @@ def test_alias_map_focus_unlocated_station_keeps_entry(memory_db):
     assert focus["located"] is False
     assert focus["radius_miles"] == 1.0
     assert focus["center"] is None
-    assert focus["radius_circle"] is None
+    assert focus["frame_bounds"] is None
+    assert "radius_circle" not in focus
     assert focus["stations"][0]["station_raw"] == "9999 Unknown Test Ave"
     assert focus["unlocated"][0]["station_raw"] == "9999 Unknown Test Ave"
 
@@ -423,9 +428,13 @@ def test_alias_map_focus_cluster_uses_half_mile_centroid(memory_db):
     assert focus["located"] is True
     assert focus["radius_miles"] == 0.5
     assert focus["center"] == focus["centroid"]
-    assert focus["radius_circle"]["properties"]["radius_miles"] == 0.5
+    assert "radius_circle" not in focus
+    bounds = focus["frame_bounds"]
+    assert len(bounds) == 2
+    assert bounds[0][1] <= focus["centroid"]["latitude"] <= bounds[1][1]
+    assert bounds[1][1] - bounds[0][1] > 0.014
     assert focus["spread_miles"] <= 0.5
-    assert focus["caption"] == "1/2-mile radius around the alias centroid"
+    assert focus["caption"] == "View includes at least a 1/2-mile radius around the alias centroid"
 
 
 def test_alias_map_focus_spread_uses_quarter_mile_outlier(memory_db):
@@ -443,7 +452,14 @@ def test_alias_map_focus_spread_uses_quarter_mile_outlier(memory_db):
     assert focus["center"]["latitude"] == 41.95
     assert focus["center"]["longitude"] == -87.60
     assert focus["farthest_station"]["station_raw"] == "Remote Test Station"
-    assert focus["radius_circle"]["properties"]["radius_miles"] == 0.25
+    assert "radius_circle" not in focus
+    bounds = focus["frame_bounds"]
+    assert len(bounds) == 2
+    assert bounds[0][1] <= focus["center"]["latitude"] <= bounds[1][1]
+    assert bounds[0][0] <= focus["center"]["longitude"] <= bounds[1][0]
+    assert bounds[0][1] <= focus["centroid"]["latitude"] <= bounds[1][1]
+    assert bounds[1][1] - bounds[0][1] > 0.014
+    assert "View includes at least a 1/2-mile radius around the alias centroid" in focus["caption"]
     assert "Remote Test Station" in focus["caption"]
 
 
