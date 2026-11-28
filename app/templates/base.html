@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Divvy History{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block extra_head %}{% endblock %}
 </head>
 <body>
   {% set ep = request.endpoint %}
@@ -19,6 +20,7 @@
       <a class="tab {% if ep in ['review_page', 'review_strike', 'review_undo'] %}active{% endif %}" href="{{ url_for('review_page') }}">Review</a>
       <a class="tab {% if ep in ['issues_page', 'issue_clean', 'issue_discard'] %}active{% endif %}" href="{{ url_for('issues_page') }}">Issues</a>
       <a class="tab {% if ep == 'cost_page' %}active{% endif %}" href="{{ url_for('cost_page') }}">Cost</a>
+      <a class="tab {% if ep in ['map_page', 'map_toggle', 'map_backend_start', 'map_backend_stop', 'map_backend_status', 'map_geocode', 'map_tiles', 'map_data', 'station_location_override'] %}active{% endif %}" href="{{ url_for('map_page') }}">Map</a>
     </nav>
   </header>
 

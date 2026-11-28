@@ -1,0 +1,339 @@
+import io
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from app import db, server
+from tests.helpers import load_fixture
+
+
+FIXTURE_PMTILES = Path(__file__).resolve().parent / "fixtures" / "chicago_test.pmtiles"
+
+
+class FakeManager:
+    """Test double for PhotonManager; records lifecycle and proxy calls."""
+
+    def __init__(self, proxy_result=None):
+        self.calls = []
+        self.running = False
+        self.error = None
+        self.proxy_result = proxy_result or {"features": []}
+
+    def start(self):
+        self.calls.append("start")
+        self.running = True
+        return {"running": True, "healthy": True, "pid": 1234, "error": None}
+
+    def stop(self):
+        self.calls.append("stop")
+        self.running = False
+        return {"running": False, "healthy": False, "pid": None, "error": None}
+
+    def status(self):
+        return {"running": self.running, "healthy": self.running, "pid": 1234}
+
+    def proxy(self, endpoint, params=None):
+        self.calls.append((endpoint, params or {}))
+        return self.proxy_result
+
+
+def photon_feature(longitude, latitude):
+    return {
+        "features": [
+            {
+                "geometry": {"type": "Point", "coordinates": [longitude, latitude]},
+                "properties": {"name": "test"},
+            }
+        ]
+    }
+
+
+@pytest.fixture
+def map_client():
+    db_path = Path(__file__).resolve().parent / "tmp" / "map_server_test.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if db_path.exists():
+        db_path.unlink()
+
+    original_db_path = server.DB_PATH
+    original_pmtiles_path = server.PMTILES_PATH
+    original_manager = server.PHOTON_MANAGER
+
+    server.DB_PATH = str(db_path)
+    server.PMTILES_PATH = str(FIXTURE_PMTILES)
+    fake_manager = FakeManager(proxy_result=photon_feature(-87.65, 41.88))
+    server.PHOTON_MANAGER = fake_manager
+    client = server.app.test_client()
+
+    yield client, fake_manager
+
+    server.DB_PATH = original_db_path
+    server.PMTILES_PATH = original_pmtiles_path
+    server.PHOTON_MANAGER = original_manager
+    if db_path.exists():
+        db_path.unlink()
+
+
+def upload(client, fixture_name):
+    return client.post(
+        "/upload",
+        data={"file": (io.BytesIO(load_fixture(fixture_name).encode("utf-8")), fixture_name)},
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+
+
+def setup_one_direction(client):
+    upload(client, "one_direction.html")
+    client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    conn.close()
+
+    client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    return home_id
+
+
+def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
+    client, fake_manager = map_client
+    response = client.get("/map")
+    assert response.status_code == 200
+    assert b"Protomaps \xc2\xa9 OpenStreetMap contributors" in response.data
+    assert b"vendor/map/maplibre-gl.css" not in response.data
+    assert b"vendor/map/maplibre-gl.js" not in response.data
+    assert b"vendor/map/pmtiles.js" not in response.data
+    assert b"Map assets are skipped" in response.data
+    assert fake_manager.calls == ["stop"]
+
+
+def test_map_toggle_enable_starts_backend_and_loads_assets(map_client):
+    client, fake_manager = map_client
+    response = client.post(
+        "/map/toggle", data={"map_enabled": "1"}, follow_redirects=True
+    )
+    assert response.status_code == 200
+    assert "start" in fake_manager.calls
+    assert b"vendor/map/maplibre-gl.css" in response.data
+    assert b"vendor/map/maplibre-gl.js" in response.data
+    assert b"vendor/map/pmtiles.js" in response.data
+    assert b"map.js" in response.data
+    assert b"Protomaps \xc2\xa9 OpenStreetMap contributors" in response.data
+    assert b"running and healthy" in response.data
+
+    conn = db.connect(server.DB_PATH)
+    assert db.get_setting(conn, server.MAP_ENABLED_KEY, "0") == "1"
+    conn.close()
+
+
+def test_map_toggle_disable_stops_backend(map_client):
+    client, fake_manager = map_client
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    fake_manager.calls = []
+    response = client.post("/map/toggle", data={}, follow_redirects=True)
+    assert response.status_code == 200
+    assert fake_manager.calls
+    assert all(call == "stop" for call in fake_manager.calls)
+
+    conn = db.connect(server.DB_PATH)
+    assert db.get_setting(conn, server.MAP_ENABLED_KEY, "0") == "0"
+    conn.close()
+
+
+def test_map_backend_lifecycle_json(map_client):
+    client, fake_manager = map_client
+    started = client.post("/map/backend/start")
+    assert started.status_code == 200
+    assert started.get_json()["running"] is True
+    stopped = client.post("/map/backend/stop")
+    assert stopped.status_code == 200
+    assert stopped.get_json()["running"] is False
+    status = client.get("/map/backend/status")
+    assert status.status_code == 200
+    assert "pid" in status.get_json()
+
+
+def test_pmtiles_range_request_returns_partial_content(map_client):
+    client, _ = map_client
+    full = client.get("/map/tiles/chicago.pmtiles")
+    assert full.status_code == 200
+    assert full.mimetype == "application/vnd.pmtiles"
+
+    ranged = client.get(
+        "/map/tiles/chicago.pmtiles", headers={"Range": "bytes=0-99"}
+    )
+    assert ranged.status_code == 206
+    assert len(ranged.data) == 100
+    assert ranged.headers["Content-Range"] == "bytes 0-99/{}".format(
+        FIXTURE_PMTILES.stat().st_size
+    )
+
+
+def test_map_data_endpoint_filters_and_direction_counts(map_client):
+    client, _ = map_client
+    home_id = setup_one_direction(client)
+    endpoint_key = f"alias:{home_id}"
+
+    starts = client.get(
+        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=start"
+    )
+    assert starts.status_code == 200
+    assert starts.get_json()["routes"] == []
+
+    ends = client.get(
+        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=end"
+    )
+    payload = ends.get_json()
+    assert len(payload["routes"]) == 1
+    route = payload["routes"][0]
+    assert route["ride_count"] == 1
+    assert route["start_count"] == 0
+    assert route["end_count"] == 1
+    assert route["struck"] == 0
+    assert payload["attribution"] == "Protomaps © OpenStreetMap contributors"
+
+    both = client.get(
+        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=both"
+    )
+    payload = both.get_json()
+    assert len(payload["routes"]) == 1
+    assert payload["routes"][0]["end_count"] == 1
+
+
+def test_map_data_flags_struck_routes(map_client):
+    client, _ = map_client
+    home_id = setup_one_direction(client)
+
+    conn = db.connect(server.DB_PATH)
+    route_id = conn.execute("SELECT id FROM routes LIMIT 1").fetchone()[0]
+    conn.close()
+    client.post(
+        f"/review/{route_id}/strike",
+        data={"reason": "test"},
+        follow_redirects=True,
+    )
+
+    payload = client.get(
+        f"/map/data.json?endpoint_key=alias:{home_id}&endpoint=both"
+    ).get_json()
+    assert payload["routes"][0]["struck"] == 1
+    assert payload["routes"][0]["reason"] == "test"
+
+
+def test_map_geocode_caches_photon_coordinates(map_client):
+    client, fake_manager = map_client
+    response = client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["station_raw"] == "1234 N Clark St"
+    assert payload["location"]["source"] == "photon"
+    assert payload["location"]["latitude"] == 41.88
+    assert payload["location"]["longitude"] == -87.65
+    assert fake_manager.calls[0] == "start"
+    assert [call[0] for call in fake_manager.calls[1:]] == ["structured"]
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, latitude FROM station_locations WHERE station_raw = ?",
+        ("1234 N Clark St",),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "photon"
+    assert row["latitude"] == 41.88
+
+
+def test_map_geocode_lazy_start_only_when_backend_stopped(map_client):
+    client, fake_manager = map_client
+    fake_manager.start()
+    fake_manager.calls = []
+    response = client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
+    assert response.status_code == 200
+    assert [call[0] for call in fake_manager.calls] == ["structured"]
+
+
+def test_map_geocode_failure_becomes_unlocated(map_client):
+    client, fake_manager = map_client
+    fake_manager.proxy_result = {"features": []}
+    response = client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["location"]["source"] == "unlocated"
+    assert payload["location"]["latitude"] is None
+    assert "No Chicago address match" in payload["location"]["geocode_error"]
+    assert fake_manager.calls[0] == "start"
+    assert [call[0] for call in fake_manager.calls[1:]] == ["structured", "api"]
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source FROM station_locations WHERE station_raw = ?",
+        ("1234 N Clark St",),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "unlocated"
+
+
+def test_station_manual_override(map_client):
+    client, _ = map_client
+    station_raw = "1234 N Clark St"
+    response = client.post(
+        "/stations/{}/location".format(quote(station_raw, safe="")),
+        data={"latitude": "41.88", "longitude": "-87.63"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Saved manual location" in response.data
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, latitude, longitude FROM station_locations WHERE station_raw = ?",
+        (station_raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "manual"
+    assert row["latitude"] == 41.88
+    assert row["longitude"] == -87.63
+
+
+def test_station_manual_override_rejects_bad_bounds(map_client):
+    client, _ = map_client
+    response = client.post(
+        "/stations/{}/location".format(quote("1234 N Clark St", safe="")),
+        data={"latitude": "95", "longitude": "-87.63"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Latitude must be between -90 and 90" in response.data
+
+
+def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
+    client, fake_manager = map_client
+    setup_one_direction(client)
+
+    conn = db.connect(server.DB_PATH)
+    conn.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = '1234 N Clark St'
+        WHERE id = (
+            SELECT id FROM rides
+            WHERE end_station_raw IS NOT NULL
+            LIMIT 1
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    fake_manager.proxy_result = {"features": []}
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
+    response = client.get("/map")
+    assert response.status_code == 200
+    assert b"1234 N Clark St" in response.data
+    assert b"Manual override" in response.data
+    assert b"Address lookup" in response.data

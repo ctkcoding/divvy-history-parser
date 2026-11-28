@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import sys
 from datetime import datetime
+from pathlib import Path
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
-from app import db
+from app import db, geo, photon
 from app.aliases import (
     assign_station,
     create_alias,
@@ -48,6 +50,13 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 app.secret_key = "local-single-user-divvy-app"
 
 DB_PATH = os.environ.get("DIVVY_DB_PATH", str(db.DEFAULT_DB_PATH))
+
+PMTILES_PATH = os.environ.get(
+    "PMTILES_PATH", str(Path(PROJECT_ROOT) / "app" / "data" / "chicago.pmtiles")
+)
+MAP_ENABLED_KEY = "map_enabled"
+PHOTON_MANAGER = photon.PhotonManager()
+atexit.register(PHOTON_MANAGER.stop)
 
 
 def format_local_datetime(value: str | None) -> str:
@@ -505,6 +514,260 @@ def issue_discard(issue_id):
     except IngestError as exc:
         flash(str(exc), "error")
     return redirect(url_for("issues_page"))
+
+
+@app.route("/map")
+def map_page():
+    conn = db_conn()
+    try:
+        rebuild_routes(conn)
+        conn.commit()
+        geo.sync_station_locations(conn)
+        conn.commit()
+
+        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        if enabled:
+            backend_status = PHOTON_MANAGER.start()
+        else:
+            backend_status = PHOTON_MANAGER.stop()
+
+        endpoint_key = request.args.get("endpoint_key")
+        alias_id = request.args.get("alias_id", type=int)
+        if endpoint_key is None and alias_id is not None:
+            endpoint_key = alias_endpoint_key(alias_id)
+
+        endpoint = request.args.get("endpoint")
+        if endpoint_key is None:
+            endpoint = None
+        else:
+            try:
+                parse_endpoint_key(endpoint_key)
+            except ValueError:
+                endpoint_key = None
+                endpoint = None
+            else:
+                if endpoint not in {"start", "end", "both"}:
+                    endpoint = "both"
+
+        options = endpoint_options(conn)
+        selected_label = None
+        for option in options:
+            if option["key"] == endpoint_key:
+                selected_label = option["label"]
+                break
+
+        return render_template(
+            "map.html",
+            map_enabled=enabled,
+            backend_status=backend_status,
+            endpoint_options=options,
+            selected_endpoint_key=endpoint_key,
+            selected_endpoint_label=selected_label,
+            selected_endpoint=endpoint,
+            unlocated=geo.unlocated_stations(conn),
+            pivot_label=PIVOT_LABEL,
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/map/toggle", methods=["POST"])
+def map_toggle():
+    conn = db_conn()
+    try:
+        enabled = request.form.get("map_enabled") == "1"
+        db.set_setting(conn, MAP_ENABLED_KEY, "1" if enabled else "0")
+        conn.commit()
+        if enabled:
+            status = PHOTON_MANAGER.start()
+            message = "Map backend enabled."
+        else:
+            status = PHOTON_MANAGER.stop()
+            message = "Map backend disabled."
+        if status.get("error"):
+            message += f" {status['error']}"
+        flash(message, "message" if not status.get("error") else "error")
+    finally:
+        conn.close()
+    return redirect(url_for("map_page"))
+
+
+@app.route("/map/backend/start", methods=["POST"])
+def map_backend_start():
+    return jsonify(PHOTON_MANAGER.start())
+
+
+@app.route("/map/backend/stop", methods=["POST"])
+def map_backend_stop():
+    return jsonify(PHOTON_MANAGER.stop())
+
+
+@app.route("/map/backend/status")
+def map_backend_status():
+    return jsonify(PHOTON_MANAGER.status())
+
+
+def _request_value(name: str, default: str | None = None) -> str | None:
+    return request.args.get(name) or request.form.get(name) or default
+
+
+@app.route("/map/geocode", methods=["GET", "POST"])
+def map_geocode():
+    conn = db_conn()
+    try:
+        # Start Photon lazily on the first geocode lookup, even if the map toggle
+        # is disabled; startup failures surface through the proxy/unlocated path.
+        if not PHOTON_MANAGER.status().get("running"):
+            PHOTON_MANAGER.start()
+
+        station_raw = _request_value("station_raw")
+        if station_raw:
+            try:
+                location = geo.resolve_station(conn, station_raw, PHOTON_MANAGER)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            conn.commit()
+            return jsonify(
+                {
+                    "station_raw": geo.normalize_station(station_raw),
+                    "location": location,
+                }
+            )
+
+        endpoint = _request_value("endpoint", "api")
+        params: dict[str, object] = {}
+        if endpoint == "structured":
+            street = _request_value("street")
+            housenumber = _request_value("housenumber")
+            if not street:
+                return jsonify({"error": "Structured search requires a street."}), 400
+            params.update(
+                {
+                    "city": _request_value("city", geo.CHICAGO_CITY),
+                    "street": street,
+                    "state": _request_value("state", geo.CHICAGO_STATE),
+                    "countrycode": _request_value("countrycode", geo.CHICAGO_COUNTRY),
+                    "bbox": geo.CHICAGO_BBOX_TEXT,
+                    "lat": str(geo.CHICAGO_CENTER[0]),
+                    "lon": str(geo.CHICAGO_CENTER[1]),
+                    "zoom": "12",
+                    "location_bias_scale": "0.8",
+                    "limit": _request_value("limit", "1"),
+                }
+            )
+            if housenumber:
+                params["housenumber"] = housenumber
+            postcode = _request_value("postcode")
+            if postcode:
+                params["postcode"] = postcode
+        elif endpoint == "api":
+            query = _request_value("q")
+            if not query:
+                return jsonify({"error": "Free-text search requires q."}), 400
+            params.update(
+                {
+                    "q": query,
+                    "bbox": geo.CHICAGO_BBOX_TEXT,
+                    "lat": str(geo.CHICAGO_CENTER[0]),
+                    "lon": str(geo.CHICAGO_CENTER[1]),
+                    "zoom": "12",
+                    "location_bias_scale": "0.8",
+                    "countrycode": geo.CHICAGO_COUNTRY,
+                    "limit": _request_value("limit", "1"),
+                }
+            )
+        elif endpoint == "reverse":
+            latitude = _request_value("lat")
+            longitude = _request_value("lon")
+            if latitude is None or longitude is None:
+                return jsonify({"error": "Reverse search requires lat and lon."}), 400
+            params.update({"lat": latitude, "lon": longitude})
+            radius = _request_value("radius")
+            if radius:
+                params["radius"] = radius
+        else:
+            return jsonify({"error": f"Unsupported geocode endpoint '{endpoint}'."}), 400
+
+        try:
+            result = PHOTON_MANAGER.proxy(endpoint, params)
+        except photon.PhotonError as exc:
+            return jsonify({"error": str(exc)}), 503
+        return jsonify(result)
+    finally:
+        conn.close()
+
+
+@app.route("/map/tiles/chicago.pmtiles")
+def map_tiles():
+    path = Path(PMTILES_PATH)
+    if not path.exists():
+        abort(404)
+    return send_file(
+        path,
+        mimetype="application/vnd.pmtiles",
+        conditional=True,
+        etag=True,
+        last_modified=True,
+    )
+
+
+@app.route("/map/data.json")
+def map_data():
+    conn = db_conn()
+    try:
+        rebuild_routes(conn)
+        conn.commit()
+
+        endpoint_key = request.args.get("endpoint_key")
+        alias_id = request.args.get("alias_id", type=int)
+        if endpoint_key is None and alias_id is not None:
+            endpoint_key = alias_endpoint_key(alias_id)
+
+        endpoint = request.args.get("endpoint")
+        if endpoint_key is None:
+            endpoint = None
+        else:
+            try:
+                parse_endpoint_key(endpoint_key)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            if endpoint not in {"start", "end", "both"}:
+                endpoint = "both"
+
+        period = request.args.get("period", "all")
+        if period not in {"all", "before", "after"}:
+            return jsonify({"error": "period must be 'all', 'before', or 'after'."}), 400
+
+        data = geo.route_map_data(
+            conn,
+            endpoint_key=endpoint_key,
+            endpoint=endpoint,
+            period=None if period == "all" else period,
+        )
+        conn.commit()
+        return jsonify(data)
+    finally:
+        conn.close()
+
+
+@app.route("/stations/<station_raw>/location", methods=["POST"])
+def station_location_override(station_raw):
+    conn = db_conn()
+    try:
+        latitude = request.form.get("latitude", type=float)
+        longitude = request.form.get("longitude", type=float)
+        if latitude is None or longitude is None:
+            flash("Enter numeric latitude and longitude.", "error")
+        else:
+            try:
+                geo.manual_override(conn, station_raw, latitude, longitude)
+                conn.commit()
+                flash(f"Saved manual location for '{geo.normalize_station(station_raw)}'.", "message")
+            except ValueError as exc:
+                flash(str(exc), "error")
+    finally:
+        conn.close()
+    return redirect(url_for("map_page"))
 
 
 @app.route("/cost")

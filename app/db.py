@@ -113,6 +113,24 @@ CREATE TABLE IF NOT EXISTS import_issues (
     cleaned_ride_id INTEGER REFERENCES rides(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS station_locations (
+    station_raw TEXT PRIMARY KEY,
+    latitude REAL,
+    longitude REAL,
+    source TEXT NOT NULL
+        CHECK (source IN ('divvy_snapshot', 'photon', 'manual', 'unlocated')),
+    confidence TEXT,
+    geocode_error TEXT,
+    geocoded_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 NEW_ROUTES_SCHEMA = """
@@ -242,6 +260,25 @@ def recent_imports(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Ro
     return conn.execute(
         "SELECT * FROM imports ORDER BY imported_at DESC, id DESC LIMIT ?", (limit,)
     ).fetchall()
+
+
+def get_setting(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+    """Read a persisted app setting; return the default when absent."""
+    row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row is not None else default
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Persist an app setting, creating or updating its row."""
+    conn.execute(
+        """
+        INSERT INTO app_settings (key, value)
+        VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE
+        SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
+        """,
+        (key, value),
+    )
 
 
 def import_issues(conn: sqlite3.Connection, status: str | None = None) -> list[sqlite3.Row]:

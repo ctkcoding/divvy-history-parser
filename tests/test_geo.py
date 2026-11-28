@@ -1,0 +1,252 @@
+from app import geo
+from app.aliases import assign_station, create_alias
+from app.ingest import ingest_html
+from app.routes import alias_endpoint_key, rebuild_routes, set_strike
+from tests.helpers import load_fixture
+
+
+class FakePhoton:
+    """Test double exposing PhotonManager.proxy without any network access."""
+
+    def __init__(self, structured=None, api=None, error=None):
+        self.structured = structured or {"features": []}
+        self.api = api or {"features": []}
+        self.error = error
+        self.calls = []
+
+    def proxy(self, endpoint, params=None):
+        self.calls.append((endpoint, params or {}))
+        if self.error:
+            raise RuntimeError(self.error)
+        if endpoint == "structured":
+            return self.structured
+        if endpoint == "api":
+            return self.api
+        raise RuntimeError(f"Unsupported endpoint {endpoint}")
+
+
+def feature(longitude, latitude):
+    return {
+        "features": [
+            {
+                "geometry": {"type": "Point", "coordinates": [longitude, latitude]},
+                "properties": {"name": "test"},
+            }
+        ]
+    }
+
+
+def setup_home_work(conn, fixture="routes.html"):
+    ingest_html(fixture, load_fixture(fixture), conn=conn)
+    home = create_alias(conn, "home")
+    work = create_alias(conn, "work")
+    assign_station(conn, home, "Example Ave & Sample St")
+    assign_station(conn, work, "Test Rd & Demo Blvd")
+    rebuild_routes(conn)
+    conn.commit()
+    return home, work
+
+
+def test_divvy_snapshot_loads_verified_coordinates():
+    snapshot = geo.load_divvy_snapshot()
+    assert snapshot["Example Ave & Sample St"]["latitude"] == 41.910535
+    assert snapshot["Example Ave & Sample St"]["longitude"] == -87.689556
+    assert snapshot["Test Rd & Demo Blvd"]["latitude"] == 41.91552
+    assert snapshot["Test Rd & Demo Blvd"]["longitude"] == -87.687022
+    assert snapshot["900 W Harrison St"]["latitude"] == 41.874754
+    assert snapshot["900 W Harrison St"]["longitude"] == -87.649807
+
+
+def test_sync_station_locations_populates_snapshot_and_preserves_manual(memory_db):
+    setup_home_work(memory_db)
+    updated = geo.sync_station_locations(memory_db)
+    assert updated >= 2
+
+    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
+    western = geo.station_location(memory_db, "Test Rd & Demo Blvd")
+    assert campbell["source"] == "divvy_snapshot"
+    assert campbell["confidence"] == "exact"
+    assert campbell["latitude"] == 41.910535
+    assert western["source"] == "divvy_snapshot"
+    assert western["latitude"] == 41.91552
+
+    geo.manual_override(memory_db, "Example Ave & Sample St", 40.5, -88.5)
+    geo.sync_station_locations(memory_db)
+    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
+    assert campbell["source"] == "manual"
+    assert campbell["latitude"] == 40.5
+    assert campbell["longitude"] == -88.5
+
+
+def test_resolve_station_uses_snapshot_before_photon(memory_db):
+    photon = FakePhoton(structured=feature(-87.7, 41.9))
+    location = geo.resolve_station(memory_db, "Example Ave & Sample St", photon)
+    assert location["source"] == "divvy_snapshot"
+    assert location["latitude"] == 41.910535
+    assert photon.calls == []
+
+
+def test_resolve_station_structured_first_then_api_fallback(memory_db):
+    photon = FakePhoton(structured={"features": []}, api=feature(-87.65, 41.88))
+    location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
+    assert location["source"] == "photon"
+    assert location["confidence"] == "photon"
+    assert location["latitude"] == 41.88
+    assert location["longitude"] == -87.65
+    assert [call[0] for call in photon.calls] == ["structured", "api"]
+    assert photon.calls[0][1]["housenumber"] == "1234"
+    assert photon.calls[0][1]["street"] == "N Clark St"
+    assert photon.calls[0][1]["city"] == "Chicago"
+    assert photon.calls[1][1]["q"] == "1234 N Clark St"
+
+
+def test_resolve_station_structured_success_skips_api(memory_db):
+    photon = FakePhoton(structured=feature(-87.66, 41.87))
+    location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
+    assert location["source"] == "photon"
+    assert [call[0] for call in photon.calls] == ["structured"]
+
+
+def test_resolve_station_failure_marks_unlocated(memory_db):
+    photon = FakePhoton()
+    location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
+    assert location["source"] == "unlocated"
+    assert location["latitude"] is None
+    assert location["geocode_error"] == "No Chicago address match from Photon"
+    stored = geo.station_location(memory_db, "1234 N Clark St")
+    assert stored["source"] == "unlocated"
+    assert stored["latitude"] is None
+
+
+def test_resolve_station_proxy_error_is_visible(memory_db):
+    photon = FakePhoton(error="Photon request failed: connection refused")
+    location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
+    assert location["source"] == "unlocated"
+    assert "connection refused" in location["geocode_error"]
+
+
+def test_resolve_station_without_manager_marks_unlocated(memory_db):
+    location = geo.resolve_station(memory_db, "1234 N Clark St", None)
+    assert location["source"] == "unlocated"
+    assert location["geocode_error"] == "Photon backend unavailable"
+
+
+def test_manual_override_validates_bounds(memory_db):
+    geo.upsert_location(memory_db, "Unknown Raw", None, None, "unlocated", "none", "not found")
+    location = geo.manual_override(memory_db, "Unknown Raw", 41.88, -87.63)
+    assert location["source"] == "manual"
+    assert location["latitude"] == 41.88
+
+    try:
+        geo.manual_override(memory_db, "Unknown Raw", 95.0, -87.63)
+    except ValueError as exc:
+        assert "Latitude" in str(exc)
+    else:
+        raise AssertionError("expected latitude bounds error")
+
+    try:
+        geo.manual_override(memory_db, "Unknown Raw", 41.88, -190.0)
+    except ValueError as exc:
+        assert "Longitude" in str(exc)
+    else:
+        raise AssertionError("expected longitude bounds error")
+
+
+def test_parse_address_classifies_structured_and_intersections():
+    structured = geo.parse_address("900 W Harrison St 60607")
+    assert structured["mode"] == "structured"
+    assert structured["housenumber"] == "900"
+    assert structured["street"] == "W Harrison St"
+    assert structured["postcode"] == "60607"
+
+    intersection = geo.parse_address("Example Ave & Sample St")
+    assert intersection["mode"] == "free_text"
+    assert intersection["query"] == "Example Ave & Sample St"
+
+
+def test_route_map_data_direction_counts_and_struck(memory_db):
+    ingest_html("one_direction.html", load_fixture("one_direction.html"), conn=memory_db)
+    home = create_alias(memory_db, "home")
+    work = create_alias(memory_db, "work")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, work, "Test Rd & Demo Blvd")
+    rebuild_routes(memory_db)
+    memory_db.commit()
+
+    start_filtered = geo.route_map_data(
+        memory_db, endpoint_key=alias_endpoint_key(home), endpoint="start"
+    )
+    assert start_filtered["routes"] == []
+
+    end_filtered = geo.route_map_data(
+        memory_db, endpoint_key=alias_endpoint_key(home), endpoint="end"
+    )
+    assert len(end_filtered["routes"]) == 1
+    route = end_filtered["routes"][0]
+    assert route["ride_count"] == 1
+    assert route["start_count"] == 0
+    assert route["end_count"] == 1
+    assert route["struck"] == 0
+
+    both_filtered = geo.route_map_data(
+        memory_db, endpoint_key=alias_endpoint_key(home), endpoint="both"
+    )
+    assert len(both_filtered["routes"]) == 1
+    assert both_filtered["routes"][0]["start_count"] == 0
+    assert both_filtered["routes"][0]["end_count"] == 1
+
+    set_strike(memory_db, route["id"], "test strike")
+    struck = geo.route_map_data(
+        memory_db, endpoint_key=alias_endpoint_key(home), endpoint="both"
+    )
+    assert struck["routes"][0]["struck"] == 1
+    assert struck["routes"][0]["reason"] == "test strike"
+
+
+def test_route_map_data_includes_located_rides_and_unlocated_entries(memory_db):
+    setup_home_work(memory_db)
+    memory_db.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = '9999 Unknown Test Ave'
+        WHERE id = (
+            SELECT id FROM rides
+            WHERE end_station_raw = 'Test Rd & Demo Blvd'
+            LIMIT 1
+        )
+        """
+    )
+    rebuild_routes(memory_db)
+    memory_db.commit()
+
+    data = geo.route_map_data(memory_db)
+    assert data["attribution"] == "Protomaps © OpenStreetMap contributors"
+    assert data["bbox"] == [-87.95, 41.60, -87.5, 42.15]
+
+    aliases = {alias["name"]: alias for alias in data["aliases"]}
+    assert aliases["home"]["located"] is True
+    assert aliases["home"]["latitude"] == 41.910535
+    assert aliases["home"]["stations"][0]["source"] == "divvy_snapshot"
+
+    stations = {station["station_raw"]: station for station in data["stations"]}
+    assert "9999 Unknown Test Ave" in stations
+    assert stations["9999 Unknown Test Ave"]["latitude"] is None
+    assert stations["9999 Unknown Test Ave"]["longitude"] is None
+
+    unlocated = {item["station_raw"] for item in data["unlocated"]}
+    assert "9999 Unknown Test Ave" in unlocated
+
+    rides = data["rides"]
+    assert rides
+    assert any(not ride["end_located"] for ride in rides)
+    assert any(ride["start_located"] for ride in rides)
+
+
+def test_resolve_station_returns_existing_manual_override(memory_db):
+    geo.manual_override(memory_db, "Example Ave & Sample St", 40.0, -88.0)
+    location = geo.resolve_station(
+        memory_db, "Example Ave & Sample St", FakePhoton(structured=feature(-87.7, 41.9))
+    )
+    assert location["source"] == "manual"
+    assert location["latitude"] == 40.0
+    assert location["longitude"] == -88.0

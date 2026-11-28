@@ -1,4 +1,55 @@
+from app import db
 from app.db import connect, init_db
+
+
+def test_station_locations_and_settings_schema(memory_db):
+    tables = {
+        row["name"]
+        for row in memory_db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    assert "station_locations" in tables
+    assert "app_settings" in tables
+
+    memory_db.execute(
+        """
+        INSERT INTO station_locations (
+            station_raw, latitude, longitude, source, confidence
+        ) VALUES ('Example Ave & Sample St', 41.910535, -87.689556, 'divvy_snapshot', 'exact')
+        """
+    )
+    memory_db.commit()
+    row = memory_db.execute(
+        "SELECT * FROM station_locations WHERE station_raw = 'Example Ave & Sample St'"
+    ).fetchone()
+    assert row["source"] == "divvy_snapshot"
+    assert row["confidence"] == "exact"
+
+    try:
+        memory_db.execute(
+            """
+            INSERT INTO station_locations (station_raw, source)
+            VALUES ('bad', 'remote_api')
+            """
+        )
+        memory_db.commit()
+    except Exception as exc:
+        assert "CHECK constraint failed" in str(exc)
+    else:
+        raise AssertionError("expected source CHECK constraint failure")
+
+
+def test_app_settings_get_and_set(memory_db):
+    assert db.get_setting(memory_db, "map_enabled", "0") == "0"
+    db.set_setting(memory_db, "map_enabled", "1")
+    assert db.get_setting(memory_db, "map_enabled", "0") == "1"
+
+    db.set_setting(memory_db, "map_enabled", "0")
+    assert db.get_setting(memory_db, "map_enabled", "1") == "0"
+
+    init_db(memory_db)
+    assert db.get_setting(memory_db, "map_enabled", "0") == "0"
 
 
 def test_init_db_migrates_legacy_routes_and_preserves_decisions():

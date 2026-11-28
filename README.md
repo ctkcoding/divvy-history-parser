@@ -6,7 +6,7 @@ Parse, normalize, and review my Divvy ride history locally.
 
 1. **Browser extension** — a generic page-HTML ripper that expands Divvy ride cards and downloads the full page HTML.
 2. **Parser** — `parser/ride_parser.py` extracts structured ride records from the downloaded HTML. The legacy `parser/divvy.py` CLI/CSV workflow has been retired.
-3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, and provides a cost placeholder.
+3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, provides a cost placeholder, and renders an offline Chicago map of stations/routes.
 
 ## Extension workflow
 
@@ -39,9 +39,39 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 - **Review** — strike routes with reasons (undoable); unmapped-involved routes are included, and historical frequency remains visible. Paginated at 200 routes per page.
 - **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
 - **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet. Paginated at 200 routes per page.
+- **Map** — an offline Chicago map of alias stations, unmapped stations, routes, and ride-level start/end markers. Alias/unmapped endpoint filters use actual ride direction (`start`, `end`, `both`) and show direction-specific counts alongside combined frequency; struck routes render grey/dashed. Unlocated raw strings are listed with manual latitude/longitude override forms, and an address lookup form resolves them through the local Photon backend.
 - **Alias mapping confirmation** — when mapping, reassigning, or unmapping a station would change struck routes, a confirmation dialog asks whether to migrate or discard those strike decisions before committing.
 
 Date/time values are stored as raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling is performed. The app is local/single-user with no authentication.
+
+## Offline map
+
+The map tab is fully offline. It uses vendored MapLibre GL JS `5.0.0`, `pmtiles` `4.5.0`, and Protomaps theme assets under `app/static/vendor/map/`, with attribution “Protomaps © OpenStreetMap contributors”. Tiles come from the local Flask route `/map/tiles/chicago.pmtiles` (HTTP range support), backed by the host-mounted `app/data/chicago.pmtiles` (Protomaps build `20261127.pmtiles`, Chicago bbox `-87.95,41.60,-87.50,42.15`, maxzoom 15).
+
+Station coordinates resolve in this order:
+
+1. Exact Divvy station name → bundled City of Chicago snapshot `app/data/divvy_stations.csv` (committed).
+2. Address-style raw string → local Photon `/structured` search, then `/api` free-text fallback with a Chicago bounding box and country bias.
+3. Failure → `unlocated` entry with a visible error, correctable through the manual override form.
+
+Photon `1.3.0` runs as a Flask-managed subprocess bound to `127.0.0.1:2322` with a Chicago-only database under `photon_data/photon_data` (198 MB after the pinned USA dump import). Enable the backend through the Map tab toggle; disabling stops Photon. App exit also terminates it. No external map or geocoder requests are made at runtime.
+
+The host assets are gitignored and excluded from the container image. Rebuild them with:
+
+```bash
+scripts/build_pmtiles.sh   # writes app/data/chicago.pmtiles (72 MB)
+scripts/build_photon_db.sh # downloads the pinned USA dump, filters Chicago places, imports Photon
+```
+
+`scripts/build_photon_db.sh` needs `zstd`, Java 21+, and roughly 5 GB of compressed dump storage plus scratch space for the filtered JSONL (1.6 GB) and Photon database (198 MB). Photon's embedded OpenSearch blocks indexing at the default flood-stage disk watermark; the script pre-creates `photon_data/photon_data/node_1/config/opensearch.yml` with disk thresholds disabled so the import can finish on a nearly full host disk.
+
+For a local run, point Photon at the downloaded jar and host database:
+
+```bash
+PHOTON_JAR=build/tmp/photon/photon-1.3.0.jar \
+PHOTON_DATA_DIR=photon_data \
+parser/venv/bin/python app/server.py
+```
 
 ## Containerized app
 
@@ -53,6 +83,7 @@ Docker:
 docker build -f Containerfile -t divvy-history-parser .
 docker run --rm -p 5050:5000 \
   -v "$PWD/app/data:/app/app/data" \
+  -v "$PWD/photon_data:/photon_data" \
   divvy-history-parser
 ```
 
@@ -62,10 +93,11 @@ Podman:
 podman build -t divvy-history-parser .
 podman run --rm -p 5050:5000 \
   -v "$PWD/app/data:/app/app/data" \
+  -v "$PWD/photon_data:/photon_data" \
   divvy-history-parser
 ```
 
-Open `http://localhost:5050/`. The host port is 5050 because macOS Control Center already listens on port 5000. Mounting `app/data` persists `divvy.db`; without the mount the database is ephemeral inside the container. The container runs the Flask CLI on `0.0.0.0:5000` without debug/reloader.
+Open `http://localhost:5050/`. The host port is 5050 because macOS Control Center already listens on port 5000. Mounting `app/data` persists `divvy.db` and `chicago.pmtiles`; mounting `photon_data` supplies the Chicago Photon database at `/photon_data`. Without these mounts the database is ephemeral inside the container and the map/Photon assets are unavailable. The image bundles Java 21 (`eclipse-temurin:21-jre`) and downloads the pinned `photon-1.3.0.jar` into `/opt/photon/photon.jar` at build time; runtime never fetches external assets. The container runs the Flask CLI on `0.0.0.0:5000` without debug/reloader.
 
 ## Tests
 
@@ -73,7 +105,7 @@ Open `http://localhost:5050/`. The host port is 5050 because macOS Control Cente
 parser/venv/bin/python -m pytest tests
 ```
 
-Committed fixtures cover complete, error, collapsed, missing-start, duplicate, route-frequency, endpoint-filter, strike, quarantine, and cost-stub cases. The test suite also validates against the gitignored local captures when they are present.
+Committed fixtures cover complete, error, collapsed, missing-start, duplicate, route-frequency, endpoint-filter, strike, quarantine, and cost-stub cases. Mapping tests mock Photon subprocess/HTTP, use the committed `tests/fixtures/chicago_test.pmtiles` range fixture, and never contact external services. The test suite also validates against the gitignored local captures when they are present.
 
 ## Sample data
 

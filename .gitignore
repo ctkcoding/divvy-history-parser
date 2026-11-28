@@ -213,6 +213,10 @@ output.csv
 # App database (local only)
 app/data/*.db
 
+# Host-mounted map assets (local only)
+app/data/chicago.pmtiles
+photon_data/
+
 # Test scratch database
 tests/tmp/
 

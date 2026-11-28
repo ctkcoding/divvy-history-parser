@@ -11,6 +11,9 @@ data/
 output.csv
 output/
 app/data/*.db
+app/data/chicago.pmtiles
+photon_data/
+build/
 web-extension/
 web-ext-artifacts/
 __pycache__/

@@ -11,3 +11,11 @@ This repo should cover two main parts. one is simple and the other has a few lin
 -- ie something i don't need anymore because i wouldn't commute there (campbell to uptown)
 -- something i could just walk or use my own instead
 - a placeholder to let me calculate the cost for future rides over the course of a year. I will provide detail on how rates are calculated when we get to this implementation
+- an offline map tab that plots start/end locations and routes on a Chicago map
+  - exact Divvy station names resolve from a bundled City of Chicago station snapshot
+  - address-style raw strings not covered by City station data resolve through a local self-hosted Photon geocoder (no external requests)
+  - locations that cannot be resolved are listed as unlocated and can be corrected with a manual latitude/longitude override
+  - alias stations, unmapped stations, route endpoints, and ride-level start/end markers are shown; endpoint filters use actual ride direction and show direction-specific counts
+  - struck routes are greyed/dashed on the map
+  - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
+  - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it

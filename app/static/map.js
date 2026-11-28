@@ -1,0 +1,480 @@
+/* Offline Chicago map for Divvy routes.
+   MapLibre GL JS and the Protomaps PMTiles reader are vendored locally; the style
+   loads from /static/vendor/map/style.json and tiles come from the Flask route
+   /map/tiles/chicago.pmtiles. No external map or geocoder requests are made. */
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("map");
+  if (!canvas) return;
+  if (!window.maplibregl || !window.pmtiles) {
+    setStatus("Map libraries did not load; enable the map backend and reload.");
+    return;
+  }
+
+  var endpointKey = canvas.dataset.endpointKey || "";
+  var endpoint = canvas.dataset.endpoint || "";
+  var statusEl = document.getElementById("map-status");
+  var protocol = new pmtiles.Protocol();
+  maplibregl.addProtocol("pmtiles", protocol.tile);
+
+  function setStatus(text) {
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  function point(latitude, longitude, properties) {
+    return {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [longitude, latitude] },
+      properties: properties
+    };
+  }
+
+  function line(fromLatitude, fromLongitude, toLatitude, toLongitude, properties) {
+    return {
+      type: "Feature",
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [fromLongitude, fromLatitude],
+          [toLongitude, toLatitude]
+        ]
+      },
+      properties: properties
+    };
+  }
+
+  function located(item) {
+    return item && item.latitude !== null && item.longitude !== null;
+  }
+
+  function stationFeatures(data) {
+    var features = [];
+    (data.aliases || []).forEach(function (alias) {
+      (alias.stations || []).forEach(function (member) {
+        if (located(member)) {
+          features.push(
+            point(member.latitude, member.longitude, {
+              kind: "alias_member",
+              name: member.station_raw,
+              alias: alias.name,
+              source: member.source || "",
+              ride_count: 0
+            })
+          );
+        }
+      });
+      if (located(alias)) {
+        features.push(
+          point(alias.latitude, alias.longitude, {
+            kind: "alias",
+            name: alias.name,
+            alias: alias.name,
+            source: "centroid",
+            ride_count: 0
+          })
+        );
+      }
+    });
+    (data.stations || []).forEach(function (station) {
+      if (located(station)) {
+        features.push(
+          point(station.latitude, station.longitude, {
+            kind: "station",
+            name: station.station_raw,
+            alias: "",
+            source: station.source || "",
+            ride_count: station.ride_count || 0
+          })
+        );
+      }
+    });
+    return { type: "FeatureCollection", features: features };
+  }
+
+  function routeFeatures(data) {
+    var features = [];
+    (data.routes || []).forEach(function (route) {
+      var a = route.endpoint_a_location;
+      var b = route.endpoint_b_location;
+      if (!located(a) || !located(b)) return;
+      features.push(
+        line(a.latitude, a.longitude, b.latitude, b.longitude, {
+          route_id: route.id,
+          endpoint_a_name: route.endpoint_a_name,
+          endpoint_b_name: route.endpoint_b_name,
+          ride_count: route.ride_count,
+          start_count: route.start_count === undefined ? null : route.start_count,
+          end_count: route.end_count === undefined ? null : route.end_count,
+          struck: route.struck ? 1 : 0,
+          reason: route.reason || ""
+        })
+      );
+    });
+    return { type: "FeatureCollection", features: features };
+  }
+
+  function rideFeatures(data) {
+    var features = [];
+    (data.rides || []).forEach(function (ride) {
+      if (ride.start_located) {
+        features.push(
+          point(ride.start_latitude, ride.start_longitude, {
+            kind: "ride_start",
+            ride_id: ride.id,
+            station_raw: ride.start_station_raw,
+            date_raw: ride.date_raw,
+            start_time_raw: ride.start_time_raw,
+            struck: ride.struck ? 1 : 0
+          })
+        );
+      }
+      if (ride.end_located) {
+        features.push(
+          point(ride.end_latitude, ride.end_longitude, {
+            kind: "ride_end",
+            ride_id: ride.id,
+            station_raw: ride.end_station_raw,
+            date_raw: ride.date_raw,
+            start_time_raw: ride.start_time_raw,
+            struck: ride.struck ? 1 : 0
+          })
+        );
+      }
+    });
+    return { type: "FeatureCollection", features: features };
+  }
+
+  function boundsOf(data) {
+    var coordinates = [];
+    (data.routes || []).forEach(function (route) {
+      var a = route.endpoint_a_location;
+      var b = route.endpoint_b_location;
+      if (located(a)) coordinates.push([a.longitude, a.latitude]);
+      if (located(b)) coordinates.push([b.longitude, b.latitude]);
+    });
+    (data.rides || []).forEach(function (ride) {
+      if (ride.start_located) coordinates.push([ride.start_longitude, ride.start_latitude]);
+      if (ride.end_located) coordinates.push([ride.end_longitude, ride.end_latitude]);
+    });
+    (data.aliases || []).forEach(function (alias) {
+      if (located(alias)) coordinates.push([alias.longitude, alias.latitude]);
+    });
+    (data.stations || []).forEach(function (station) {
+      if (located(station)) coordinates.push([station.longitude, station.latitude]);
+    });
+    if (!coordinates.length) return null;
+    var minLongitude = coordinates[0][0];
+    var minLatitude = coordinates[0][1];
+    var maxLongitude = minLongitude;
+    var maxLatitude = minLatitude;
+    coordinates.forEach(function (pair) {
+      minLongitude = Math.min(minLongitude, pair[0]);
+      minLatitude = Math.min(minLatitude, pair[1]);
+      maxLongitude = Math.max(maxLongitude, pair[0]);
+      maxLatitude = Math.max(maxLatitude, pair[1]);
+    });
+    return [
+      [minLongitude, minLatitude],
+      [maxLongitude, maxLatitude]
+    ];
+  }
+
+  function routePopup(properties) {
+    var rows = [];
+    rows.push("<strong>" + escape(properties.endpoint_a_name) + " ↔ " + escape(properties.endpoint_b_name) + "</strong>");
+    rows.push("Combined frequency: " + properties.ride_count + " rides");
+    if (properties.start_count !== null) rows.push("Starts at endpoint: " + properties.start_count);
+    if (properties.end_count !== null) rows.push("Ends at endpoint: " + properties.end_count);
+    if (properties.struck) rows.push("<span class=\"badge warn\">Struck</span> " + escape(properties.reason || ""));
+    return rows.join("<br>");
+  }
+
+  function stationPopup(properties) {
+    var rows = [];
+    if (properties.kind === "alias") {
+      rows.push("<strong>" + escape(properties.name) + "</strong> (alias centroid)");
+    } else if (properties.kind === "alias_member") {
+      rows.push("<strong>" + escape(properties.name) + "</strong> in alias " + escape(properties.alias));
+    } else {
+      rows.push("<strong>" + escape(properties.name) + "</strong>");
+      if (properties.ride_count) rows.push("Rides touching this station: " + properties.ride_count);
+    }
+    if (properties.source) rows.push("Coordinates: " + escape(properties.source));
+    return rows.join("<br>");
+  }
+
+  function ridePopup(properties) {
+    return (
+      "<strong>" +
+      escape(properties.station_raw) +
+      "</strong> (" +
+      (properties.kind === "ride_start" ? "start" : "end") +
+      ")<br>" +
+      escape(properties.date_raw || "") +
+      " " +
+      escape(properties.start_time_raw || "")
+    );
+  }
+
+  function escape(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function layerDefinitions() {
+    return [
+      {
+        id: "ride-end-points",
+        type: "circle",
+        source: "rides",
+        filter: ["==", ["get", "kind"], "ride_end"],
+        paint: {
+          "circle-radius": 3,
+          "circle-color": "#c0392b",
+          "circle-opacity": 0.55,
+          "circle-stroke-width": 1,
+          "circle-stroke-color": "#ffffff"
+        }
+      },
+      {
+        id: "ride-start-points",
+        type: "circle",
+        source: "rides",
+        filter: ["==", ["get", "kind"], "ride_start"],
+        paint: {
+          "circle-radius": 3,
+          "circle-color": "#147d3c",
+          "circle-opacity": 0.55,
+          "circle-stroke-width": 1,
+          "circle-stroke-color": "#ffffff"
+        }
+      },
+      {
+        id: "route-lines-struck",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "struck"], 1],
+        paint: {
+          "line-color": "#8f8f8f",
+          "line-width": 3,
+          "line-opacity": 0.7,
+          "line-dasharray": [4, 2]
+        }
+      },
+      {
+        id: "route-lines",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "struck"], 0],
+        paint: {
+          "line-color": "#2f5d9a",
+          "line-width": 2,
+          "line-opacity": 0.65
+        }
+      },
+      {
+        id: "alias-member-points",
+        type: "circle",
+        source: "stations",
+        filter: ["==", ["get", "kind"], "alias_member"],
+        paint: {
+          "circle-radius": 4,
+          "circle-color": "#eef1f5",
+          "circle-stroke-width": 1,
+          "circle-stroke-color": "#2f5d9a"
+        }
+      },
+      {
+        id: "station-points",
+        type: "circle",
+        source: "stations",
+        filter: ["==", ["get", "kind"], "station"],
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#eef1f5",
+          "circle-stroke-width": 1,
+          "circle-stroke-color": "#6b7280"
+        }
+      },
+      {
+        id: "alias-points",
+        type: "circle",
+        source: "stations",
+        filter: ["==", ["get", "kind"], "alias"],
+        paint: {
+          "circle-radius": 8,
+          "circle-color": "#ffffff",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#147d3c"
+        }
+      }
+    ];
+  }
+
+  function drawData(map, data) {
+    var stations = stationFeatures(data);
+    var routes = routeFeatures(data);
+    var rides = rideFeatures(data);
+
+    var collections = { stations: stations, routes: routes, rides: rides };
+    Object.keys(collections).forEach(function (sourceId) {
+      var existing = map.getSource(sourceId);
+      if (existing) {
+        existing.setData(collections[sourceId]);
+      } else {
+        map.addSource(sourceId, { type: "geojson", data: collections[sourceId] });
+      }
+    });
+
+    layerDefinitions().forEach(function (layer) {
+      if (!map.getLayer(layer.id)) map.addLayer(layer);
+    });
+
+    var popup = new maplibregl.Popup({ closeButton: true, maxWidth: 360 });
+    function clickHandler(layerId, renderer) {
+      if (map._divvyClickHandlers && map._divvyClickHandlers[layerId]) return;
+      map._divvyClickHandlers = map._divvyClickHandlers || {};
+      map._divvyClickHandlers[layerId] = true;
+      map.on("click", layerId, function (event) {
+        var properties = event.features[0].properties;
+        popup
+          .setLngLat(event.lngLat)
+          .setHTML(renderer(properties))
+          .addTo(map);
+      });
+      map.on("mouseenter", layerId, function () {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", layerId, function () {
+        map.getCanvas().style.cursor = "";
+      });
+    }
+    clickHandler("route-lines", routePopup);
+    clickHandler("route-lines-struck", routePopup);
+    clickHandler("alias-points", stationPopup);
+    clickHandler("alias-member-points", stationPopup);
+    clickHandler("station-points", stationPopup);
+    clickHandler("ride-start-points", ridePopup);
+    clickHandler("ride-end-points", ridePopup);
+
+    var bounds = boundsOf(data);
+    if (bounds) {
+      map.fitBounds(bounds, { padding: 40, maxZoom: 14 });
+    }
+    var locatedRoutes = routes.features.length;
+    var locatedRides = rides.features.length;
+    setStatus(
+      locatedRoutes +
+        " located routes, " +
+        locatedRides +
+        " ride endpoints, " +
+        stations.features.length +
+        " station markers."
+    );
+  }
+
+  function loadData(map) {
+    var url = "/map/data.json";
+    var query = [];
+    if (endpointKey) query.push("endpoint_key=" + encodeURIComponent(endpointKey));
+    if (endpoint) query.push("endpoint=" + encodeURIComponent(endpoint));
+    if (query.length) url += "?" + query.join("&");
+    fetch(url)
+      .then(function (response) {
+        if (!response.ok) throw new Error("Map data request failed (" + response.status + ").");
+        return response.json();
+      })
+      .then(function (data) {
+        drawData(map, data);
+      })
+      .catch(function (error) {
+        setStatus(error.message);
+      });
+  }
+
+  var currentMap = null;
+  fetch("/static/vendor/map/style.json")
+    .then(function (response) {
+      if (!response.ok) throw new Error("Local map style failed to load.");
+      return response.json();
+    })
+    .then(function (style) {
+      style.sources.protomaps.url =
+        "pmtiles://" + window.location.origin + "/map/tiles/chicago.pmtiles";
+      currentMap = new maplibregl.Map({
+        container: "map",
+        style: style,
+        center: [-87.63, 41.88],
+        zoom: 11,
+        attributionControl: true
+      });
+      currentMap.addControl(new maplibregl.NavigationControl(), "top-right");
+      currentMap.on("load", function () {
+        loadData(currentMap);
+      });
+      currentMap.on("error", function (event) {
+        if (event && event.error) setStatus("Map error: " + event.error.message);
+      });
+    })
+    .catch(function (error) {
+      setStatus(error.message);
+    });
+
+  var geocodeForm = document.getElementById("geocode-form");
+  var geocodeResult = document.getElementById("geocode-result");
+  if (geocodeForm) {
+    geocodeForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = geocodeForm.querySelector("input[name='station_raw']");
+      var stationRaw = input ? input.value.trim() : "";
+      if (!stationRaw) return;
+      if (geocodeResult) geocodeResult.textContent = "Looking up " + stationRaw + "…";
+      fetch("/map/geocode", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "station_raw=" + encodeURIComponent(stationRaw)
+      })
+        .then(function (response) {
+          return response.json().then(function (payload) {
+            return { ok: response.ok, payload: payload };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok) {
+            if (geocodeResult) geocodeResult.textContent = result.payload.error || "Lookup failed.";
+            return;
+          }
+          var location = result.payload.location || {};
+          if (location.latitude === null || location.longitude === null) {
+            if (geocodeResult) {
+              geocodeResult.textContent =
+                "No coordinates found for " +
+                stationRaw +
+                "; " +
+                (location.geocode_error || "set a manual override.");
+            }
+            return;
+          }
+          if (geocodeResult) {
+            geocodeResult.textContent =
+              stationRaw +
+              " → " +
+              location.latitude.toFixed(5) +
+              ", " +
+              location.longitude.toFixed(5) +
+              " (" +
+              location.source +
+              ")";
+          }
+          if (currentMap) loadData(currentMap);
+        })
+        .catch(function (error) {
+          if (geocodeResult) geocodeResult.textContent = error.message;
+        });
+    });
+  }
+})();

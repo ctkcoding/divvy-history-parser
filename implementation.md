@@ -139,6 +139,8 @@ app/
   aliases.py         # station alias management
   routes.py          # route aggregation and endpoint filters
   cost.py            # annual cost stub
+  geo.py             # station coordinate resolution and map JSON
+  photon.py          # self-hosted Photon lifecycle/proxy
   templates/
     upload.html
     aliases.html
@@ -146,6 +148,13 @@ app/
     review.html
     issues.html
     cost.html
+    map.html
+  static/
+    map.js           # offline MapLibre/PMTiles rendering
+    vendor/map/      # pinned MapLibre, pmtiles, Protomaps style/fonts/sprites
+scripts/
+  build_pmtiles.sh   # pinned Protomaps Chicago extract
+  build_photon_db.sh # pinned USA dump -> Chicago Photon database
 parser/
   ride_parser.py     # reusable HTML parser
 tests/
@@ -167,6 +176,8 @@ SQLite tables (names illustrative):
 - `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
+- `station_locations`: `station_raw` primary key, nullable `latitude`/`longitude`, `source` (`divvy_snapshot`, `photon`, `manual`, `unlocated`; CHECK constraint), `confidence`, `geocode_error`, `geocoded_at`, `updated_at`; manual overrides are never overwritten by snapshot sync or geocoding.
+- `app_settings`: `key` primary key, `value`, `updated_at`; stores `map_enabled` (`0`/`1`).
 - No cost-input table yet; cost logic is deferred until rate details arrive.
 
 ## Step-by-step implementation plan
@@ -306,6 +317,46 @@ parser/venv/bin/python -m pytest tests
 parser/venv/bin/python app/server.py   # local web UI
 ```
 
+### Phase 12 — Completed: station coordinates and offline map
+- Add `station_locations` (nullable latitude/longitude, `source` CHECK over `divvy_snapshot`/`photon`/`manual`/`unlocated`, `confidence`, `geocode_error`, timestamps) and `app_settings` (key/value) with `get_setting`/`set_setting` helpers in `app/db.py`; `map_enabled` stores `0`/`1`.
+- Commit the City of Chicago Socrata snapshot `bbyy-e7gq` as `app/data/divvy_stations.csv` (1,234 rows); normalize station names with the routes/aliases whitespace normalization.
+- Implement `app/geo.py`: snapshot loading, exact-match `sync_station_locations`, address parsing hooks, manual override/unlocated helpers, and `route_map_data` JSON with aliases, unmapped stations, routes, ride-level start/end points, endpoint options, bbox, attribution, and unlocated entries.
+- Vendor offline map assets under `app/static/vendor/map/`: MapLibre GL JS `5.0.0` UMD, `pmtiles` `4.5.0`, Protomaps themes `4.5.0` light style with local glyph/sprite paths, and font ranges `0-255`/`256-511` for `Noto Sans Regular`/`Italic`.
+- Pin Protomaps build `https://build.protomaps.com/20261127.pmtiles`, extract Chicago bbox `-87.95,41.60,-87.50,42.15` at maxzoom 15 into host-mounted `app/data/chicago.pmtiles`; add `scripts/build_pmtiles.sh` and verify with `pmtiles show`.
+- Add Flask routes `/map`, `/map/toggle`, `/map/tiles/chicago.pmtiles` (range-capable `send_file`), `/map/data.json`, and `/stations/<station_raw>/location`; add a **Map** tab to `base.html` and `map.html` with toggle, backend status, endpoint filter, map canvas, unlocated override forms, address lookup, and attribution “Protomaps © OpenStreetMap contributors”.
+- Write `app/static/map.js`: register the PMTiles protocol, load the local style with the `pmtiles://` source URL, draw alias/unmapped markers, route lines, ride-level points, grey/dashed struck routes, popups with combined/direction counts, and refresh after address lookup. No external requests.
+- Tests cover schema, snapshot exact matches, manual/unlocated handling, PMTiles range `206`, endpoint-filter direction counts, struck flags, template attribution/assets, and no external services.
+
+**Verification**: Upload the current capture; confirm snapshot coordinates populate, the map tab loads offline assets only when enabled, route/ride markers render, endpoint filters return direction-specific counts, struck routes are grey/dashed, range requests return `206`, and unlocated strings are manually correctable.
+
+### Phase 13 — Completed: Photon backend and address lookup
+- Pin Photon `1.3.0` and GraphHopper USA dump `photon-dump-usa-1.0-latest.jsonl.zst` (5,160,246,423 bytes compressed); stream-filter concatenated JSONL place objects intersecting Chicago bbox while preserving dump header/country records; import the filtered JSONL into `photon_data/photon_data` with `java -jar photon.jar import -import-file <filtered> -data-dir photon_data -languages en`.
+- Add `scripts/build_photon_db.sh` (download → `zstd` stream → filter → import → size check) and `scripts/filter_photon_dump.py`. The script pre-creates `photon_data/photon_data/node_1/config/opensearch.yml` with embedded OpenSearch disk thresholds disabled (`cluster.routing.allocation.disk.threshold_enabled: false`, watermarks at 99%), because Photon's default flood-stage watermark blocks indexing on a nearly full host disk.
+- Implement `app/photon.py` `PhotonManager`: environment config (`PHOTON_JAR`, `PHOTON_DATA_DIR`, `PHOTON_HOST=127.0.0.1`, `PHOTON_PORT=2322`), `threading.Lock` duplicate guard, `start` with `/status` health polling and failed-process cleanup, `stop` terminate→kill, `status`, `proxy` for `/structured`, `/api`, `/reverse`, `/status`, and `cleanup`; register `atexit` cleanup in `app/server.py`.
+- Address resolution order in `geo.resolve_station`: exact snapshot → Photon `/structured` (house number, street, Chicago/IL/US, postcode, Chicago bias) → `/api` free-text fallback (Chicago bbox, center bias, countrycode US) → `unlocated` with visible error; cache successes as `photon`, preserve `manual` overrides.
+- Wire `/map/toggle` start/stop, `/map/backend/start|stop|status`, `/map/geocode` proxy/caching, and map data with Photon-resolved coordinates.
+- Tests mock subprocess lifecycle and HTTP proxy/caching, cover duplicate guard, health failure cleanup, structured-first/API fallback, unlocated failures, manual override, toggle start/stop, and no external services.
+
+**Verification**: Build/serve the Chicago-only Photon DB on `127.0.0.1:2322`; resolve random Chicago addresses; confirm failures become `unlocated` and manually correctable; confirm toggle lifecycle and app-exit cleanup; run full pytest suite.
+
+### Phase 14 — Completed: container, tests, docs, and verification
+- Update `Containerfile` to copy Java 21 from `eclipse-temurin:21-jre`, install curl, download pinned `photon-1.3.0.jar` to `/opt/photon/photon.jar`, and set `PHOTON_JAR`/`PHOTON_DATA_DIR=/photon_data`/`PHOTON_HOST=127.0.0.1`/`PHOTON_PORT=2322`; keep PMTiles and Photon DB out of image layers.
+- Update `.dockerignore` to exclude `app/data/chicago.pmtiles`, `photon_data/`, and `build/`; update `.gitignore` for host-mounted PMTiles and Photon DB.
+- Run container with `-v "$PWD/app/data:/app/app/data" -v "$PWD/photon_data:/photon_data"`.
+- Update `README.md`, `AGENTS.md`, `specs.md`, `implementation.md`; append post-implementation checks to `plans/mapping_1.md`–`plans/mapping_3.md`.
+- Verify PMTiles/Photon sizes, offline map behavior, range serving, container startup, and full pytest suite.
+- Measured sizes: PMTiles 72 MB (bounds `-87.95,41.60`–`-87.50,42.15`, maxzoom 15); filtered Chicago JSONL 1.6 GB (685,679 records, 685,844 places); Photon DB 198 MB (685,677 documents); container image 457 MB; vendored map assets 1.5 MB.
+- Photon serve verified on `127.0.0.1:2322` (`/status` healthy); `/structured` resolved `900 W Harrison St` and `/api` resolved `Example Ave & Sample St`; container-mounted Photon resolved `1234 N Clark St` as `photon`, failures became `unlocated`, and toggle enable/disable started/stopped the backend.
+
+**Verification**:
+```bash
+parser/venv/bin/python -m pytest tests
+scripts/build_pmtiles.sh && pmtiles show app/data/chicago.pmtiles
+scripts/build_photon_db.sh
+docker build -f Containerfile -t divvy-history-parser .
+docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_data:/photon_data" divvy-history-parser
+```
+
 ## Build and run commands
 
 - Install dependencies (venv pip script is broken):
@@ -319,6 +370,24 @@ parser/venv/bin/python app/server.py   # local web UI
 - Run the web app:
   ```bash
   parser/venv/bin/python app/server.py
+  ```
+- Run the web app locally with the map backend:
+  ```bash
+  PHOTON_JAR=build/tmp/photon/photon-1.3.0.jar \
+  PHOTON_DATA_DIR=photon_data \
+  parser/venv/bin/python app/server.py
+  ```
+- Rebuild host map assets:
+  ```bash
+  scripts/build_pmtiles.sh   # app/data/chicago.pmtiles
+  scripts/build_photon_db.sh # photon_data/photon_data
+  ```
+- Run the container with map/geocoder mounts:
+  ```bash
+  docker run --rm -p 5050:5000 \
+    -v "$PWD/app/data:/app/app/data" \
+    -v "$PWD/photon_data:/photon_data" \
+    divvy-history-parser
   ```
 - Load extension unpacked:
   - Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`.
@@ -348,4 +417,10 @@ parser/venv/bin/python app/server.py   # local web UI
 - Cost page is a stub ("Under construction") with no rate logic yet.
 - Date/time raw strings are stored under the Chicago/Central US assumption; no other timezone handling.
 - Legacy CSV/CLI workflow is removed from the target scope.
+- The Map tab is fully offline: vendored MapLibre/PMTiles/Protomaps assets, host-mounted local PMTiles served with HTTP range support, and a self-hosted Photon geocoder on `127.0.0.1:2322`.
+- Exact Divvy station names resolve from the bundled City snapshot; address-style strings resolve through Photon structured/free-text search; failures become `unlocated` with manual override forms.
+- Map JSON shows alias/unmapped stations, route endpoints, ride-level start/end markers, direction-specific counts for endpoint filters, struck routes grey/dashed, and attribution “Protomaps © OpenStreetMap contributors”.
+- Map toggle starts/stops Photon; app exit terminates it; duplicate processes are guarded.
+- PMTiles and Photon DB are host-mounted and excluded from the image; the container bundles Java 21 and the pinned Photon jar.
+- Tests mock Photon HTTP/subprocess, use the committed PMTiles fixture, and do not hit external services.
 - Parser and app tests pass with `parser/venv/bin/python -m pytest tests`.
