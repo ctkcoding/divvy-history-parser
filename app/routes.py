@@ -10,6 +10,9 @@ from app.db import connect, init_db
 
 TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 
+PIVOT_DATE = datetime(2024, 1, 1)
+PIVOT_LABEL = "January 1, 2024"
+
 
 def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
     """Alias-only canonical pair retained for alias route comparisons."""
@@ -95,6 +98,133 @@ def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) 
     elif meridiem == "AM" and hour == 12:
         hour = 0
     return ride_date.replace(hour=hour, minute=minute)
+
+
+def frequency_tier(rate: float, active_rates: list[float]) -> str:
+    """Rank a normalized frequency among distinct active frequency levels.
+
+    Routes sharing a frequency level share the same tier. Tertiles are taken
+    over distinct levels rather than raw route positions so heavily tied sparse
+    data still produces grey, light-green, and deep-green tiers.
+    """
+    levels = sorted(set(active_rates))
+    if len(levels) < 3:
+        return "light-green"
+    position = levels.index(rate)
+    if position < len(levels) / 3:
+        return "grey"
+    if position < 2 * len(levels) / 3:
+        return "light-green"
+    return "deep-green"
+
+
+def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
+    """Before/after pivot counts, normalized rates, trends, and tiers.
+
+    Period lengths come from the archive span: earliest endpoint ride to the
+    pivot, and pivot to the latest endpoint ride. Counts include only rides
+    whose start timestamp parses, matching first/last-seen metadata.
+    """
+    alias_map = _alias_station_map(conn)
+    rows = conn.execute(
+        """
+        SELECT date_raw, start_time_raw, start_station_raw, end_station_raw
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
+    ).fetchall()
+
+    counts: dict[tuple[str, str], list[int]] = {}
+    timestamps: list[datetime] = []
+    for row in rows:
+        seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+        if seen_at is None:
+            continue
+        pair = canonical_endpoint_pair(
+            _endpoint_key_for_station(row["start_station_raw"], alias_map),
+            _endpoint_key_for_station(row["end_station_raw"], alias_map),
+        )
+        entry = counts.setdefault(pair, [0, 0])
+        entry[0 if seen_at < PIVOT_DATE else 1] += 1
+        timestamps.append(seen_at)
+
+    if not timestamps:
+        return {
+            "pivot_date": PIVOT_DATE,
+            "before_days": 0,
+            "after_days": 0,
+            "routes": {},
+        }
+
+    earliest = min(timestamps)
+    latest = max(timestamps)
+    before_days = max((PIVOT_DATE - earliest).days, 0)
+    after_days = max((latest - PIVOT_DATE).days, 0)
+
+    before_active: dict[tuple[str, str], float] = {}
+    after_active: dict[tuple[str, str], float] = {}
+    for pair, (before_count, after_count) in counts.items():
+        if before_days:
+            before_active[pair] = before_count / before_days * 365
+        if after_days:
+            after_active[pair] = after_count / after_days * 365
+
+    route_stats: dict[tuple[str, str], dict[str, object]] = {}
+    for pair, (before_count, after_count) in counts.items():
+        before_rate = before_count / before_days * 365 if before_days else 0.0
+        after_rate = after_count / after_days * 365 if after_days else 0.0
+        if before_rate > after_rate:
+            trend = "more before"
+            tier = frequency_tier(before_rate, list(before_active.values()))
+        elif after_rate > before_rate:
+            trend = "more after"
+            tier = frequency_tier(after_rate, list(after_active.values()))
+        else:
+            trend = "even"
+            tier = "grey"
+        route_stats[pair] = {
+            "rides_before_pivot": before_count,
+            "rides_after_pivot": after_count,
+            "before_rate_per_year": round(before_rate, 2),
+            "after_rate_per_year": round(after_rate, 2),
+            "trend": trend,
+            "trend_tier": tier,
+        }
+
+    return {
+        "pivot_date": PIVOT_DATE,
+        "before_days": before_days,
+        "after_days": after_days,
+        "routes": route_stats,
+    }
+
+
+def enrich_route_period_stats(
+    rows: list[sqlite3.Row | dict[str, object]],
+    period_stats: dict[str, object],
+) -> list[dict[str, object]]:
+    """Attach period stats to route rows before pagination."""
+    route_stats = period_stats["routes"]
+    enriched: list[dict[str, object]] = []
+    for row in rows:
+        item = dict(row)
+        pair = (item["endpoint_a_key"], item["endpoint_b_key"])
+        data = route_stats.get(pair)
+        if data is None:
+            item.update(
+                {
+                    "rides_before_pivot": 0,
+                    "rides_after_pivot": 0,
+                    "before_rate_per_year": 0.0,
+                    "after_rate_per_year": 0.0,
+                    "trend": "even",
+                    "trend_tier": "grey",
+                }
+            )
+        else:
+            item.update(data)
+        enriched.append(item)
+    return enriched
 
 
 def _alias_station_map(conn: sqlite3.Connection) -> dict[str, int]:

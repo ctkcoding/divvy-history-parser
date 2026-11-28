@@ -1,14 +1,19 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
 from app.routes import (
+    PIVOT_DATE,
     alias_endpoint_key,
+    canonical_endpoint_pair,
     canonical_pair,
     endpoint_options,
+    enrich_route_period_stats,
+    frequency_tier,
     get_routes,
     parse_ride_start_datetime,
     rebuild_routes,
+    route_period_stats,
     station_endpoint_key,
 )
 from tests.helpers import load_fixture
@@ -260,3 +265,229 @@ def test_route_metadata_ignores_import_timestamp(memory_db):
     routes = get_routes(memory_db)
     assert routes[0]["first_seen"] != imported_at
     assert routes[0]["last_seen"] != imported_at
+
+
+def add_period_import(conn, filename="period-test"):
+    conn.execute(
+        "INSERT INTO imports (filename, html_hash) VALUES (?, ?)",
+        (filename, filename + "-hash"),
+    )
+    return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def add_period_ride(
+    conn,
+    import_id,
+    when,
+    start_station_raw,
+    end_station_raw,
+    dedup_key,
+    start_time_raw="Started at 12:00 AM",
+):
+    conn.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, details_status, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, 'complete', ?)
+        """,
+        (
+            import_id,
+            when.strftime("%B %d, %Y"),
+            start_station_raw,
+            start_time_raw,
+            end_station_raw,
+            dedup_key,
+        ),
+    )
+
+
+def setup_period_aliases(conn):
+    home = create_alias(conn, "home")
+    work = create_alias(conn, "work")
+    assign_station(conn, home, "Example Ave & Sample St")
+    assign_station(conn, work, "Test Rd & Demo Blvd")
+    return home, work
+
+
+def test_route_period_stats_normalizes_counts(memory_db):
+    import_id = add_period_import(memory_db)
+    home, work = setup_period_aliases(memory_db)
+    earliest = datetime(2023, 5, 18)
+    latest = datetime(2026, 11, 18)
+
+    for index in range(20):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"home-work-before-{index}",
+        )
+    for index in range(20):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"home-work-after-{index}",
+        )
+    for index in range(20):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Example Ave & Sample St",
+            f"home-home-before-{index}",
+        )
+    for index in range(2):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Example Ave & Sample St",
+            f"home-home-after-{index}",
+        )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    assert stats["before_days"] == 1096
+    assert stats["after_days"] == 184
+
+    home_work = canonical_endpoint_pair(
+        alias_endpoint_key(home), alias_endpoint_key(work)
+    )
+    home_home = canonical_endpoint_pair(
+        alias_endpoint_key(home), alias_endpoint_key(home)
+    )
+
+    assert stats["routes"][home_work]["rides_before_pivot"] == 20
+    assert stats["routes"][home_work]["rides_after_pivot"] == 20
+    assert stats["routes"][home_work]["trend"] == "more after"
+
+    assert stats["routes"][home_home]["rides_before_pivot"] == 20
+    assert stats["routes"][home_home]["rides_after_pivot"] == 2
+    assert stats["routes"][home_home]["trend"] == "more before"
+
+
+def test_route_period_stats_marks_even_rates(memory_db):
+    import_id = add_period_import(memory_db, "period-even")
+    home, work = setup_period_aliases(memory_db)
+    earliest = PIVOT_DATE - timedelta(days=180)
+    latest = PIVOT_DATE + timedelta(days=180)
+
+    add_period_ride(
+        memory_db,
+        import_id,
+        earliest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "home-work-even-before",
+    )
+    add_period_ride(
+        memory_db,
+        import_id,
+        latest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "home-work-even-after",
+    )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    assert stats["before_days"] == 180
+    assert stats["after_days"] == 180
+
+    home_work = canonical_endpoint_pair(
+        alias_endpoint_key(home), alias_endpoint_key(work)
+    )
+    assert stats["routes"][home_work]["trend"] == "even"
+    assert stats["routes"][home_work]["trend_tier"] == "grey"
+
+
+def test_route_period_stats_includes_unmapped_station(memory_db):
+    import_id = add_period_import(memory_db, "period-station")
+    home = create_alias(memory_db, "home")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    earliest = datetime(2023, 5, 18)
+    latest = datetime(2026, 11, 18)
+
+    add_period_ride(
+        memory_db,
+        import_id,
+        earliest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "home-station-before",
+    )
+    add_period_ride(
+        memory_db,
+        import_id,
+        latest,
+        "Example Ave & Sample St",
+        "Test Rd & Demo Blvd",
+        "home-station-after",
+    )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    pair = canonical_endpoint_pair(
+        alias_endpoint_key(home),
+        station_endpoint_key("Test Rd & Demo Blvd"),
+    )
+    assert stats["routes"][pair]["rides_before_pivot"] == 1
+    assert stats["routes"][pair]["rides_after_pivot"] == 1
+    assert stats["routes"][pair]["trend"] == "more after"
+
+
+def test_enrich_route_period_stats_adds_fields(memory_db):
+    import_id = add_period_import(memory_db, "period-enrich")
+    home, work = setup_period_aliases(memory_db)
+    earliest = datetime(2023, 5, 18)
+    latest = datetime(2026, 11, 18)
+
+    for index in range(10):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"enrich-before-{index}",
+        )
+    for index in range(3):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"enrich-after-{index}",
+        )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    routes = enrich_route_period_stats(get_routes(memory_db), stats)
+    assert all("trend" in route and "trend_tier" in route for route in routes)
+
+    filtered = enrich_route_period_stats(
+        get_routes(
+            memory_db, endpoint_key=alias_endpoint_key(home), endpoint="both"
+        ),
+        stats,
+    )
+    assert filtered
+    assert all("rides_before_pivot" in route for route in filtered)
+
+
+def test_frequency_tier_uses_distinct_levels():
+    levels = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    assert frequency_tier(1.0, levels) == "grey"
+    assert frequency_tier(5.0, levels) == "light-green"
+    assert frequency_tier(9.0, levels) == "deep-green"
+    assert frequency_tier(1.0, [1.0]) == "light-green"
+    assert frequency_tier(1.0, [1.0, 2.0]) == "light-green"

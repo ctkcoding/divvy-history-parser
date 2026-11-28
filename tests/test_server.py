@@ -1,4 +1,5 @@
 import io
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -42,6 +43,7 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert server_client.get("/").status_code == 200
     assert server_client.get("/aliases").status_code == 200
     assert server_client.get("/routes").status_code == 200
+    assert server_client.get("/patterns").status_code == 200
     assert server_client.get("/review").status_code == 200
     assert server_client.get("/issues").status_code == 200
     assert server_client.get("/cost").status_code == 200
@@ -298,6 +300,91 @@ def test_routes_endpoint_picker_includes_unmapped_stations_and_filters(server_cl
     assert b"Test Rd &amp; Demo Blvd" in filtered_response.data
     assert b"1 starts" in filtered_response.data
     assert b"1 ends" in filtered_response.data
+
+
+def test_routes_page_combines_seen_and_shows_trend(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    response = server_client.get("/routes")
+    assert response.status_code == 200
+    assert b"<th>Seen</th>" in response.data
+    assert b"<th>Frequency trend</th>" in response.data
+    assert b"<th>First seen</th>" not in response.data
+    assert b"<th>Last seen</th>" not in response.data
+    assert b"more after" in response.data
+    assert b'class="trend light-green"' in response.data
+    assert b"First" in response.data
+    assert b"Last" in response.data
+
+
+def test_patterns_page_shows_statistical_windows(server_client):
+    upload(server_client, "routes.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    import_id = conn.execute(
+        "SELECT id FROM imports ORDER BY id DESC LIMIT 1"
+    ).fetchone()[0]
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    for index in range(10):
+        when = datetime(2025, 6, 1) + timedelta(days=index * 9)
+        conn.execute(
+            """
+            INSERT INTO rides (
+                import_id, date_raw, start_station_raw, start_time_raw,
+                end_station_raw, details_status, dedup_key
+            ) VALUES (?, ?, ?, 'Started at 12:00 AM', ?, 'complete', ?)
+            """,
+            (
+                import_id,
+                when.strftime("%B %d, %Y"),
+                "Example Ave & Sample St",
+                "Test Rd & Demo Blvd",
+                f"server-seasonal-{index}",
+            ),
+        )
+    conn.commit()
+    conn.close()
+
+    response = server_client.get("/patterns")
+    assert response.status_code == 200
+    assert b"Route frequency patterns" in response.data
+    assert b"Detected windows" in response.data
+    assert b"2025" in response.data
+    assert b"home" in response.data
+    assert b"work" in response.data
 
 
 def test_alias_mapping_confirmation_migrates_strike(server_client):

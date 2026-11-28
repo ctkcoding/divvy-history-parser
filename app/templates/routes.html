@@ -8,6 +8,7 @@
   <p class="hint">Routes are unordered location pairs; all-time frequency combines both directions.</p>
   <p class="hint">Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.</p>
   <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
+  <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. Colors rank routes globally among routes active in the winning period: grey least, light green middle, deep green most frequent.</p>
 
   <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
     {{ endpoint_picker.endpoint_picker("route-endpoint-key", endpoint_options, "All routes — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
@@ -27,7 +28,7 @@
       <th>Location pair</th>
       <th>All-time rides</th>
       {% if selected_endpoint_key and selected_endpoint %}<th>Endpoint rides</th>{% endif %}
-      <th>First seen</th><th>Last seen</th><th>Status</th>
+      <th>Seen</th><th>Frequency trend</th><th>Status</th>
     </tr>
     {% for route in routes %}
     <tr class="{% if route.struck %}struck{% endif %}">
@@ -49,8 +50,14 @@
         {% endif %}
       </td>
       {% endif %}
-      <td>{{ route.first_seen|format_local_datetime }}</td>
-      <td>{{ route.last_seen|format_local_datetime }}</td>
+      <td class="seen-cell">
+        <span class="seen-line"><span class="seen-label">First</span> {{ route.first_seen|format_local_datetime }}</span>
+        <span class="seen-line"><span class="seen-label">Last</span> {{ route.last_seen|format_local_datetime }}</span>
+      </td>
+      <td>
+        <span class="trend {{ route.trend_tier }}"
+              title="{{ route.rides_before_pivot }} before / {{ route.rides_after_pivot }} after; {{ route.before_rate_per_year|round(1) }}/yr before vs {{ route.after_rate_per_year|round(1) }}/yr after">{{ route.trend }}</span>
+      </td>
       <td>
         {% if route.struck %}
         <span class="badge">Struck</span>

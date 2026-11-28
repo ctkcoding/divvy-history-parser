@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_pagination.html" as pagination %}
+{% block title %}Patterns{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>Route frequency patterns</h2>
+  <p class="hint">Windows are detected statistically from ride start timestamps; they are independent of January 1, 2024.</p>
+  <p class="hint">Windows compare each route with its long-term baseline rate; sparse routes are skipped. {{ skipped_count }} routes with fewer than 5 rides were skipped.</p>
+  <p class="hint">Top windows are merged within each length and ranked by Poisson likelihood; significance is corrected across all candidate windows.</p>
+
+  <h3>All rides</h3>
+  {% if global_windows %}
+  <table>
+    <tr><th>Window</th><th>Length</th><th>Rides</th><th>Expected</th><th>Ratio</th><th>Significance</th></tr>
+    {% for window in global_windows %}
+    <tr>
+      <td class="window-cell">
+        <span class="window-line">{{ window.start_label }} – {{ window.end_label }}</span>
+      </td>
+      <td><span class="badge">{{ window.length }} days</span></td>
+      <td><span class="badge">{{ window.rides }}</span></td>
+      <td>{{ window.expected }}</td>
+      <td>{{ window.ratio }}×</td>
+      <td>{{ window.p_label }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="hint">No significant all-ride windows.</p>
+  {% endif %}
+
+  <h3>Routes with enough rides</h3>
+  {% if routes %}
+  <table>
+    <tr><th>Location pair</th><th>Rides</th><th>Detected windows</th></tr>
+    {% for route in routes %}
+    <tr>
+      <td>
+        {% if route.endpoint_a_kind == 'station' %}{{ route.endpoint_a_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_a_name }}{% endif %}
+        ↔
+        {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}{% endif %}
+      </td>
+      <td><span class="badge">{{ route.ride_count }}</span></td>
+      <td>
+        {% if route.windows %}
+        {% for window in route.windows %}
+        <span class="window-line">{{ window.start_label }} – {{ window.end_label }}</span>
+        <span class="window-line window-meta">{{ window.length }} days · {{ window.rides }} rides · {{ window.ratio }}× baseline · {{ window.p_label }}</span>
+        {% endfor %}
+        {% else %}
+        <span class="hint">No significant windows.</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {{ pagination.pagination('patterns_page', page_info) }}
+  {% else %}
+  <p class="hint">No routes with at least 5 rides yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

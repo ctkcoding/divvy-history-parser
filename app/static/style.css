@@ -157,6 +157,28 @@ th { background: #eef1f5; font-weight: 600; }
 tr.struck td { color: var(--muted); }
 table.preview th { width: 12rem; }
 
+/* stacked first/last seen lines inside one cell, with no internal borders */
+.seen-cell { white-space: normal; }
+.seen-line { display: block; }
+.seen-line + .seen-line { margin-top: .1rem; }
+.seen-label {
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 600;
+  margin-right: .2rem;
+}
+
+/* before/after pivot trend label colors */
+.trend { font-weight: 600; }
+.trend.grey { color: var(--muted); }
+.trend.light-green { color: #4f9f68; }
+.trend.deep-green { color: var(--ok); }
+
+/* stacked detected-window lines inside one cell */
+.window-line { display: block; margin: .1rem 0; }
+.window-line + .window-line { margin-top: .15rem; }
+.window-meta { color: var(--muted); font-size: .8rem; }
+
 /* status pills and station chips */
 .badge {
   display: inline-block;

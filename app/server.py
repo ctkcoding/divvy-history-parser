@@ -29,14 +29,18 @@ from app.aliases import (
 from app.cost import cost_context
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
 from app.routes import (
+    PIVOT_LABEL,
     alias_endpoint_key,
     endpoint_options,
+    enrich_route_period_stats,
     get_routes,
     parse_endpoint_key,
     rebuild_routes,
+    route_period_stats,
     set_strike,
     undo_strike,
 )
+from app.periods import detect_route_windows, global_frequency_windows
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
@@ -352,6 +356,8 @@ def routes_page():
 
         page = request.args.get("page", type=int)
         routes = get_routes(conn, endpoint_key=endpoint_key, endpoint=endpoint)
+        period_stats = route_period_stats(conn)
+        routes = enrich_route_period_stats(routes, period_stats)
         options = endpoint_options(conn)
         selected_label = None
         for option in options:
@@ -366,6 +372,30 @@ def routes_page():
             selected_endpoint_key=endpoint_key,
             selected_endpoint_label=selected_label,
             selected_endpoint=endpoint,
+            page_info=page_info,
+            pivot_label=PIVOT_LABEL,
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/patterns")
+def patterns_page():
+    conn = db_conn()
+    try:
+        rebuild_routes(conn)
+        conn.commit()
+        route_results = detect_route_windows(conn)
+        global_windows = global_frequency_windows(conn)
+        eligible_routes = [route for route in route_results if route["eligible"]]
+        skipped_count = len(route_results) - len(eligible_routes)
+        page = request.args.get("page", type=int)
+        sliced_routes, page_info = paginate(eligible_routes, page)
+        return render_template(
+            "patterns.html",
+            routes=sliced_routes,
+            global_windows=global_windows,
+            skipped_count=skipped_count,
             page_info=page_info,
         )
     finally:
