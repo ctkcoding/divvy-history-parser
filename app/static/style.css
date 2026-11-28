@@ -326,6 +326,34 @@ pre {
   background: #e3e8ef;
 }
 
+/* full-screen map modes: native browser fullscreen and CSS overlay fallback */
+.map-canvas:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #e3e8ef;
+}
+.map-canvas.map-fullscreen-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  z-index: 50;
+  background: #e3e8ef;
+}
+body.map-fullscreen-active { overflow: hidden; }
+body.map-fullscreen-active #map-fullscreen {
+  position: fixed;
+  top: .5rem;
+  right: .5rem;
+  z-index: 60;
+}
+
 /* station/alias names that open the focus map dialog */
 .name-link {
   background: none;

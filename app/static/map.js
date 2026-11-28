@@ -427,6 +427,53 @@
       setStatus(error.message);
     });
 
+  var mapCanvas = document.getElementById("map");
+  var fullscreenButton = document.getElementById("map-fullscreen");
+  var fallbackFullscreen = false;
+
+  function resizeMap() {
+    if (currentMap) currentMap.resize();
+  }
+
+  function updateFullscreenButton() {
+    if (!fullscreenButton) return;
+    var active = document.fullscreenElement === mapCanvas || fallbackFullscreen;
+    fullscreenButton.textContent = active ? "Exit full screen" : "Full screen";
+    fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+
+  function toggleFallbackFullscreen() {
+    fallbackFullscreen = !fallbackFullscreen;
+    mapCanvas.classList.toggle("map-fullscreen-overlay", fallbackFullscreen);
+    document.body.classList.toggle("map-fullscreen-active", fallbackFullscreen);
+    updateFullscreenButton();
+    resizeMap();
+  }
+
+  if (fullscreenButton && mapCanvas) {
+    fullscreenButton.addEventListener("click", function () {
+      if (document.fullscreenElement === mapCanvas) {
+        document.exitFullscreen();
+        return;
+      }
+      if (fallbackFullscreen) {
+        toggleFallbackFullscreen();
+        return;
+      }
+      if (mapCanvas.requestFullscreen) {
+        mapCanvas.requestFullscreen().catch(function () {
+          toggleFallbackFullscreen();
+        });
+      } else {
+        toggleFallbackFullscreen();
+      }
+    });
+    document.addEventListener("fullscreenchange", function () {
+      updateFullscreenButton();
+      resizeMap();
+    });
+  }
+
   var geocodeForm = document.getElementById("geocode-form");
   var geocodeResult = document.getElementById("geocode-result");
   if (geocodeForm) {

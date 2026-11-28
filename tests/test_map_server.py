@@ -207,13 +207,13 @@ def test_map_data_endpoint_filters_and_direction_counts(map_client):
     endpoint_key = f"alias:{home_id}"
 
     starts = client.get(
-        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=start"
+        f"/map/data.json?route_mode=alias&endpoint_key={quote(endpoint_key, safe='')}&endpoint=start"
     )
     assert starts.status_code == 200
     assert starts.get_json()["routes"] == []
 
     ends = client.get(
-        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=end"
+        f"/map/data.json?route_mode=alias&endpoint_key={quote(endpoint_key, safe='')}&endpoint=end"
     )
     payload = ends.get_json()
     assert len(payload["routes"]) == 1
@@ -225,7 +225,7 @@ def test_map_data_endpoint_filters_and_direction_counts(map_client):
     assert payload["attribution"] == "Protomaps © OpenStreetMap contributors"
 
     both = client.get(
-        f"/map/data.json?endpoint_key={quote(endpoint_key, safe='')}&endpoint=both"
+        f"/map/data.json?route_mode=alias&endpoint_key={quote(endpoint_key, safe='')}&endpoint=both"
     )
     payload = both.get_json()
     assert len(payload["routes"]) == 1
@@ -246,7 +246,7 @@ def test_map_data_flags_struck_routes(map_client):
     )
 
     payload = client.get(
-        f"/map/data.json?endpoint_key=alias:{home_id}&endpoint=both"
+        f"/map/data.json?route_mode=alias&endpoint_key=alias:{home_id}&endpoint=both"
     ).get_json()
     assert payload["routes"][0]["struck"] == 1
     assert payload["routes"][0]["reason"] == "test"
@@ -264,6 +264,30 @@ def test_map_page_station_mode_lists_raw_station_options(map_client):
     assert b"Test Rd &amp; Demo Blvd" in response.data
     assert b"home" in response.data
     assert b"work" in response.data
+
+
+def test_map_page_defaults_to_station_mode_and_offers_fullscreen(map_client):
+    client, fake_manager = map_client
+    setup_home_work(client)
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+
+    response = client.get("/map")
+    assert response.status_code == 200
+    assert b'data-route-mode="station"' in response.data
+    assert b'<option value="station" selected>' in response.data
+    assert b'id="map-fullscreen"' in response.data
+    assert b"Actual station routes" in response.data
+
+    payload = client.get("/map/data.json").get_json()
+    assert payload["route_mode"] == "station"
+    assert all(route["endpoint_a_location"]["kind"] == "station" for route in payload["routes"])
+
+
+def test_map_page_disabled_skips_fullscreen_control(map_client):
+    client, _ = map_client
+    response = client.get("/map")
+    assert response.status_code == 200
+    assert b'id="map-fullscreen"' not in response.data
 
 
 def test_map_data_station_mode_groups_raw_stations(map_client):

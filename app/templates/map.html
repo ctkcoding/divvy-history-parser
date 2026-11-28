@@ -37,8 +37,8 @@
   <form class="row alias-filter-form" action="{{ url_for('map_page') }}" method="get">
     <label class="visually-hidden" for="map-route-mode">Route mode</label>
     <select id="map-route-mode" name="route_mode">
-      <option value="alias" {% if route_mode == 'alias' %}selected{% endif %}>Alias routes (centroids)</option>
       <option value="station" {% if route_mode == 'station' %}selected{% endif %}>Actual station routes</option>
+      <option value="alias" {% if route_mode == 'alias' %}selected{% endif %}>Alias routes (centroids)</option>
     </select>
     {{ endpoint_picker.endpoint_picker("map-endpoint-key", endpoint_options, "All locations — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
     <label class="visually-hidden" for="map-endpoint">Endpoint</label>
@@ -50,7 +50,11 @@
     <button type="submit">Filter map</button>
     <a class="hint" href="{{ url_for('map_page') }}">Clear</a>
   </form>
-  <p class="hint">Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Actual station routes aggregate by raw station pairs and draw lines between station coordinates. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.</p>
+  <p class="hint">Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.</p>
+
+  <div class="map-toolbar row">
+    <button type="button" id="map-fullscreen" aria-pressed="false">Full screen</button>
+  </div>
 
   <div id="map" class="map-canvas"
        data-route-mode="{{ route_mode }}"

@@ -617,9 +617,9 @@ def map_page():
         else:
             backend_status = PHOTON_MANAGER.stop()
 
-        route_mode = request.args.get("route_mode", "alias")
+        route_mode = request.args.get("route_mode", "station")
         if route_mode not in {"alias", "station"}:
-            route_mode = "alias"
+            route_mode = "station"
 
         endpoint_key = request.args.get("endpoint_key")
         alias_id = request.args.get("alias_id", type=int)
@@ -821,7 +821,7 @@ def map_data():
         rebuild_routes(conn)
         conn.commit()
 
-        route_mode = request.args.get("route_mode", "alias")
+        route_mode = request.args.get("route_mode", "station")
         if route_mode not in {"alias", "station"}:
             return jsonify({"error": "route_mode must be 'alias' or 'station'."}), 400
 

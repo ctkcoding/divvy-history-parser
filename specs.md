@@ -17,7 +17,8 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - address-style raw strings not covered by City station data resolve through a local self-hosted Photon geocoder (no external requests)
   - locations that cannot be resolved are listed as unlocated and can be corrected with a manual latitude/longitude override
   - alias stations, unmapped stations, route endpoints, and ride-level start/end markers are shown; endpoint filters use actual ride direction and show direction-specific counts
-  - route grouping can switch between alias endpoints (centroid lines) and actual raw station endpoints (station-coordinate lines); endpoint filters follow the selected grouping, and ride markers always show actual start/end stations
+  - route grouping can switch between alias endpoints (centroid lines) and actual raw station endpoints (station-coordinate lines); actual station routes are the default view, endpoint filters follow the selected grouping, and ride markers always show actual start/end stations
+  - a Full screen control expands the map canvas to fill the screen
   - clicking an unmapped station name on the Aliases tab opens focused local map context framed to include at least a 1-mile radius around that station
   - clicking an alias name shows all member stations plus the alias centroid and frames at least a 1/2-mile radius around the centroid; when the farthest station is more than 1/2 mile from the centroid, the viewport adds an extra 1/4-mile radius past that outlier station while every member remains visible
   - focus radii define viewport framing only; no literal circle outline is drawn on the map
