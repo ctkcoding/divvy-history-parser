@@ -360,6 +360,24 @@ docker build -f Containerfile -t divvy-history-parser .
 docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_data:/photon_data" divvy-history-parser
 ```
 
+### Phase 15 — Completed: raw ride-data tab
+- Add a **Rides** tab (`/rides`) to `base.html` that shows raw fields parsed from the uploaded HTML.
+- Split the page into two sections with counts at each heading:
+  - Normalized rides: raw date, start/end station text plus alias badges, raw start/end times, duration raw + parsed minutes, price raw + parsed total, bike ID/type, status badges (`complete`, plus `cleaned`), and source upload filename.
+  - Non-normalized cards: pending and discarded quarantine records only, with status badges, reason text, parsed preview fields, and source upload filename. Cleaned issue records become rides and appear in the normalized section with a `cleaned` badge.
+- Add an upload dropdown (`import_id`) that filters both sections, defaulting to all imports; invalid upload IDs fall back to all imports.
+- Sort normalized rides newest ride date first using `parse_ride_start_datetime`, falling back to insertion order for unparseable dates; quarantine records sort newest-first.
+- Paginate each section independently at 200 rows (`page` for rides, `issue_page` for quarantined cards). Extend `_pagination.html` with `label`, `import_id`, and `page_param` options so links preserve the upload filter and label the section correctly.
+- Add `db.import_options`, `db.rides_table` (alias joins and upload filter), and `db.ride_issues` (pending/discarded only and upload filter).
+- Tests cover alias labels, upload filtering, counts/status badges, cleaned issue behavior, empty sections, and independent pagination.
+
+**Verification**:
+```bash
+parser/venv/bin/python -m pytest tests
+parser/venv/bin/python app/server.py   # open /rides
+```
+Upload the current capture, confirm raw fields/counts, filter by upload, assign aliases and confirm raw station text plus alias badges, and confirm pagination for both sections.
+
 ## Build and run commands
 
 - Install dependencies (venv pip script is broken):
@@ -418,6 +436,7 @@ docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_da
 
 - Extension remains the existing full-HTML ripper; Load All Rides/Ride Details expand cards before Rip Page, and the app handles all parsing/normalization. It works in Firefox 121+ and Chrome 121+.
 - Upload an extension HTML file through the web UI.
+- The Rides tab shows raw parsed fields in two sections with counts and status badges: normalized rides (raw stations plus alias badges) and pending/discarded quarantine cards, filterable by upload and paginated independently at 200 rows.
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.

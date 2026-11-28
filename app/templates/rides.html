@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% import "_pagination.html" as pagination %}
+{% block title %}Rides{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>Raw ride data</h2>
+  <p class="hint">Fields are shown exactly as parsed from the uploaded HTML. Station names show the raw text plus an alias badge when that station is mapped.</p>
+
+  <form class="row" action="{{ url_for('rides_page') }}" method="get">
+    <label class="visually-hidden" for="rides-import">Uploaded HTML file</label>
+    <select id="rides-import" name="import_id">
+      <option value="" {% if not selected_import_id %}selected{% endif %}>All imports</option>
+      {% for option in import_options %}
+      <option value="{{ option.id }}" {% if option.id == selected_import_id %}selected{% endif %}>
+        {{ option.filename }} — {{ option.imported_at }} ({{ option.complete_count }} complete, {{ option.error_count }} error, {{ option.collapsed_count }} collapsed, {{ option.duplicate_count }} duplicate)
+      </option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a class="hint" href="{{ url_for('rides_page') }}">Clear</a>
+  </form>
+
+  <p class="hint">Showing: {{ selected_import_filename or "all imports" }}</p>
+</section>
+
+<section class="card">
+  <h2>Normalized rides</h2>
+  <p><span class="badge ok">{{ rides_page_info.total }} rides</span></p>
+  <p class="hint">Newest ride date first. Rows with unparseable dates fall back to import order.</p>
+
+  {% if rides %}
+  <table>
+    <tr>
+      <th>Date</th><th>Start station</th><th>Start time</th>
+      <th>End station</th><th>End time</th><th>Duration</th>
+      <th>Price</th><th>Bike</th><th>Status</th><th>Source</th>
+    </tr>
+    {% for ride in rides %}
+    <tr>
+      <td>{{ ride.date_raw }}</td>
+      <td>
+        {{ ride.start_station_raw or '' }}
+        {% if ride.start_alias_name %}<span class="badge">{{ ride.start_alias_name }}</span>{% endif %}
+      </td>
+      <td>{{ ride.start_time_raw or '' }}</td>
+      <td>
+        {{ ride.end_station_raw or '' }}
+        {% if ride.end_alias_name %}<span class="badge">{{ ride.end_alias_name }}</span>{% endif %}
+      </td>
+      <td>{{ ride.end_time_raw or '' }}</td>
+      <td>
+        {{ ride.duration_raw or '' }}
+        {% if ride.duration_minutes is not none %}<span class="badge">{{ ride.duration_minutes|round(1) }} min</span>{% endif %}
+      </td>
+      <td>
+        {{ ride.price_total_raw or '' }}
+        {% if ride.price_total is not none %}<span class="badge">${{ ride.price_total }}</span>{% endif %}
+      </td>
+      <td>{{ ride.bike_id or '' }}{% if ride.bike_type %} / {{ ride.bike_type }}{% endif %}</td>
+      <td>
+        {% if ride.cleaned %}<span class="badge ok">cleaned</span>{% endif %}
+        <span class="badge {% if ride.details_status == 'complete' %}ok{% else %}warn{% endif %}">{{ ride.details_status }}</span>
+      </td>
+      <td>{{ ride.filename }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {{ pagination.pagination('rides_page', rides_page_info, import_id=selected_import_id, label='rides') }}
+  {% else %}
+  <p class="hint">No normalized rides match the current filter.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Non-normalized cards</h2>
+  <p><span class="badge warn">{{ issues_page_info.total }} quarantined cards</span></p>
+  <p class="hint">Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge.</p>
+
+  {% if issues %}
+  <table>
+    <tr>
+      <th>Date</th><th>Start station</th><th>Start time</th>
+      <th>End station</th><th>End time</th><th>Duration</th>
+      <th>Price</th><th>Bike</th><th>Status</th><th>Reason</th><th>Source</th>
+    </tr>
+    {% for issue in issues %}
+    <tr>
+      <td>{{ issue.preview.date_raw or '' }}</td>
+      <td>{{ issue.preview.start_station_raw or '' }}</td>
+      <td>{{ issue.preview.start_time_raw or '' }}</td>
+      <td>{{ issue.preview.end_station_raw or '' }}</td>
+      <td>{{ issue.preview.end_time_raw or '' }}</td>
+      <td>
+        {{ issue.preview.duration_raw or '' }}
+        {% if issue.preview.get('duration_minutes') is not none %}<span class="badge">{{ issue.preview.duration_minutes|round(1) }} min</span>{% endif %}
+      </td>
+      <td>
+        {{ issue.preview.price_total_raw or '' }}
+        {% if issue.preview.get('price_total') is not none %}<span class="badge">${{ issue.preview.price_total }}</span>{% endif %}
+      </td>
+      <td>{{ issue.preview.bike_id or '' }}{% if issue.preview.bike_type %} / {{ issue.preview.bike_type }}{% endif %}</td>
+      <td><span class="badge {% if issue.status == 'pending' %}warn{% endif %}">{{ issue.status }}</span></td>
+      <td>{{ issue.error_reason }}</td>
+      <td>{{ issue.filename }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {{ pagination.pagination('rides_page', issues_page_info, import_id=selected_import_id, label='quarantined cards', page_param='issue_page') }}
+  {% else %}
+  <p class="hint">No pending or discarded quarantine records match the current filter.</p>
+  {% endif %}
+</section>
+{% endblock %}

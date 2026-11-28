@@ -1,3 +1,5 @@
+import json
+
 from app import db
 from app.db import connect, init_db
 
@@ -50,6 +52,129 @@ def test_app_settings_get_and_set(memory_db):
 
     init_db(memory_db)
     assert db.get_setting(memory_db, "map_enabled", "0") == "0"
+
+
+def test_rides_table_joins_aliases_and_filters_import(memory_db):
+    import_a = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash, complete_count) VALUES ('a.html', 'hash-a', 1)"
+    ).lastrowid
+    import_b = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash, complete_count) VALUES ('b.html', 'hash-b', 1)"
+    ).lastrowid
+
+    home_id = memory_db.execute(
+        "INSERT INTO station_aliases (name) VALUES ('home')"
+    ).lastrowid
+    work_id = memory_db.execute(
+        "INSERT INTO station_aliases (name) VALUES ('work')"
+    ).lastrowid
+    memory_db.execute(
+        "INSERT INTO alias_stations (alias_id, station_raw) VALUES (?, ?), (?, ?)",
+        (
+            home_id,
+            "Example Ave & Sample St",
+            work_id,
+            "Test Rd & Demo Blvd",
+        ),
+    )
+
+    memory_db.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, end_time_raw, duration_raw, duration_minutes,
+            price_total_raw, price_total, bike_id, bike_type,
+            details_status, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'complete', ?)
+        """,
+        (
+            import_a,
+            "May 13, 2024",
+            "Example Ave & Sample St",
+            "Started at 10:09 AM",
+            "Test Rd & Demo Blvd",
+            "Ended at 10:13 AM",
+            "5 min",
+            5.0,
+            "$0.00",
+            0.0,
+            "T1005",
+            "classic_v2",
+            "db-a-1",
+        ),
+    )
+    memory_db.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, end_time_raw, details_status, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, ?, 'complete', ?)
+        """,
+        (
+            import_b,
+            "May 2, 2024",
+            "Test Rd & Demo Blvd",
+            "Started at 10:00 AM",
+            "Example Ave & Sample St",
+            "Ended at 10:04 AM",
+            "db-b-1",
+        ),
+    )
+    memory_db.commit()
+
+    rows = db.rides_table(memory_db)
+    assert len(rows) == 2
+    assert rows[0]["filename"] == "b.html"
+    assert rows[0]["start_alias_name"] == "work"
+    assert rows[0]["end_alias_name"] == "home"
+
+    filtered = db.rides_table(memory_db, import_a)
+    assert len(filtered) == 1
+    assert filtered[0]["filename"] == "a.html"
+    assert filtered[0]["start_alias_name"] == "home"
+    assert filtered[0]["end_alias_name"] == "work"
+    assert filtered[0]["duration_minutes"] == 5.0
+    assert filtered[0]["price_total"] == 0.0
+
+    options = db.import_options(memory_db)
+    assert [option["filename"] for option in options] == ["b.html", "a.html"]
+
+
+def test_ride_issues_shows_pending_and_discarded_only(memory_db):
+    import_id = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash) VALUES ('issues.html', 'hash-issues')"
+    ).lastrowid
+    preview = json.dumps(
+        {
+            "date_raw": "March 5, 2024",
+            "start_station_raw": None,
+            "start_time_raw": "Started at 10:44 AM",
+            "duration_raw": "11 min",
+            "duration_minutes": 11.0,
+            "price_total_raw": "$0.00",
+            "price_total": 0.0,
+            "bike_id": "605-6337",
+            "bike_type": "classic_v2",
+        },
+        sort_keys=True,
+    )
+    memory_db.execute(
+        """
+        INSERT INTO import_issues (import_id, raw_html, parsed_preview, error_reason, status)
+        VALUES (?, 'raw', ?, 'Something went wrong', 'pending'),
+               (?, 'raw', ?, 'Duplicate ride already exists', 'discarded'),
+               (?, 'raw', ?, 'Ride details collapsed', 'cleaned')
+        """,
+        (import_id, preview, import_id, preview, import_id, preview),
+    )
+    memory_db.commit()
+
+    rows = db.ride_issues(memory_db)
+    assert {row["status"] for row in rows} == {"pending", "discarded"}
+    assert rows[0]["filename"] == "issues.html"
+
+    filtered = db.ride_issues(memory_db, import_id)
+    assert len(filtered) == 2
 
 
 def test_init_db_migrates_legacy_routes_and_preserves_decisions():

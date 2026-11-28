@@ -4,6 +4,7 @@ This repo should cover two main parts. one is simple and the other has a few lin
 2. a server side app that runs in a docker or podman container and serves a web ui to let me:
 - upload the file output by the extension
 - use uploaded data to clean up the ride history data and normalize it into a db file
+- show a raw ride-data tab with normalized rides and quarantined cards as pulled from the uploaded HTML, filterable by upload, with counts/status badges and pagination
 - allow me to set custom names for different start and stop locations (ie home, work, beach, etc)
 - custom names should be able to have multiple stations per name since multiple stations can all be near one real-world landmark
 - auto collect routes in a list by shared start and/or end point using custom names or unmapped raw locations by frequency

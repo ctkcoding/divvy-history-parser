@@ -294,3 +294,58 @@ def import_issues(conn: sqlite3.Connection, status: str | None = None) -> list[s
         params = (status,)
     query += " ORDER BY i.created_at DESC, i.id DESC"
     return conn.execute(query, params).fetchall()
+
+
+def import_options(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """All uploads newest-first for the raw rides import filter."""
+    return conn.execute(
+        """
+        SELECT id, filename, imported_at, complete_count, error_count,
+               collapsed_count, duplicate_count
+        FROM imports
+        ORDER BY imported_at DESC, id DESC
+        """
+    ).fetchall()
+
+
+def rides_table(conn: sqlite3.Connection, import_id: int | None = None) -> list[sqlite3.Row]:
+    """Raw normalized ride rows with alias labels and source upload filename."""
+    query = """
+        SELECT r.id, r.date_raw, r.start_station_raw,
+               sa.name AS start_alias_name,
+               r.start_time_raw, r.end_station_raw,
+               ea.name AS end_alias_name,
+               r.end_time_raw, r.duration_raw, r.duration_minutes,
+               r.price_summary_raw, r.price_total_raw, r.price_total,
+               r.bike_id, r.bike_type, r.details_status, r.cleaned,
+               im.filename
+        FROM rides r
+        JOIN imports im ON im.id = r.import_id
+        LEFT JOIN alias_stations ast ON ast.station_raw = r.start_station_raw
+        LEFT JOIN station_aliases sa ON sa.id = ast.alias_id
+        LEFT JOIN alias_stations aet ON aet.station_raw = r.end_station_raw
+        LEFT JOIN station_aliases ea ON ea.id = aet.alias_id
+    """
+    params: tuple = ()
+    if import_id is not None:
+        query += " WHERE r.import_id = ?"
+        params = (import_id,)
+    query += " ORDER BY r.id DESC"
+    return conn.execute(query, params).fetchall()
+
+
+def ride_issues(conn: sqlite3.Connection, import_id: int | None = None) -> list[sqlite3.Row]:
+    """Non-normalized quarantine records (pending or discarded) for raw rides."""
+    query = """
+        SELECT i.id, i.import_id, i.parsed_preview, i.error_reason,
+               i.status, i.cleaned_ride_id, i.created_at, im.filename
+        FROM import_issues i
+        JOIN imports im ON im.id = i.import_id
+        WHERE i.status IN ('pending', 'discarded')
+    """
+    params: tuple = ()
+    if import_id is not None:
+        query += " AND i.import_id = ?"
+        params = (import_id,)
+    query += " ORDER BY i.created_at DESC, i.id DESC"
+    return conn.execute(query, params).fetchall()

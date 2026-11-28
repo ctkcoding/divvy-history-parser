@@ -34,6 +34,7 @@ parser/venv/bin/python app/server.py
 The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the latest extension capture (`data/2026/Ride history _ Divvy-1735000000000.html` when present) through the web UI. The pages are:
 
 - **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
+- **Rides** — raw parsed ride data in two sections: normalized rides (raw station names plus alias badges, status/cleaned badges) and pending/discarded quarantine cards with status badges and counts. An upload dropdown filters both sections, and each section paginates at 200 rows independently.
 - **Aliases** — create/edit custom names and map multiple raw stations to one alias; each station belongs to exactly one alias.
 - **Routes** — unordered location pairs (aliases or unmapped stations) sorted by all-time frequency, with endpoint filters for either endpoint type, direction-specific ride counts, first/last seen derived from ride start times in Chicago local time, and pagination at 200 routes per page. The endpoint dropdown combines aliases and unmapped stations, ranked by trip count and showing trip/route counts.
 - **Review** — strike routes with reasons (undoable); unmapped-involved routes are included, and historical frequency remains visible. Paginated at 200 routes per page.

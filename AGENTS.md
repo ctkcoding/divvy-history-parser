@@ -33,6 +33,7 @@
 
 ## App architecture and behavior
 - Uploads are capped at 20 MB with basic HTML validation; same-HTML re-imports are rejected/no-op.
+- The Rides tab (`/rides`) shows raw parsed fields in two sections: normalized rides (raw station names plus alias badges, status/cleaned badges) and pending/discarded quarantine cards with status badges and counts. An upload dropdown filters both sections; each section paginates at 200 rows independently (`page`/`issue_page`), and normalized rides sort newest ride date first.
 - Complete rides are normalized into SQLite; error, collapsed, missing-start/end, and duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - Issues can be cleaned into a ride with a `cleaned` flag or discarded while retaining the issue record. Duplicate issues cannot be cleaned.
 - Aliases support multiple stations per name; `alias_stations.station_raw` is unique so each station belongs to exactly one alias.

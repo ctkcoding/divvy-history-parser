@@ -1,4 +1,5 @@
 import io
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -616,6 +617,121 @@ def test_unassign_confirmation_migrates_strike(server_client):
     conn.close()
     assert migrated["struck"] == 1
     assert migrated["reason"] == "walk instead"
+
+
+def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
+    upload(server_client, "routes.html")
+    upload(server_client, "error.html")
+    server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
+    server_client.post("/aliases/create", data={"name": "work"}, follow_redirects=True)
+
+    conn = db.connect(server.DB_PATH)
+    home_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'home'").fetchone()[0]
+    work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
+    conn.close()
+
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        follow_redirects=True,
+    )
+    server_client.post(
+        "/aliases/assign",
+        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        follow_redirects=True,
+    )
+
+    response = server_client.get("/rides")
+    assert response.status_code == 200
+    assert b'href="/rides"' in response.data
+    assert b"Normalized rides" in response.data
+    assert b"Non-normalized cards" in response.data
+    assert b'<span class="badge ok">3 rides</span>' in response.data
+    assert b'<span class="badge warn">1 quarantined cards</span>' in response.data
+    assert b"Example Ave &amp; Sample St" in response.data
+    assert b"Test Rd &amp; Demo Blvd" in response.data
+    assert b'<span class="badge">home</span>' in response.data
+    assert b'<span class="badge">work</span>' in response.data
+    assert b"Something went wrong" in response.data
+    assert b">pending</span>" in response.data
+    assert b"routes.html" in response.data
+    assert b"error.html" in response.data
+    assert b"Showing: all imports" in response.data
+
+    conn = db.connect(server.DB_PATH)
+    error_import_id = conn.execute(
+        "SELECT id FROM imports WHERE filename = 'error.html'"
+    ).fetchone()[0]
+    conn.close()
+
+    filtered_response = server_client.get("/rides?import_id=%d" % error_import_id)
+    assert filtered_response.status_code == 200
+    assert b'<span class="badge ok">0 rides</span>' in filtered_response.data
+    assert b'<span class="badge warn">1 quarantined cards</span>' in filtered_response.data
+    assert b"Showing: error.html" in filtered_response.data
+    assert b"Example Ave &amp; Sample St" not in filtered_response.data
+
+
+def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
+    upload(server_client, "error.html")
+    conn = db.connect(server.DB_PATH)
+    issue_id = conn.execute(
+        "SELECT id FROM import_issues WHERE status = 'pending'"
+    ).fetchone()[0]
+    conn.close()
+
+    server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
+    response = server_client.get("/rides")
+    assert b'<span class="badge ok">1 rides</span>' in response.data
+    assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
+    assert b">cleaned</span>" in response.data
+    assert b">error</span>" in response.data
+    assert b"No pending or discarded quarantine records" in response.data
+
+
+def test_rides_page_empty_sections(server_client):
+    response = server_client.get("/rides")
+    assert response.status_code == 200
+    assert b'<span class="badge ok">0 rides</span>' in response.data
+    assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
+    assert b"No normalized rides match the current filter." in response.data
+    assert b"No pending or discarded quarantine records match the current filter." in response.data
+
+
+def test_rides_page_paginates_each_section_independently(server_client):
+    upload(server_client, "routes.html")
+    conn = db.connect(server.DB_PATH)
+    import_id = conn.execute("SELECT id FROM imports ORDER BY id DESC LIMIT 1").fetchone()[0]
+    preview = json.dumps({"date_raw": "March 5, 2024"}, sort_keys=True)
+    for index in range(202):
+        conn.execute(
+            """
+            INSERT INTO rides (
+                import_id, date_raw, start_station_raw, start_time_raw,
+                end_station_raw, end_time_raw, details_status, dedup_key
+            ) VALUES (?, 'May 13, 2024', 'Example Ave & Sample St',
+                      'Started at 10:09 AM', 'Test Rd & Demo Blvd',
+                      'Ended at 10:13 AM', 'complete', ?)
+            """,
+            (import_id, f"rides-page-synthetic-{index}"),
+        )
+    for index in range(205):
+        conn.execute(
+            """
+            INSERT INTO import_issues (import_id, raw_html, parsed_preview, error_reason, status)
+            VALUES (?, 'raw', ?, 'Synthetic quarantine', 'pending')
+            """,
+            (import_id, preview),
+        )
+    conn.commit()
+    conn.close()
+
+    response = server_client.get("/rides?page=2&issue_page=2")
+    assert response.status_code == 200
+    assert "Showing 201–205 of 205 rides".encode("utf-8") in response.data
+    assert "Showing 201–205 of 205 quarantined cards".encode("utf-8") in response.data
+    assert b"page 2 of 2" in response.data
+    assert b"issue_page=1" in response.data
 
 
 def test_pagination_clamps_and_slices():

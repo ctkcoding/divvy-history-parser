@@ -37,6 +37,7 @@ from app.routes import (
     enrich_route_period_stats,
     get_routes,
     parse_endpoint_key,
+    parse_ride_start_datetime,
     rebuild_routes,
     route_period_stats,
     set_strike,
@@ -141,6 +142,64 @@ def upload_page():
         flash(result["message"], "error" if result["status"] == "duplicate_import" else "message")
         return redirect(url_for("index"))
     return redirect(url_for("index"))
+
+
+@app.route("/rides")
+def rides_page():
+    conn = db_conn()
+    try:
+        import_id = request.args.get("import_id", type=int)
+        if import_id is not None:
+            exists = conn.execute("SELECT 1 FROM imports WHERE id = ?", (import_id,)).fetchone()
+            if exists is None:
+                import_id = None
+
+        rides = db.rides_table(conn, import_id)
+        rides.sort(
+            key=lambda row: (
+                parse_ride_start_datetime(row["date_raw"], row["start_time_raw"]) or datetime.min,
+                row["id"],
+            ),
+            reverse=True,
+        )
+
+        issue_rows = db.ride_issues(conn, import_id)
+        issues = []
+        for row in issue_rows:
+            preview = json.loads(row["parsed_preview"])
+            issues.append(
+                {
+                    "id": row["id"],
+                    "filename": row["filename"],
+                    "error_reason": row["error_reason"],
+                    "status": row["status"],
+                    "cleaned_ride_id": row["cleaned_ride_id"],
+                    "preview": preview,
+                }
+            )
+
+        options = db.import_options(conn)
+        selected_filename = None
+        for option in options:
+            if option["id"] == import_id:
+                selected_filename = option["filename"]
+                break
+
+        sliced_rides, rides_page_info = paginate(rides, request.args.get("page", type=int))
+        sliced_issues, issues_page_info = paginate(issues, request.args.get("issue_page", type=int))
+
+        return render_template(
+            "rides.html",
+            rides=sliced_rides,
+            issues=sliced_issues,
+            import_options=options,
+            selected_import_id=import_id,
+            selected_import_filename=selected_filename,
+            rides_page_info=rides_page_info,
+            issues_page_info=issues_page_info,
+        )
+    finally:
+        conn.close()
 
 
 @app.route("/aliases")
