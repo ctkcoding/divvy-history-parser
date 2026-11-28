@@ -109,6 +109,87 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"No active routes yet." not in cost_response.data
 
 
+def test_cost_page_shows_two_tiers_settings_and_totals(server_client):
+    response = server_client.get("/cost")
+    assert response.status_code == 200
+    assert b"Non-member single ride" in response.data
+    assert b"Annual member" in response.data
+    assert b"Day Pass" not in response.data
+    assert b"D4E" not in response.data
+    assert b"All non-struck rides (all-time)" in response.data
+    assert b"Rides on/after January 1, 2024" in response.data
+    assert b"Annual totals" in response.data
+    assert b"Upfront membership fee" in response.data
+    assert b"Ride fees (including unlock fees)" in response.data
+    assert b"Chicago transaction tax" in response.data
+
+
+def test_cost_settings_post_validates_and_persists(server_client):
+    response = server_client.post(
+        "/cost",
+        data={
+            "cost_membership_tier": "annual_member",
+            "cost_membership_fee": "99",
+            "cost_include_membership_fee": "1",
+            "cost_bike_assumption": "custom",
+            "cost_custom_ebike_percent": "50",
+            "cost_duration_mode": "fixed_minutes",
+            "cost_fixed_minutes": "15",
+            "cost_parking_share": "18.75",
+            "cost_parking_waiver": "0",
+            "cost_tax_rate": "15",
+            "cost_projection_basis": "after_pivot",
+            "cost_projection_multiplier": "2",
+            "annual_classic_free_minutes": "60",
+            "page": "1",
+        },
+        follow_redirects=True,
+    )
+    assert b"Cost settings saved." in response.data
+    assert b"99.00" in response.data
+    assert b"Annual member" in response.data
+
+    conn = db.connect(server.DB_PATH)
+    tier = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'cost_membership_tier'"
+    ).fetchone()[0]
+    basis = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'cost_projection_basis'"
+    ).fetchone()[0]
+    conn.close()
+    assert tier == "annual_member"
+    assert basis == "after_pivot"
+
+    invalid = server_client.post(
+        "/cost",
+        data={
+            "cost_membership_tier": "annual_member",
+            "cost_membership_fee": "143.90",
+            "cost_include_membership_fee": "1",
+            "cost_bike_assumption": "historical",
+            "cost_custom_ebike_percent": "6.8",
+            "cost_duration_mode": "historical_average",
+            "cost_fixed_minutes": "20",
+            "cost_parking_share": "18.75",
+            "cost_parking_waiver": "0",
+            "cost_tax_rate": "150",
+            "cost_projection_basis": "after_pivot",
+            "cost_projection_multiplier": "1",
+            "annual_classic_free_minutes": "60",
+            "page": "1",
+        },
+        follow_redirects=True,
+    )
+    assert b"Tax rate must be at most 100." in invalid.data
+
+    conn = db.connect(server.DB_PATH)
+    tax_rate = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'cost_tax_rate'"
+    ).fetchone()[0]
+    conn.close()
+    assert tax_rate == "15.00"
+
+
 def test_alias_reassign_and_unassign_via_server(server_client):
     upload(server_client, "routes.html")
     server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)

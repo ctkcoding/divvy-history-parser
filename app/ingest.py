@@ -65,9 +65,9 @@ def _insert_ride(conn: sqlite3.Connection, import_id: int, record: dict[str, Any
         INSERT INTO rides (
             import_id, date_raw, start_station_raw, start_time_raw, end_station_raw,
             end_time_raw, duration_raw, duration_minutes, price_summary_raw,
-            price_total_raw, price_total, bike_id, bike_type, details_status,
-            cleaned, dedup_key
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            price_total_raw, price_total, price_items, has_parking_fee,
+            bike_id, bike_type, details_status, cleaned, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             import_id,
@@ -81,6 +81,8 @@ def _insert_ride(conn: sqlite3.Connection, import_id: int, record: dict[str, Any
             record.get("price_summary_raw"),
             record.get("price_total_raw"),
             record.get("price_total"),
+            json.dumps(record.get("price_items") or []),
+            1 if record.get("has_parking_fee") else 0,
             record.get("bike_id"),
             record.get("bike_type"),
             record["details_status"],

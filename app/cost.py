@@ -1,17 +1,518 @@
-"""Annual cost placeholder: stub only, no rate inputs or formulas."""
+"""Annual future-ride cost model applied to active (non-struck) routes."""
 
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
 
-from app.routes import get_active_routes
+from app import db
+from app import pricing
+from app.routes import (
+    PIVOT_LABEL,
+    _alias_station_map,
+    _endpoint_key_for_station,
+    canonical_endpoint_pair,
+    enrich_route_period_stats,
+    get_active_routes,
+    parse_ride_start_datetime,
+    route_period_stats,
+)
 
-COST_MESSAGE = "Under construction"
+COST_SETTING_KEYS = (
+    "cost_membership_tier",
+    "cost_membership_fee",
+    "cost_include_membership_fee",
+    "cost_bike_assumption",
+    "cost_custom_ebike_percent",
+    "cost_duration_mode",
+    "cost_fixed_minutes",
+    "cost_parking_share",
+    "cost_parking_waiver",
+    "cost_tax_rate",
+    "cost_projection_basis",
+    "cost_projection_multiplier",
+    "annual_classic_free_minutes",
+)
+
+COST_SETTINGS_DEFAULTS = {
+    "cost_membership_tier": "non_member",
+    "cost_membership_fee": "143.90",
+    "cost_include_membership_fee": "1",
+    "cost_bike_assumption": "historical",
+    "cost_custom_ebike_percent": "6.8",
+    "cost_duration_mode": "historical_average",
+    "cost_fixed_minutes": "20",
+    "cost_parking_share": "18.75",
+    "cost_parking_waiver": "0",
+    "cost_tax_rate": "15",
+    "cost_projection_basis": "all_time",
+    "cost_projection_multiplier": "1.0",
+    "annual_classic_free_minutes": "60",
+}
+
+TIER_OPTIONS = [
+    {"value": "non_member", "label": pricing.TIER_LABELS["non_member"]},
+    {"value": "annual_member", "label": pricing.TIER_LABELS["annual_member"]},
+]
+
+BIKE_ASSUMPTION_OPTIONS = [
+    {"value": "historical", "label": "Historical route bike mix"},
+    {"value": "all_classic", "label": "All classic"},
+    {"value": "all_ebike", "label": "All e-bike"},
+    {"value": "custom", "label": "Custom e-bike percentage"},
+]
+
+DURATION_MODE_OPTIONS = [
+    {"value": "historical_average", "label": "Historical average duration"},
+    {"value": "fixed_minutes", "label": "Fixed minutes"},
+    {"value": "per_vehicle_average", "label": "Per-vehicle historical average"},
+]
+
+PROJECTION_BASIS_OPTIONS = [
+    {"value": "all_time", "label": "All non-struck rides (all-time)"},
+    {"value": "after_pivot", "label": f"Rides on/after {PIVOT_LABEL}"},
+]
+
+
+def _parse_number(
+    values: dict[str, str | None],
+    key: str,
+    label: str,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float:
+    raw = (values.get(key) or COST_SETTINGS_DEFAULTS[key]).strip()
+    try:
+        number = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be numeric.") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{label} must be numeric.")
+    if minimum is not None and number < minimum:
+        raise ValueError(f"{label} must be at least {minimum:g}.")
+    if maximum is not None and number > maximum:
+        raise ValueError(f"{label} must be at most {maximum:g}.")
+    return number
+
+
+def validate_cost_settings(values: dict[str, str | None]) -> dict[str, str]:
+    """Validate posted cost settings and return canonical persisted strings."""
+    tier = values.get("cost_membership_tier") or COST_SETTINGS_DEFAULTS["cost_membership_tier"]
+    if tier not in pricing.TIERS:
+        raise ValueError("Choose either the non-member single ride or annual member tier.")
+
+    bike_assumption = (
+        values.get("cost_bike_assumption")
+        or COST_SETTINGS_DEFAULTS["cost_bike_assumption"]
+    )
+    if bike_assumption not in {"historical", "all_classic", "all_ebike", "custom"}:
+        raise ValueError("Unknown bike assumption.")
+
+    duration_mode = (
+        values.get("cost_duration_mode")
+        or COST_SETTINGS_DEFAULTS["cost_duration_mode"]
+    )
+    if duration_mode not in {"historical_average", "fixed_minutes", "per_vehicle_average"}:
+        raise ValueError("Unknown duration mode.")
+
+    projection_basis = (
+        values.get("cost_projection_basis")
+        or COST_SETTINGS_DEFAULTS["cost_projection_basis"]
+    )
+    if projection_basis not in {"all_time", "after_pivot"}:
+        raise ValueError("Unknown projection basis.")
+
+    membership_fee = _parse_number(
+        values, "cost_membership_fee", "Membership fee", minimum=0
+    )
+    custom_percent = _parse_number(
+        values,
+        "cost_custom_ebike_percent",
+        "Custom e-bike percentage",
+        minimum=0,
+        maximum=100,
+    )
+    fixed_minutes = _parse_number(
+        values, "cost_fixed_minutes", "Fixed duration minutes", minimum=0
+    )
+    parking_share = _parse_number(
+        values,
+        "cost_parking_share",
+        "Parking share",
+        minimum=0,
+        maximum=100,
+    )
+    tax_rate = _parse_number(
+        values, "cost_tax_rate", "Tax rate", minimum=0, maximum=100
+    )
+    multiplier = _parse_number(
+        values, "cost_projection_multiplier", "Projection multiplier", minimum=0
+    )
+    classic_free_minutes = _parse_number(
+        values,
+        "annual_classic_free_minutes",
+        "Annual classic free minutes",
+        minimum=0,
+    )
+
+    include_fee = (values.get("cost_include_membership_fee") or "0").strip()
+    if include_fee not in {"0", "1"}:
+        raise ValueError("Include membership fee must be yes or no.")
+    parking_waiver = (values.get("cost_parking_waiver") or "0").strip()
+    if parking_waiver not in {"0", "1"}:
+        raise ValueError("Parking waiver must be yes or no.")
+
+    return {
+        "cost_membership_tier": tier,
+        "cost_membership_fee": f"{membership_fee:.2f}",
+        "cost_include_membership_fee": include_fee,
+        "cost_bike_assumption": bike_assumption,
+        "cost_custom_ebike_percent": f"{custom_percent:.2f}",
+        "cost_duration_mode": duration_mode,
+        "cost_fixed_minutes": f"{fixed_minutes:.2f}",
+        "cost_parking_share": f"{parking_share:.2f}",
+        "cost_parking_waiver": parking_waiver,
+        "cost_tax_rate": f"{tax_rate:.2f}",
+        "cost_projection_basis": projection_basis,
+        "cost_projection_multiplier": f"{multiplier:.2f}",
+        "annual_classic_free_minutes": f"{classic_free_minutes:.2f}",
+    }
+
+
+def save_cost_settings(conn: sqlite3.Connection, values: dict[str, str | None]) -> dict[str, str]:
+    """Validate and persist cost settings; raises ValueError on invalid input."""
+    validated = validate_cost_settings(values)
+    for key, value in validated.items():
+        db.set_setting(conn, key, value)
+    return validated
+
+
+def load_cost_settings(conn: sqlite3.Connection) -> dict[str, object]:
+    """Read persisted settings with defaults and typed values for rendering."""
+    raw = {
+        key: db.get_setting(conn, key, default) or default
+        for key, default in COST_SETTINGS_DEFAULTS.items()
+    }
+    try:
+        validated = validate_cost_settings(raw)
+    except ValueError:
+        validated = dict(COST_SETTINGS_DEFAULTS)
+
+    return {
+        "tier": validated["cost_membership_tier"],
+        "tier_label": pricing.TIER_LABELS[validated["cost_membership_tier"]],
+        "membership_fee": float(validated["cost_membership_fee"]),
+        "include_membership_fee": validated["cost_include_membership_fee"] == "1",
+        "bike_assumption": validated["cost_bike_assumption"],
+        "custom_ebike_percent": float(validated["cost_custom_ebike_percent"]),
+        "duration_mode": validated["cost_duration_mode"],
+        "fixed_minutes": float(validated["cost_fixed_minutes"]),
+        "parking_share": float(validated["cost_parking_share"]),
+        "parking_waiver": validated["cost_parking_waiver"] == "1",
+        "tax_rate": float(validated["cost_tax_rate"]),
+        "projection_basis": validated["cost_projection_basis"],
+        "projection_multiplier": float(validated["cost_projection_multiplier"]),
+        "annual_classic_free_minutes": float(validated["annual_classic_free_minutes"]),
+    }
+
+
+def _route_ride_stats(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, float]]:
+    """Per-route vehicle counts and duration sums from normalized rides."""
+    alias_map = _alias_station_map(conn)
+    rows = conn.execute(
+        """
+        SELECT start_station_raw, end_station_raw, bike_type, duration_minutes
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
+    ).fetchall()
+
+    stats: dict[tuple[str, str], dict[str, float]] = {}
+    for row in rows:
+        pair = canonical_endpoint_pair(
+            _endpoint_key_for_station(row["start_station_raw"], alias_map),
+            _endpoint_key_for_station(row["end_station_raw"], alias_map),
+        )
+        entry = stats.setdefault(
+            pair,
+            {
+                "classic_count": 0.0,
+                "ebike_count": 0.0,
+                "unknown_count": 0.0,
+                "duration_sum": 0.0,
+                "duration_count": 0.0,
+                "classic_duration_sum": 0.0,
+                "classic_duration_count": 0.0,
+                "ebike_duration_sum": 0.0,
+                "ebike_duration_count": 0.0,
+            },
+        )
+        vehicle = pricing.vehicle_class(row["bike_type"])
+        entry[f"{vehicle}_count"] += 1
+        duration = row["duration_minutes"]
+        if duration is not None:
+            entry["duration_sum"] += duration
+            entry["duration_count"] += 1
+            entry[f"{vehicle}_duration_sum"] += duration
+            entry[f"{vehicle}_duration_count"] += 1
+    return stats
+
+
+def _bike_mix(stats: dict[str, float]) -> dict[str, float]:
+    total = stats["classic_count"] + stats["ebike_count"] + stats["unknown_count"]
+    if total <= 0:
+        return {"classic_pct": 0.0, "ebike_pct": 0.0, "unknown_pct": 0.0}
+    return {
+        "classic_pct": round(stats["classic_count"] / total * 100, 1),
+        "ebike_pct": round(stats["ebike_count"] / total * 100, 1),
+        "unknown_pct": round(stats["unknown_count"] / total * 100, 1),
+    }
+
+
+def _archive_span_days(conn: sqlite3.Connection) -> int:
+    """Days between the earliest and latest parseable ride start timestamps."""
+    rows = conn.execute(
+        """
+        SELECT date_raw, start_time_raw
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
+    ).fetchall()
+    timestamps = [
+        seen_at
+        for seen_at in (
+            parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+            for row in rows
+        )
+        if seen_at is not None
+    ]
+    if not timestamps:
+        return 0
+    return max((max(timestamps) - min(timestamps)).days, 0)
+
+
+def _projected_rides_per_year(
+    route: dict[str, object],
+    settings: dict[str, object],
+    period_stats: dict[str, object],
+    archive_days: int,
+) -> tuple[float, str | None]:
+    """Annualized projected rides/year for the selected projection basis."""
+    multiplier = settings["projection_multiplier"]
+    if settings["projection_basis"] == "all_time":
+        if archive_days <= 0:
+            return 0.0, "No parsed ride timestamps define an archive span; projected rides/year is 0."
+        rate = route["ride_count"] / archive_days * 365
+        return round(rate * multiplier, 2), None
+
+    rate = route["after_rate_per_year"]
+    projected = round(rate * multiplier, 2)
+    note = None
+    if route["rides_after_pivot"] == 0:
+        note = f"No rides on/after {PIVOT_LABEL}; projected rides/year is 0."
+    elif period_stats["after_days"] <= 0:
+        note = "No post-pivot archive span; projected rides/year is 0."
+    return projected, note
+
+
+def _assumption_shares(
+    stats: dict[str, float], settings: dict[str, object]
+) -> tuple[float, float, str]:
+    """Vehicle shares used for modeled cost and a short basis label."""
+    assumption = settings["bike_assumption"]
+    if assumption == "all_classic":
+        return 1.0, 0.0, "all classic"
+    if assumption == "all_ebike":
+        return 0.0, 1.0, "all e-bike"
+    if assumption == "custom":
+        ebike = settings["custom_ebike_percent"] / 100.0
+        return 1.0 - ebike, ebike, f"custom {settings['custom_ebike_percent']:g}% e-bike"
+
+    total = stats["classic_count"] + stats["ebike_count"] + stats["unknown_count"]
+    if total <= 0:
+        return 0.0, 0.0, "historical (no vehicle data)"
+    return (
+        stats["classic_count"] / total,
+        stats["ebike_count"] / total,
+        "historical",
+    )
+
+
+def _modeled_route(
+    route: dict[str, object],
+    stats: dict[str, float],
+    settings: dict[str, object],
+    period_stats: dict[str, object],
+    archive_days: int,
+) -> dict[str, object]:
+    projected, projection_note = _projected_rides_per_year(
+        route, settings, period_stats, archive_days
+    )
+
+    classic_share, ebike_share, assumed_label = _assumption_shares(stats, settings)
+    unknown_share = max(1.0 - classic_share - ebike_share, 0.0)
+
+    average_duration = (
+        stats["duration_sum"] / stats["duration_count"]
+        if stats["duration_count"]
+        else None
+    )
+    classic_average_duration = (
+        stats["classic_duration_sum"] / stats["classic_duration_count"]
+        if stats["classic_duration_count"]
+        else None
+    )
+    ebike_average_duration = (
+        stats["ebike_duration_sum"] / stats["ebike_duration_count"]
+        if stats["ebike_duration_count"]
+        else None
+    )
+
+    if settings["duration_mode"] == "fixed_minutes":
+        classic_minutes = ebike_minutes = settings["fixed_minutes"]
+    elif settings["duration_mode"] == "per_vehicle_average":
+        fallback = average_duration or 0.0
+        classic_minutes = classic_average_duration if classic_average_duration is not None else fallback
+        ebike_minutes = ebike_average_duration if ebike_average_duration is not None else fallback
+    else:
+        classic_minutes = ebike_minutes = average_duration or 0.0
+
+    cost = pricing.expected_ride_cost(
+        tier=settings["tier"],
+        classic_share=classic_share,
+        ebike_share=ebike_share,
+        classic_minutes=classic_minutes,
+        ebike_minutes=ebike_minutes,
+        parking_share_percent=settings["parking_share"],
+        parking_waiver=settings["parking_waiver"],
+        tax_rate_percent=settings["tax_rate"],
+        annual_classic_free_minutes=settings["annual_classic_free_minutes"],
+    )
+
+    annual_ride_fees = projected * (cost["ride_fee"] + cost["unlock_fee"])
+    annual_parking = projected * cost["parking_fee"]
+    annual_tax = projected * cost["tax"]
+    annual_cost = annual_ride_fees + annual_parking + annual_tax
+
+    mix = _bike_mix(stats)
+    item = dict(route)
+    item.update(
+        {
+            "projected_rides_per_year": projected,
+            "projection_note": projection_note,
+            "bike_mix": mix,
+            "classic_pct": mix["classic_pct"],
+            "ebike_pct": mix["ebike_pct"],
+            "unknown_pct": mix["unknown_pct"],
+            "classic_share": classic_share,
+            "ebike_share": ebike_share,
+            "unknown_share": unknown_share,
+            "assumed_mix_label": assumed_label,
+            "duration_mode": settings["duration_mode"],
+            "average_duration": average_duration,
+            "classic_average_duration": classic_average_duration,
+            "ebike_average_duration": ebike_average_duration,
+            "modeled_per_ride_cost": cost["total"],
+            "annual_ride_fees": annual_ride_fees,
+            "annual_parking": annual_parking,
+            "annual_tax": annual_tax,
+            "annual_cost": annual_cost,
+        }
+    )
+    return item
+
+
+def observed_parking_share(conn: sqlite3.Connection) -> float | None:
+    """Derive the historical e-bike parking-use rate from captured price items."""
+    rows = conn.execute(
+        """
+        SELECT price_items, has_parking_fee
+        FROM rides
+        WHERE bike_type IN ('cosmo', 'electric_v2')
+          AND price_items IS NOT NULL
+        """
+    ).fetchall()
+    if not rows:
+        return None
+
+    parking = 0
+    for row in rows:
+        if row["has_parking_fee"]:
+            parking += 1
+            continue
+        try:
+            items = json.loads(row["price_items"])
+        except (TypeError, ValueError):
+            continue
+        for item in items:
+            label = str(item.get("label") or "").casefold()
+            amount = item.get("amount")
+            if label.startswith("parking fee") and isinstance(amount, (int, float)) and amount > 0:
+                parking += 1
+                break
+    return round(parking / len(rows) * 100, 2)
 
 
 def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
-    """Future-needs/cost view excludes struck routes but has no rate logic."""
+    """Enrich active routes with projection, bike mix, duration, and modeled cost.
+
+    Totals are computed across every active route before pagination; struck routes
+    are excluded via ``get_active_routes``.
+    """
+    settings = load_cost_settings(conn)
+    period_stats = route_period_stats(conn)
+    archive_days = _archive_span_days(conn)
+    routes = enrich_route_period_stats(get_active_routes(conn), period_stats)
+    ride_stats = _route_ride_stats(conn)
+
+    modeled_routes: list[dict[str, object]] = []
+    for route in routes:
+        pair = (route["endpoint_a_key"], route["endpoint_b_key"])
+        stats = ride_stats.get(pair) or {
+            "classic_count": 0.0,
+            "ebike_count": 0.0,
+            "unknown_count": 0.0,
+            "duration_sum": 0.0,
+            "duration_count": 0.0,
+            "classic_duration_sum": 0.0,
+            "classic_duration_count": 0.0,
+            "ebike_duration_sum": 0.0,
+            "ebike_duration_count": 0.0,
+        }
+        modeled_routes.append(
+            _modeled_route(route, stats, settings, period_stats, archive_days)
+        )
+
+    upfront_fee = (
+        settings["membership_fee"]
+        if settings["tier"] == "annual_member" and settings["include_membership_fee"]
+        else 0.0
+    )
+    totals = {
+        "upfront_fee": upfront_fee,
+        "ride_fees": sum(route["annual_ride_fees"] for route in modeled_routes),
+        "parking": sum(route["annual_parking"] for route in modeled_routes),
+        "tax": sum(route["annual_tax"] for route in modeled_routes),
+        "active_routes": len(modeled_routes),
+    }
+    totals["annual_total"] = (
+        totals["upfront_fee"]
+        + totals["ride_fees"]
+        + totals["parking"]
+        + totals["tax"]
+    )
+
     return {
-        "message": COST_MESSAGE,
-        "future_routes": get_active_routes(conn),
+        "settings": settings,
+        "tier_options": TIER_OPTIONS,
+        "bike_assumption_options": BIKE_ASSUMPTION_OPTIONS,
+        "duration_mode_options": DURATION_MODE_OPTIONS,
+        "projection_basis_options": PROJECTION_BASIS_OPTIONS,
+        "future_routes": modeled_routes,
+        "totals": totals,
+        "archive_days": archive_days,
+        "after_days": period_stats["after_days"],
+        "observed_parking_share": observed_parking_share(conn),
+        "pivot_label": PIVOT_LABEL,
     }

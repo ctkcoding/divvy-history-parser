@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS rides (
     price_summary_raw TEXT,
     price_total_raw TEXT,
     price_total REAL,
+    price_items TEXT,
+    has_parking_fee INTEGER NOT NULL DEFAULT 0,
     bike_id TEXT,
     bike_type TEXT,
     details_status TEXT NOT NULL
@@ -226,6 +228,23 @@ def migrate_routes_table(conn: sqlite3.Connection) -> bool:
     return True
 
 
+def migrate_rides_columns(conn: sqlite3.Connection) -> bool:
+    """Add pricing-breakdown columns to an existing rides table in place."""
+    columns = _table_columns(conn, "rides")
+    if not columns:
+        return False
+    changed = False
+    if "price_items" not in columns:
+        conn.execute("ALTER TABLE rides ADD COLUMN price_items TEXT")
+        changed = True
+    if "has_parking_fee" not in columns:
+        conn.execute(
+            "ALTER TABLE rides ADD COLUMN has_parking_fee INTEGER NOT NULL DEFAULT 0"
+        )
+        changed = True
+    return changed
+
+
 def connect(db_path=None) -> sqlite3.Connection:
     """Open SQLite with row access by column name and foreign keys enabled."""
     target = str(db_path) if db_path is not None else str(DEFAULT_DB_PATH)
@@ -241,10 +260,11 @@ def connect(db_path=None) -> sqlite3.Connection:
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create all tables if they do not exist and migrate legacy routes."""
+    """Create all tables if they do not exist and migrate legacy routes/columns."""
     conn.executescript(SCHEMA)
     conn.commit()
     migrate_routes_table(conn)
+    migrate_rides_columns(conn)
     conn.executescript(ROUTES_INDEXES)
     conn.commit()
 
@@ -317,6 +337,7 @@ def rides_table(conn: sqlite3.Connection, import_id: int | None = None) -> list[
                ea.name AS end_alias_name,
                r.end_time_raw, r.duration_raw, r.duration_minutes,
                r.price_summary_raw, r.price_total_raw, r.price_total,
+               r.price_items, r.has_parking_fee,
                r.bike_id, r.bike_type, r.details_status, r.cleaned,
                im.filename
         FROM rides r

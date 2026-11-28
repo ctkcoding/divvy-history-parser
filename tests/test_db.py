@@ -177,6 +177,44 @@ def test_ride_issues_shows_pending_and_discarded_only(memory_db):
     assert len(filtered) == 2
 
 
+def test_init_db_adds_pricing_columns_to_existing_rides_table():
+    conn = connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE rides (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            import_id INTEGER NOT NULL,
+            date_raw TEXT NOT NULL,
+            start_station_raw TEXT,
+            start_time_raw TEXT,
+            end_station_raw TEXT,
+            end_time_raw TEXT,
+            duration_raw TEXT,
+            duration_minutes REAL,
+            price_summary_raw TEXT,
+            price_total_raw TEXT,
+            price_total REAL,
+            bike_id TEXT,
+            bike_type TEXT,
+            details_status TEXT NOT NULL,
+            cleaned INTEGER NOT NULL DEFAULT 0,
+            dedup_key TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
+    conn.commit()
+
+    init_db(conn)
+
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(rides)").fetchall()
+    }
+    assert "price_items" in columns
+    assert "has_parking_fee" in columns
+    conn.close()
+
+
 def test_init_db_migrates_legacy_routes_and_preserves_decisions():
     conn = connect(":memory:")
     conn.executescript(

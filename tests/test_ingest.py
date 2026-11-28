@@ -88,6 +88,19 @@ def test_upload_size_limit(monkeypatch):
         ingest.validate_html("big.html", "<html>" + "x" * 10)
 
 
+def test_ingest_stores_price_items_and_parking_flag(memory_db):
+    result = ingest_fixture(memory_db, "ebike_parking.html")
+    assert result["inserted_rides"] == 1
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["bike_type"] == "cosmo"
+    assert ride["has_parking_fee"] == 1
+    items = json.loads(ride["price_items"])
+    labels = [item["label"] for item in items]
+    assert "Parking fee (out of station)" in labels
+    assert "Parking fee waiver" in labels
+    assert items[labels.index("Parking fee waiver")]["amount"] == -2.0
+
+
 def test_clean_collapsed_issue_into_cleaned_ride(memory_db):
     ingest_fixture(memory_db, "collapsed.html")
     issue_id = memory_db.execute("SELECT id FROM import_issues").fetchone()[0]

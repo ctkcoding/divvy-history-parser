@@ -6,7 +6,7 @@ Parse, normalize, and review my Divvy ride history locally.
 
 1. **Browser extension** — a generic page-HTML ripper that expands Divvy ride cards and downloads the full page HTML.
 2. **Parser** — `parser/ride_parser.py` extracts structured ride records from the downloaded HTML. The legacy `parser/divvy.py` CLI/CSV workflow has been retired.
-3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, provides a cost placeholder, and renders an offline Chicago map of stations/routes.
+3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, models annual future-ride cost from `pricing.md`, and renders an offline Chicago map of stations/routes.
 
 ## Extension workflow
 
@@ -39,7 +39,7 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 - **Routes** — unordered location pairs (aliases or unmapped stations) sorted by all-time frequency, with endpoint filters for either endpoint type, direction-specific ride counts, first/last seen derived from ride start times in Chicago local time, and pagination at 200 routes per page. The endpoint dropdown combines aliases and unmapped stations, ranked by trip count and showing trip/route counts.
 - **Review** — strike routes with reasons (undoable); unmapped-involved routes are included, and historical frequency remains visible. Paginated at 200 routes per page. Clicking a route’s location pair opens a focused offline map dialog showing alias centroid/member stations or unmapped station coordinates plus the route line (blue active, grey/dashed struck). Strike/undo actions preserve the current page and scroll back to the affected route row.
 - **Issues** — review quarantined error/collapsed/missing/duplicate cards against parsed previews and raw HTML snippets; clean or discard them.
-- **Cost** — a stub (“Under construction”) that excludes struck routes from the future-needs view, with no rate logic yet. Paginated at 200 routes per page.
+- **Cost** — annual future-ride cost model driven by `pricing.md` with only two tiers (non-member single ride and annual member). Settings cover membership fee ($143.90 standard or $99 promo, include/exclude toggle), bike assumption (historical route mix, all classic, all e-bike, custom percentage), duration mode (historical average, fixed minutes, per-vehicle average), e-bike parking share (18.75% default, optional waiver), Chicago transaction tax (15% default, e-bike only), projection basis (all-time non-struck rides or on/after January 1, 2024), projection multiplier, and the annual-member classic free window (60 minutes). Active routes show projected rides/year, bike mix, average duration, modeled per-ride cost, and modeled annual cost; totals cover upfront fee, ride fees, parking, tax, and annual total. Struck routes remain excluded, and the table paginates at 200 routes per page.
 - **Map** — an offline Chicago map of alias stations, unmapped stations, routes, and ride-level start/end markers. It defaults to actual raw-station routes, with alias-centroid grouping selectable; endpoint filters use actual ride direction (`start`, `end`, `both`) and show direction-specific counts alongside combined frequency. Struck routes render grey/dashed. A Full screen control expands the canvas to fill the screen. Unlocated raw strings are listed with manual latitude/longitude override forms, and an address lookup form resolves them through the local Photon backend.
 - **Alias mapping confirmation** — when mapping, reassigning, or unmapping a station would change struck routes, a confirmation dialog asks whether to migrate or discard those strike decisions before committing.
 
@@ -123,7 +123,7 @@ The read-only PMTiles overlay is verified inside the container: `chicago.pmtiles
 parser/venv/bin/python -m pytest tests
 ```
 
-Committed fixtures cover complete, error, collapsed, missing-start, duplicate, route-frequency, endpoint-filter, strike, quarantine, and cost-stub cases. Mapping tests mock Photon subprocess/HTTP, use the committed `tests/fixtures/chicago_test.pmtiles` range fixture, and never contact external services. The test suite also validates against the gitignored local captures when they are present.
+Committed fixtures cover complete, error, collapsed, missing-start, duplicate, route-frequency, endpoint-filter, strike, quarantine, price-breakdown parking/tax extraction, and pricing-model/cost-projection cases. Mapping tests mock Photon subprocess/HTTP, use the committed `tests/fixtures/chicago_test.pmtiles` range fixture, and never contact external services. The test suite also validates against the gitignored local captures when they are present.
 
 ## Sample data
 

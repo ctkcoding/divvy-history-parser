@@ -4,13 +4,91 @@
 {% block content %}
 <section class="card">
   <h2>Annual future-ride cost</h2>
-  <div class="report">{{ context.message }}</div>
-  <p class="hint">Struck routes are excluded from this future-needs/cost view; historical frequency remains available on the routes and review pages.</p>
+  <p class="hint">Rate rules come from <code>pricing.md</code>, with observed 2026 ride data for parking and tax assumptions. Struck routes are excluded from this future-needs/cost view.</p>
 
-  <h3>Future-needs routes (struck routes excluded)</h3>
+  <h3>Settings</h3>
+  <form class="row cost-settings-form" action="{{ url_for('cost_page') }}" method="post">
+    <input type="hidden" name="page" value="{{ page_info.page }}">
+
+    <label for="cost-tier">Membership tier</label>
+    <select id="cost-tier" name="cost_membership_tier">
+      {% for option in context.tier_options %}
+      <option value="{{ option.value }}" {% if context.settings.tier == option.value %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="cost-projection-basis">Projection basis</label>
+    <select id="cost-projection-basis" name="cost_projection_basis">
+      {% for option in context.projection_basis_options %}
+      <option value="{{ option.value }}" {% if context.settings.projection_basis == option.value %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="cost-membership-fee">Annual membership fee</label>
+    <input id="cost-membership-fee" type="number" min="0" step="0.01" name="cost_membership_fee" value="{{ '%.2f'|format(context.settings.membership_fee) }}">
+    <label class="visually-hidden" for="cost-include-fee">Include membership fee</label>
+    <label><input id="cost-include-fee" type="checkbox" name="cost_include_membership_fee" value="1" {% if context.settings.include_membership_fee %}checked{% endif %}> Include membership fee</label>
+    <span class="hint">Standard fee $143.90; promo option $99.00.</span>
+
+    <label for="cost-bike-assumption">Bike assumption</label>
+    <select id="cost-bike-assumption" name="cost_bike_assumption">
+      {% for option in context.bike_assumption_options %}
+      <option value="{{ option.value }}" {% if context.settings.bike_assumption == option.value %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="cost-custom-ebike">Custom e-bike percentage</label>
+    <input id="cost-custom-ebike" type="number" min="0" max="100" step="0.1" name="cost_custom_ebike_percent" value="{{ '%.1f'|format(context.settings.custom_ebike_percent) }}">
+
+    <label for="cost-duration-mode">Duration mode</label>
+    <select id="cost-duration-mode" name="cost_duration_mode">
+      {% for option in context.duration_mode_options %}
+      <option value="{{ option.value }}" {% if context.settings.duration_mode == option.value %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="cost-fixed-minutes">Fixed minutes</label>
+    <input id="cost-fixed-minutes" type="number" min="0" step="0.1" name="cost_fixed_minutes" value="{{ '%.1f'|format(context.settings.fixed_minutes) }}">
+
+    <label for="cost-parking-share">E-bike parking-use share (%)</label>
+    <input id="cost-parking-share" type="number" min="0" max="100" step="0.01" name="cost_parking_share" value="{{ '%.2f'|format(context.settings.parking_share) }}">
+    <label><input type="checkbox" name="cost_parking_waiver" value="1" {% if context.settings.parking_waiver %}checked{% endif %}> Apply parking-fee waiver ($0 parking)</label>
+
+    <label for="cost-tax-rate">Chicago transaction tax (%)</label>
+    <input id="cost-tax-rate" type="number" min="0" max="100" step="0.01" name="cost_tax_rate" value="{{ '%.2f'|format(context.settings.tax_rate) }}">
+
+    <label for="cost-multiplier">Projection multiplier</label>
+    <input id="cost-multiplier" type="number" min="0" step="0.01" name="cost_projection_multiplier" value="{{ '%.2f'|format(context.settings.projection_multiplier) }}">
+
+    <label for="annual-classic-free-minutes">Annual classic free minutes</label>
+    <input id="annual-classic-free-minutes" type="number" min="0" step="0.1" name="annual_classic_free_minutes" value="{{ '%.1f'|format(context.settings.annual_classic_free_minutes) }}">
+
+    <button type="submit">Save settings</button>
+  </form>
+
+  <p class="hint">Annual member classic bikes are free up to {{ context.settings.annual_classic_free_minutes|round(1) }} minutes, then $0.20/min. This overrides the generic 45-minute rule and is stored as a configurable setting.</p>
+  <p class="hint">Annual member e-bike rides charge $0.20/min through 30 minutes; minutes 31–45 are covered by the $6.00 cap; minutes beyond 45 cost $0.20/min.</p>
+  <p class="hint">Parking and tax apply only to e-bike rides. Parking defaults to {{ context.settings.parking_share|round(2) }}% occurrence (observed historical rate); tax defaults to {{ context.settings.tax_rate|round(2) }}% Chicago transaction tax. Non-member parking is $3.00 and annual-member parking is $2.00, reduced to $0 when the waiver is enabled.</p>
+  {% if context.observed_parking_share is not none %}
+  <p class="hint">Captured e-bike parking-use rate in the imported rides: {{ context.observed_parking_share|round(2) }}%.</p>
+  {% else %}
+  <p class="hint">Captured price items are not available yet; the historical parking-use rate remains 18.75% from the larger 2026 capture.</p>
+  {% endif %}
+  <p class="hint">Projection basis annualizes either all-time active-route rides over the archive span or rides on/after {{ context.pivot_label }} using the existing post-pivot rate. Routes with no recent rides show projected rides/year 0 with a note and remain visible. The multiplier adjusts either basis.</p>
+  <p class="hint">Bike mix shows each route's actual historical vehicle shares; modeled cost uses the selected bike assumption and duration mode.</p>
+
+  <h3>Active routes (struck routes excluded)</h3>
   {% if context.future_routes %}
   <table>
-    <tr><th>Location pair</th><th>All-time rides</th></tr>
+    <tr>
+      <th>Location pair</th>
+      <th>All-time rides</th>
+      <th>Projected rides/year</th>
+      <th>Bike mix</th>
+      <th>Average duration</th>
+      <th>Modeled per-ride</th>
+      <th>Modeled annual cost</th>
+    </tr>
     {% for route in context.future_routes %}
     <tr>
       <td>
@@ -19,14 +97,40 @@
         {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}{% endif %}
       </td>
       <td><span class="badge">{{ route.ride_count }}</span></td>
+      <td>
+        <span class="badge">{{ route.projected_rides_per_year|round(1) }}/yr</span>
+        {% if route.projection_note %}<span class="window-meta">{{ route.projection_note }}</span>{% endif %}
+      </td>
+      <td>
+        <span class="badge">{{ route.classic_pct|round(1) }}% classic</span>
+        <span class="badge">{{ route.ebike_pct|round(1) }}% e-bike</span>
+        {% if route.unknown_pct %}<span class="badge warn">{{ route.unknown_pct|round(1) }}% unknown</span>{% endif %}
+        <span class="window-meta">Modeled as {{ route.assumed_mix_label }}</span>
+      </td>
+      <td>
+        {% if route.average_duration is not none %}<span class="badge">{{ route.average_duration|round(1) }} min</span>{% else %}unknown{% endif %}
+        {% if route.duration_mode == 'per_vehicle_average' %}
+        <span class="window-meta">classic {{ route.classic_average_duration|round(1) if route.classic_average_duration is not none else 0 }} min · e-bike {{ route.ebike_average_duration|round(1) if route.ebike_average_duration is not none else 0 }} min</span>
+        {% endif %}
+      </td>
+      <td>{{ "$%.2f"|format(route.modeled_per_ride_cost) }}</td>
+      <td>{{ "$%.2f"|format(route.annual_cost) }}</td>
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('cost_page', page_info) }}
+  {{ pagination.pagination('cost_page', page_info, label='active routes') }}
   {% else %}
   <p class="hint">No active routes yet.</p>
   {% endif %}
 
-  <p class="hint">No rate inputs, formulas, or assumptions are implemented yet.</p>
+  <h3>Annual totals</h3>
+  <table>
+    <tr><th>Upfront membership fee</th><td>{{ "$%.2f"|format(context.totals.upfront_fee) }}</td></tr>
+    <tr><th>Ride fees (including unlock fees)</th><td>{{ "$%.2f"|format(context.totals.ride_fees) }}</td></tr>
+    <tr><th>E-bike parking</th><td>{{ "$%.2f"|format(context.totals.parking) }}</td></tr>
+    <tr><th>Chicago transaction tax</th><td>{{ "$%.2f"|format(context.totals.tax) }}</td></tr>
+    <tr><th>Annual total</th><td>{{ "$%.2f"|format(context.totals.annual_total) }}</td></tr>
+  </table>
+  <p class="hint">Totals cover {{ context.totals.active_routes }} active routes across the archive span ({{ context.archive_days }} days) before pagination. Upfront membership fee is included only for the annual member tier with the include toggle enabled.</p>
 </section>
 {% endblock %}

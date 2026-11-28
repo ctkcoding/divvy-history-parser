@@ -23,6 +23,11 @@ def test_complete_fixture_fields():
     assert record["price_summary_raw"] == "$0.00"
     assert record["price_total_raw"] == "$0.00"
     assert record["price_total"] == 0.0
+    assert record["price_items"] == [
+        {"label": "Free unlock", "amount_raw": "$0.00", "amount": 0.0},
+        {"label": "Total", "amount_raw": "$0.00", "amount": 0.0},
+    ]
+    assert record["has_parking_fee"] is False
     assert record["bike_id"] == "T1005"
     assert record["bike_type"] == "classic_v2"
     assert record["parse_error"] is None
@@ -66,6 +71,31 @@ def test_fixture_reports():
     assert parse_report(parse_rides(load_fixture("error.html")))["error"] == 1
     assert parse_report(parse_rides(load_fixture("collapsed.html")))["collapsed"] == 1
     assert parse_report(parse_rides(load_fixture("duplicate.html")))["complete"] == 2
+
+
+def test_price_breakdown_extracts_parking_tax_and_waiver():
+    records = parse_rides(load_fixture("ebike_parking.html"))
+    assert len(records) == 1
+    record = records[0]
+    assert record["details_status"] == "complete"
+    assert record["bike_type"] == "cosmo"
+    assert record["price_total"] == 2.07
+    assert record["has_parking_fee"] is True
+
+    labels = [item["label"] for item in record["price_items"]]
+    assert labels == [
+        "Free unlock",
+        "Ebike ride ($0.20 per min for 9 min)",
+        "Parking fee (out of station)",
+        "Parking fee waiver",
+        "Chicago Transaction Tax",
+        "Total",
+    ]
+    amounts = {item["label"]: item["amount"] for item in record["price_items"]}
+    assert amounts["Parking fee (out of station)"] == 2.0
+    assert amounts["Parking fee waiver"] == -2.0
+    assert amounts["Chicago Transaction Tax"] == 0.27
+    assert amounts["Total"] == 2.07
 
 
 def test_wrapper_only_fragment_is_supported():

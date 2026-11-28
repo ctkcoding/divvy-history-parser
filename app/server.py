@@ -28,7 +28,7 @@ from app.aliases import (
     unassign_station,
     unmapped_stations,
 )
-from app.cost import cost_context
+from app.cost import COST_SETTING_KEYS, cost_context, save_cost_settings
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
 from app.routes import (
     PIVOT_LABEL,
@@ -923,10 +923,24 @@ def station_location_override(station_raw):
     return redirect(url_for("map_page"))
 
 
-@app.route("/cost")
+@app.route("/cost", methods=["GET", "POST"])
 def cost_page():
     conn = db_conn()
     try:
+        if request.method == "POST":
+            values = {
+                key: request.form.get(key) or None
+                for key in COST_SETTING_KEYS
+            }
+            try:
+                save_cost_settings(conn, values)
+                conn.commit()
+                flash("Cost settings saved.", "message")
+            except ValueError as exc:
+                flash(str(exc), "error")
+            page = request.form.get("page", type=int)
+            return redirect(url_for("cost_page", page=page))
+
         rebuild_routes(conn)
         conn.commit()
         context = cost_context(conn)

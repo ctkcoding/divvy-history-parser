@@ -82,7 +82,7 @@
    - Each custom name may contain multiple stations near one real-world landmark.
    - Auto-collect routes into a list by shared start and/or end point using custom names or unmapped raw locations, ordered by frequency.
    - Provide a review page to strike routes from future needs, with reasons such as no longer commuting or preferring to walk.
-   - Provide a placeholder to calculate annual future-ride cost; detailed rate rules will be supplied later.
+   - Provide an annual future-ride cost calculation; `pricing.md` supplies the rate rules.
 
 ## Differences and specs overrides
 
@@ -96,7 +96,7 @@
 | 6 | README TODO: "tool for mapping meaning of stations"; parser stores raw station strings only. | Custom location names with multiple stations per name. | **Specs overrides the TODO.** Build alias + station mapping; one station belongs to exactly one alias, and an alias may contain many stations. |
 | 7 | No route concept. | Auto-collect routes by shared start/end custom names, by frequency. | **Specs adds.** User decision: a route is an unordered endpoint pair (alias or unmapped raw station) regardless of direction; frequency is all-time; endpoint-filter views work for aliases and unmapped stations; the dropdown ranks endpoints by trip count and shows trip/route counts. |
 | 8 | No review/decision state. | Review page to strike routes from future needs. | **Specs adds.** User decision: striking is undoable and only excludes the route from future-needs/cost views; it does not delete or hide historical data. |
-| 9 | No cost calculation. | Annual future-ride cost placeholder; rates supplied later. | **Specs adds.** User decision: stub the UI only ("Under construction"); defer inputs/formula and rate logic. |
+| 9 | No cost calculation. | Annual future-ride cost placeholder; rates supplied later. | **Specs adds.** `pricing.md` supplies the rate rules; the Cost tab now implements the two-tier pricing model, projections, parking/tax assumptions, and totals. |
 | 10 | Parser extracts only date/start/end fields. | "Clean up ... normalize ride history data" (broader than current fields). | **Specs overrides scope.** User decision: store expanded normalized fields (price, duration, bike ID/type, detail status); store raw card snippets only in `import_issues`, not per-ride raw HTML. |
 | 11 | Invalid/missing start produces blank CSV rows. | Clean/normalized data. | **Specs overrides.** User decision: quarantine incomplete/error/collapsed cards in `import_issues`; provide UI review with raw snippet/parsed preview; allow cleaning into a ride with a `cleaned` flag or discarding while retaining the issue. |
 | 12 | Script exits 1 when no cards found. | Web upload workflow. | **Specs overrides.** User decision: legacy CLI/CSV removed; app returns validation feedback and quarantine records in the UI. |
@@ -113,7 +113,7 @@ All previously open questions are resolved; no unresolved questions remain.
 5. **Alias uniqueness**: one station belongs to exactly one alias; reassignment is allowed.
 6. **Routes**: unordered endpoint pair (alias or unmapped raw station) regardless of direction; all-time frequency; endpoint-filter views for routes touching either endpoint type; dropdown ranked by trip count with trip/route counts; routes/review/cost paginate at 200 rows. Mapping/reassigning/unmapping stations with affected strikes prompts for strike migration or discard.
 7. **Striking**: undoable; only excludes the route from future-needs/cost views.
-8. **Cost placeholder**: stub UI only (e.g., "Under construction"); defer inputs/formula until rates arrive.
+8. **Cost calculation**: `pricing.md` supplies the rate rules; the Cost tab supports the non-member single ride and annual member tiers, configurable membership fee, bike/duration assumptions, e-bike parking/tax assumptions, projection basis/multiplier, and annual totals. Struck routes remain excluded.
 9. **Duplicates**: flag duplicates and place them in `import_issues`; they do not become rides or inflate route frequency.
 10. **Date/time storage**: store raw strings; assume Chicago/Central US time; no other timezone or daylight-saving handling.
 11. **Auth/multi-user**: personal computer only; no authentication; local single-user app.
@@ -138,7 +138,8 @@ app/
   db.py              # SQLite schema and queries
   aliases.py         # station alias management
   routes.py          # route aggregation and endpoint filters
-  cost.py            # annual cost stub
+  cost.py            # annual cost model and settings
+  pricing.py         # two-tier pricing formulas and vehicle mapping
   geo.py             # station coordinate resolution and map JSON
   photon.py          # self-hosted Photon lifecycle/proxy
   templates/
@@ -170,15 +171,15 @@ requirements.txt
 SQLite tables (names illustrative):
 
 - `imports`: upload metadata — filename, imported_at, HTML hash, counts of complete/error/collapsed cards, optional markup signature for diagnostics.
-- `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
+- `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, price-breakdown line items (`price_items` JSON) and `has_parking_fee`, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
 - `station_aliases`: custom name (home, work, beach, etc.).
 - `alias_stations`: alias_id + raw station string; unique station mapping (one alias per station); supports multiple stations per alias.
 - `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
 - `station_locations`: `station_raw` primary key, nullable `latitude`/`longitude`, `source` (`divvy_snapshot`, `photon`, `manual`, `unlocated`; CHECK constraint), `confidence`, `geocode_error`, `geocoded_at`, `updated_at`; manual overrides are never overwritten by snapshot sync or geocoding.
-- `app_settings`: `key` primary key, `value`, `updated_at`; stores `map_enabled` (`0`/`1`).
-- No cost-input table yet; cost logic is deferred until rate details arrive.
+- `app_settings`: `key` primary key, `value`, `updated_at`; stores `map_enabled` (`0`/`1`) and cost settings (`cost_membership_tier`, `cost_membership_fee`, `cost_include_membership_fee`, `cost_bike_assumption`, `cost_custom_ebike_percent`, `cost_duration_mode`, `cost_fixed_minutes`, `cost_parking_share`, `cost_parking_waiver`, `cost_tax_rate`, `cost_projection_basis`, `cost_projection_multiplier`, `annual_classic_free_minutes`).
+- Cost settings live in `app_settings`; no separate cost-input table is needed.
 
 ## Step-by-step implementation plan
 
@@ -284,13 +285,14 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Post-implementation extension**: route location pairs on `/review` open a modal MapLibre dialog backed by `/review/map.json` (`geo.route_map_focus`). Alias endpoints show centroid coordinates plus member stations; unmapped station endpoints show actual station coordinates; the route line connects located endpoints, is blue for active routes, and grey/dashed for struck routes. The dialog loads assets only when `map_enabled` is `1` and links unlocated endpoints to the Map tab. Strike and undo forms submit the current pagination page, and redirects return to that page anchored at the affected route row (`#route-<id>`) instead of jumping to the top of page 1.
 
-### Phase 9 — Completed: annual cost placeholder
-- Build a cost page stub with a message such as "Under construction".
-- Do **not** implement inputs, formula, or rate logic; specs says details will arrive later.
-- Reserve the page for future rate implementation; no cost-input schema is finalized now.
-- Struck routes will be excluded from future-cost views once cost logic is implemented.
+### Phase 9 — Completed: annual cost model
+- Implement `app/pricing.py` with the two supported tiers (non-member single ride and annual member), vehicle mapping (`classic_v2 → classic`, `cosmo`/`electric_v2 → e-bike`, unknown → unknown), classic free windows, the annual-member e-bike cap, unlock/parking fees, and e-bike-only tax.
+- Extend `/cost` to GET/POST settings in `app_settings`: membership tier/fee/include toggle, bike assumption, duration mode, parking share/waiver, tax rate, projection basis/multiplier, and annual-member classic free minutes. Numeric inputs are validated and invalid submissions flash errors.
+- Enrich active routes with projected rides/year, bike mix, average duration, modeled per-ride cost, and modeled annual cost; totals are computed across all active routes before pagination, and struck routes remain excluded.
+- Replace the stub template with tier/projection selectors, settings form, route table (200 rows per page), totals section (upfront fee, ride fees, parking, tax, annual total), and hints explaining `pricing.md`, the 60-minute classic perk, the e-bike cap, tax/parking caveats, and projection assumptions.
+- Extend the parser to capture price-breakdown line items (`price_items` JSON and `has_parking_fee`) during ingest so the historical parking-use rate can be derived from captured data.
 
-**Verification**: Confirm the cost page loads as a stub and no rate assumptions are hardcoded.
+**Verification**: Confirm two tiers only, classic/e-bike duration boundaries, 50 min e-bike annual-member cost $7.00, tax/parking only on e-bikes, historical parking rate 18.75%, all-time vs post-May-18 projections, struck-route exclusion, parser price-item extraction, and `/cost` GET/POST validation.
 
 ### Phase 10 — Completed: web UI integration
 - Flask routes/pages:
@@ -299,15 +301,15 @@ All open questions were resolved during planning (see Confirmed decisions). This
   - Routes list with endpoint filters
   - Review/strike
   - Import issues/quarantine review with clean/discard actions
-  - Cost stub
+  - Cost model with settings, projections, and totals
 - Show import summaries and validation issues.
 - Keep the app local/single-user; no auth.
 - Use Jinja templates and minimal client-side JS.
 
-**Verification**: Walk through upload → alias mapping → routes → review/strike → issues review → cost stub in one session.
+**Verification**: Walk through upload → alias mapping → routes → review/strike → issues review → cost model in one session.
 
 ### Phase 11 — Completed: tests, docs, and verification
-- Add pytest tests for parser, normalization, DB import, aliases, routes, endpoint filters, strikes, quarantine cleaning/discarding, duplicates, and cost stub.
+- Add pytest tests for parser, normalization, DB import, aliases, routes, endpoint filters, strikes, quarantine cleaning/discarding, duplicates, price-breakdown extraction, pricing-model boundaries, cost projections, and struck-route exclusion.
 - Add small committed fixtures for error/collapsed/missing-start/duplicate cases (do not rely only on gitignored `data/`).
 - Update README with the web app workflow and commands; remove legacy CLI/CSV instructions.
 - Keep `implementation.md` as the plan/decision record.
@@ -367,7 +369,7 @@ docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_da
 ### Phase 15 — Completed: raw ride-data tab
 - Add a **Rides** tab (`/rides`) to `base.html` that shows raw fields parsed from the uploaded HTML.
 - Split the page into two sections with counts at each heading:
-  - Normalized rides: raw date, start/end station text plus alias badges, raw start/end times, duration raw + parsed minutes, price raw + parsed total, bike ID/type, status badges (`complete`, plus `cleaned`), and source upload filename.
+  - Normalized rides: raw date, start/end station text plus alias badges, raw start/end times, duration raw + parsed minutes, price raw + parsed total + stored price-breakdown items/parking flag, bike ID/type, status badges (`complete`, plus `cleaned`), and source upload filename.
   - Non-normalized cards: pending and discarded quarantine records only, with status badges, reason text, parsed preview fields, and source upload filename. Cleaned issue records become rides and appear in the normalized section with a `cleaned` badge.
 - Add an upload dropdown (`import_id`) that filters both sections, defaulting to all imports; invalid upload IDs fall back to all imports.
 - Sort normalized rides newest ride date first using `parse_ride_start_datetime`, falling back to insertion order for unparseable dates; quarantine records sort newest-first.
@@ -434,7 +436,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - **Duplicates**: flagged in `import_issues`; route frequency must not count them.
 - **Upload safeguards**: cap uploads around 10–20 MB and validate HTML basics even though the app runs locally.
 - **Extension vs app responsibilities**: the extension only expands cards and rips full HTML; all parsing/normalization/DB logic lives in the app. Do not add extraction logic to the extension.
-- **Cost placeholder**: stub only; do not guess rate rules before specs supplies them.
+- **Cost assumptions**: `pricing.md` supplies tier rates, but parking/tax are observed approximations (18.75% e-bike parking occurrence, 15% Chicago transaction tax on e-bikes). Keep them configurable and do not apply them to classic rides.
 
 ## Acceptance criteria
 
@@ -446,7 +448,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.
 - Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost.
 - Review page persists strike decisions/reasons, supports undo, and excludes struck routes from future-needs/cost views while retaining historical frequency.
-- Cost page is a stub ("Under construction") with no rate logic yet.
+- Cost page implements the `pricing.md` two-tier model with configurable membership fee, bike/duration assumptions, e-bike parking/tax assumptions, projection basis/multiplier, and annual totals; struck routes are excluded and price-breakdown line items feed historical parking-rate derivation.
 - Date/time raw strings are stored under the Chicago/Central US assumption; no other timezone handling.
 - Legacy CSV/CLI workflow is removed from the target scope.
 - The Map tab is fully offline: vendored MapLibre/PMTiles/Protomaps assets, host-mounted local PMTiles served with HTTP range support, and a self-hosted Photon geocoder on `127.0.0.1:2322`.

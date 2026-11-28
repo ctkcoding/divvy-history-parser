@@ -68,6 +68,17 @@ def _parse_money(raw: str | None) -> float | None:
     return float(match.group(1).replace(",", ""))
 
 
+def _parse_signed_money(raw: str | None) -> float | None:
+    """Parse a price amount while preserving negative waiver adjustments."""
+    if not raw:
+        return None
+    match = re.search(r"(-?)\s*\$?\s*([\d,]+(?:\.\d+)?)", raw)
+    if not match:
+        return None
+    amount = float(match.group(2).replace(",", ""))
+    return -amount if match.group(1) == "-" else amount
+
+
 def _parse_summary_details(card) -> dict[str, str]:
     summary: dict[str, str] = {}
     details = _find_by_class(card, "Components__Details")
@@ -143,6 +154,41 @@ def _parse_route(info_node) -> dict[str, str | None]:
     }
 
 
+def _parse_price_items(info_node) -> list[dict[str, str | float | None]]:
+    """Extract price-breakdown line items (label, raw amount, signed amount)."""
+    breakdown = _find_by_class(info_node, "Components__PriceBreakdown")
+    price_node = _find_by_class(breakdown, "Components__Price") if breakdown else None
+    if price_node is None:
+        return []
+
+    titles = price_node.find_all(class_=re.compile("Components__PriceTitle"))
+    amounts = price_node.find_all(class_=re.compile("Components__PriceAmount"))
+    items: list[dict[str, str | float | None]] = []
+    for title, amount in zip(titles, amounts):
+        label = _normalize(title.get_text()) or ""
+        amount_raw = _normalize(amount.get_text())
+        if not label:
+            continue
+        items.append(
+            {
+                "label": label,
+                "amount_raw": amount_raw,
+                "amount": _parse_signed_money(amount_raw),
+            }
+        )
+    return items
+
+
+def _has_parking_fee(items: list[dict[str, str | float | None]]) -> bool:
+    """Historical parking-use indicator from positive parking-fee line items."""
+    for item in items:
+        label = str(item["label"]).casefold()
+        amount = item["amount"]
+        if label.startswith("parking fee") and amount is not None and amount > 0:
+            return True
+    return False
+
+
 def _parse_price(info_node, summary_price: str | None) -> tuple[str | None, float | None]:
     breakdown = _find_by_class(info_node, "Components__PriceBreakdown")
     price_node = _find_by_class(breakdown, "Components__Price") if breakdown else None
@@ -215,12 +261,17 @@ def parse_rides(html: str) -> list[dict[str, Any]]:
             price_total_raw = summary.get("Price")
             price_total = _parse_money(price_total_raw)
 
+            price_items: list[dict[str, str | float | None]] = []
+            has_parking_fee = False
+
             if error_node is not None:
                 details_status = "error"
             elif info_node is not None:
                 details_status = "complete"
                 endpoints = _parse_route(info_node)
                 price_total_raw, price_total = _parse_price(info_node, summary.get("Price"))
+                price_items = _parse_price_items(info_node)
+                has_parking_fee = _has_parking_fee(price_items)
                 for field in (
                     "start_station_raw",
                     "start_time_raw",
@@ -240,6 +291,8 @@ def parse_rides(html: str) -> list[dict[str, Any]]:
                 "duration_minutes": _parse_duration(summary.get("Duration")),
                 "price_total_raw": price_total_raw,
                 "price_total": price_total,
+                "price_items": price_items,
+                "has_parking_fee": has_parking_fee,
                 "bike_id": bike_id,
                 "bike_type": bike_type,
                 **endpoints,
@@ -267,6 +320,8 @@ def parse_rides(html: str) -> list[dict[str, Any]]:
                     "duration_minutes": None,
                     "price_total_raw": None,
                     "price_total": None,
+                    "price_items": [],
+                    "has_parking_fee": False,
                     "bike_id": None,
                     "bike_type": None,
                     "start_station_raw": None,
