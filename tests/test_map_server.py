@@ -155,6 +155,7 @@ def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
     assert b"vendor/map/maplibre-gl.js" not in response.data
     assert b"vendor/map/pmtiles.js" not in response.data
     assert b"Map assets are skipped" in response.data
+    assert b"map.js" in response.data
     assert fake_manager.calls == ["stop"]
 
 
@@ -518,6 +519,73 @@ def test_station_lookup_failure_commits_unlocated_error(map_client):
     assert "No Chicago address match" in row["geocode_error"]
 
 
+def test_station_lookup_ajax_returns_json_and_commits(map_client):
+    client, fake_manager = map_client
+    make_unlocated_endpoint(client)
+    station_raw = "1234 N Clark St"
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
+        data={"ajax": "1"},
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is True
+    assert payload["station_raw"] == station_raw
+    assert payload["location"]["source"] == "photon"
+    assert payload["location"]["latitude"] == 41.88
+    assert payload["location"]["longitude"] == -87.65
+    assert payload["message"].startswith("Saved Photon lookup")
+    assert fake_manager.calls[0] == "start"
+    assert fake_manager.calls[1][0] == "structured"
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, latitude FROM station_locations WHERE station_raw = ?",
+        (station_raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "photon"
+    assert row["latitude"] == 41.88
+
+
+def test_station_lookup_ajax_failure_returns_unlocated_json(map_client):
+    client, fake_manager = map_client
+    fake_manager.proxy_result = {"features": []}
+    make_unlocated_endpoint(client)
+    station_raw = "1234 N Clark St"
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
+        data={"ajax": "1"},
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is False
+    assert payload["location"]["source"] == "unlocated"
+    assert payload["location"]["latitude"] is None
+    assert "No Chicago address match" in payload["location"]["geocode_error"]
+    assert payload["message"].startswith("Photon lookup failed")
+    assert [call[0] for call in fake_manager.calls[1:]] == ["structured", "api"]
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, geocode_error FROM station_locations WHERE station_raw = ?",
+        (station_raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "unlocated"
+    assert "No Chicago address match" in row["geocode_error"]
+
+
+def test_station_lookup_ajax_rejects_empty_station(map_client):
+    client, _ = map_client
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote("   ", safe="")),
+        data={"ajax": "1"},
+    )
+    assert response.status_code == 400
+    assert "cannot be empty" in response.get_json()["error"]
+
+
 def test_station_lookup_lazy_start_only_when_backend_stopped(map_client):
     client, fake_manager = map_client
     fake_manager.start()
@@ -558,6 +626,9 @@ def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
     assert b"Manual override" in response.data
     assert b"Photon lookup" in response.data
     assert b"Look up with Photon" in response.data
+    assert b"photon-lookup-form" in response.data
+    assert b'id="unlocated-table"' in response.data
+    assert b'id="unlocated-status"' in response.data
     assert b"Address lookup" not in response.data
 
 

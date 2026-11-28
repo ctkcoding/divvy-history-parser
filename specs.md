@@ -17,7 +17,7 @@ This repo should cover two main parts. one is simple and the other has a few lin
 - an offline map tab that plots start/end locations and routes on a Chicago map
   - exact Divvy station names resolve from a bundled City of Chicago station snapshot
   - address-style raw strings not covered by City station data resolve through a local self-hosted Photon geocoder (no external requests)
-  - locations that cannot be resolved are listed as unlocated; each row offers a Photon lookup that commits the resolved coordinate for all map views, or a manual latitude/longitude override
+  - locations that cannot be resolved are listed as unlocated; each row offers a Photon lookup that commits the resolved coordinate for all map views and updates the row/map in place without a full page reload, or a manual latitude/longitude override
   - alias stations, unmapped stations, route endpoints, and ride-level start/end markers are shown; endpoint filters use actual ride direction and show direction-specific counts
   - route grouping can switch between alias endpoints (centroid lines) and actual raw station endpoints (station-coordinate lines); actual station routes are the default view, endpoint filters follow the selected grouping, and ride markers always show actual start/end stations
   - a Full screen control expands the map canvas to fill the screen

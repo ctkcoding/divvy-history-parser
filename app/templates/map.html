@@ -68,7 +68,8 @@
   <h3>Unlocated locations</h3>
   {% if unlocated %}
   <p class="hint">These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.</p>
-  <table>
+  <div id="unlocated-status" class="hint"></div>
+  <table id="unlocated-table">
     <tr><th>Raw location</th><th>Rides</th><th>Error</th><th>Photon lookup</th><th>Manual override</th></tr>
     {% for item in unlocated %}
     <tr>
@@ -76,7 +77,7 @@
       <td><span class="badge">{{ item.ride_count }}</span></td>
       <td>{{ item.geocode_error }}</td>
       <td>
-        <form class="inline" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
+        <form class="inline photon-lookup-form" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
           <button type="submit">Look up with Photon</button>
         </form>
       </td>
@@ -102,7 +103,7 @@
 {% if map_enabled %}
 <script src="{{ url_for('static', filename='vendor/map/pmtiles.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/map/maplibre-gl.js') }}"></script>
-<script src="{{ url_for('static', filename='map.js') }}" defer></script>
 {% endif %}
+<script src="{{ url_for('static', filename='map.js') }}" defer></script>
 <script src="{{ url_for('static', filename='endpoint-picker.js') }}" defer></script>
 {% endblock %}

@@ -5,6 +5,82 @@
 (function () {
   "use strict";
 
+  var unlocatedTable = document.getElementById("unlocated-table");
+  var unlocatedStatus = document.getElementById("unlocated-status");
+
+  function setUnlocatedStatus(text) {
+    if (unlocatedStatus) unlocatedStatus.textContent = text;
+  }
+
+  function removeUnlocatedRow(form) {
+    var row = form.closest("tr");
+    if (row) row.remove();
+    if (!unlocatedTable) return;
+    var remainingRows = Array.prototype.filter.call(
+      unlocatedTable.querySelectorAll("tr"),
+      function (candidate) { return candidate.querySelector("td"); }
+    );
+    if (!remainingRows.length) {
+      var hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "All raw locations currently have coordinates.";
+      unlocatedTable.parentNode.replaceChild(hint, unlocatedTable);
+    }
+  }
+
+  var lookupForms = document.querySelectorAll(".photon-lookup-form");
+  lookupForms.forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var button = form.querySelector("button");
+      if (!button) return;
+      var row = form.closest("tr");
+      var stationName = row ? row.querySelector("td").textContent.trim() : "";
+      var originalLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = "Looking up…";
+      setUnlocatedStatus("Looking up " + stationName + "…");
+
+      fetch(form.action, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "ajax=1"
+      })
+        .then(function (response) {
+          return response.json().then(function (payload) {
+            return { ok: response.ok, payload: payload };
+          });
+        })
+        .then(function (result) {
+          var payload = result.payload || {};
+          if (!result.ok) {
+            setUnlocatedStatus(payload.error || "Lookup failed.");
+            return;
+          }
+          if (payload.ok) {
+            setUnlocatedStatus(payload.message || "Saved location.");
+            removeUnlocatedRow(form);
+            if (currentMap) loadData(currentMap);
+            return;
+          }
+          var errorText =
+            (payload.location && payload.location.geocode_error) ||
+            payload.message ||
+            "No coordinates found.";
+          var errorCell = row ? row.children[2] : null;
+          if (errorCell) errorCell.textContent = errorText;
+          setUnlocatedStatus(payload.message || errorText);
+        })
+        .catch(function (error) {
+          setUnlocatedStatus(error.message);
+        })
+        .then(function () {
+          button.disabled = false;
+          button.textContent = originalLabel;
+        });
+    });
+  });
+
   var canvas = document.getElementById("map");
   if (!canvas) return;
   if (!window.maplibregl || !window.pmtiles) {
