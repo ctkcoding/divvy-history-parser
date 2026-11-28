@@ -38,6 +38,7 @@ from app.routes import (
     rebuild_routes,
     route_period_stats,
     set_strike,
+    trim_routes_for_period,
     undo_strike,
 )
 from app.periods import detect_route_windows, global_frequency_windows
@@ -358,10 +359,20 @@ def routes_page():
         if trend_filter not in {"more before", "more after", "about even"}:
             trend_filter = None
 
+        period_filter = request.args.get("period", "all")
+        if period_filter not in {"all", "before", "after"}:
+            period_filter = "all"
+
         page = request.args.get("page", type=int)
-        routes = get_routes(conn, endpoint_key=endpoint_key, endpoint=endpoint)
+        routes = get_routes(
+            conn,
+            endpoint_key=endpoint_key,
+            endpoint=endpoint,
+            period=None if period_filter == "all" else period_filter,
+        )
         period_stats = route_period_stats(conn)
         routes = enrich_route_period_stats(routes, period_stats)
+        routes = trim_routes_for_period(routes, period_filter)
         if trend_filter:
             routes = [route for route in routes if route["trend"] == trend_filter]
         options = endpoint_options(conn)
@@ -379,6 +390,7 @@ def routes_page():
             selected_endpoint_label=selected_label,
             selected_endpoint=endpoint,
             selected_trend=trend_filter,
+            selected_period=period_filter,
             page_info=page_info,
             pivot_label=PIVOT_LABEL,
         )

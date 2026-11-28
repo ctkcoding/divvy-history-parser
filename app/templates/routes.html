@@ -9,6 +9,7 @@
   <p class="hint">Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.</p>
   <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
   <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. More before uses red shades, more after uses green shades, and about even uses grey/black. Higher-ranked frequency gets darker, more intense red or green.</p>
+  <p class="hint">Date filter trims each route to strictly before {{ pivot_label }} or on/after {{ pivot_label }}. The Rides column and Seen dates show only the selected period; trend counts remain the full before/after comparison.</p>
 
   <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
     {{ endpoint_picker.endpoint_picker("route-endpoint-key", endpoint_options, "All routes — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
@@ -17,6 +18,12 @@
       <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
       <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected location</option>
       <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected location</option>
+    </select>
+    <label class="visually-hidden" for="route-period">Date period</label>
+    <select id="route-period" name="period">
+      <option value="all" {% if selected_period == 'all' %}selected{% endif %}>All dates</option>
+      <option value="before" {% if selected_period == 'before' %}selected{% endif %}>Before {{ pivot_label }}</option>
+      <option value="after" {% if selected_period == 'after' %}selected{% endif %}>On/after {{ pivot_label }}</option>
     </select>
     <label class="visually-hidden" for="route-trend">Frequency trend</label>
     <select id="route-trend" name="trend">
@@ -33,7 +40,7 @@
   <table>
     <tr>
       <th>Location pair</th>
-      <th>All-time rides</th>
+      <th>Rides</th>
       {% if selected_endpoint_key and selected_endpoint %}<th>Endpoint rides</th>{% endif %}
       <th>Seen</th><th>Frequency trend</th><th>Status</th>
     </tr>
@@ -76,7 +83,7 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('routes_page', page_info, endpoint_key=selected_endpoint_key, endpoint=selected_endpoint, trend=selected_trend) }}
+  {{ pagination.pagination('routes_page', page_info, endpoint_key=selected_endpoint_key, endpoint=selected_endpoint, trend=selected_trend, period=selected_period) }}
   {% else %}
   <p class="hint">No routes match the current filters. Import rides and map stations to aliases if needed.</p>
   {% endif %}

@@ -8,6 +8,7 @@ from app.routes import (
     canonical_endpoint_pair,
     canonical_pair,
     endpoint_options,
+    endpoint_counts,
     enrich_route_period_stats,
     frequency_tier,
     get_routes,
@@ -16,6 +17,7 @@ from app.routes import (
     rebuild_routes,
     route_period_stats,
     station_endpoint_key,
+    trim_routes_for_period,
 )
 from tests.helpers import load_fixture
 
@@ -374,6 +376,11 @@ def test_route_period_stats_normalizes_counts(memory_db):
     assert stats["routes"][home_home]["rides_after_pivot"] == 2
     assert stats["routes"][home_home]["trend"] == "more before"
 
+    assert stats["routes"][home_work]["before_first_seen"] == "2024-02-03 00:00"
+    assert stats["routes"][home_work]["before_last_seen"] == "2024-02-03 00:00"
+    assert stats["routes"][home_work]["after_first_seen"] == "2024-03-05 00:00"
+    assert stats["routes"][home_work]["after_last_seen"] == "2024-03-05 00:00"
+
 
 def test_route_period_stats_marks_even_rates(memory_db):
     import_id = add_period_import(memory_db, "period-even")
@@ -465,6 +472,163 @@ def test_route_period_stats_ranks_even_routes_by_frequency(memory_db):
     assert stats["routes"][home_work]["trend_class"] == "even-low"
     assert stats["routes"][work_work]["trend"] == "about even"
     assert stats["routes"][work_work]["trend_class"] == "even-high"
+
+
+def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
+    import_id = add_period_import(memory_db, "period-trim")
+    home, work = setup_period_aliases(memory_db)
+    earliest = datetime(2023, 5, 18)
+    before_later = earliest + timedelta(days=30)
+    latest = datetime(2026, 11, 18)
+
+    for index in range(10):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"trim-home-work-before-early-{index}",
+        )
+    for index in range(10):
+        add_period_ride(
+            memory_db,
+            import_id,
+            before_later,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"trim-home-work-before-later-{index}",
+        )
+    for index in range(10):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"trim-home-work-after-{index}",
+        )
+
+    for index in range(20):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Example Ave & Sample St",
+            f"trim-home-home-before-{index}",
+        )
+    for index in range(2):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Example Ave & Sample St",
+            f"trim-home-home-after-{index}",
+        )
+
+    for index in range(3):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Test Rd & Demo Blvd",
+            "Test Rd & Demo Blvd",
+            f"trim-work-work-before-{index}",
+        )
+
+    rebuild_routes(memory_db)
+    stats = route_period_stats(memory_db)
+    routes = enrich_route_period_stats(get_routes(memory_db), stats)
+
+    after_routes = trim_routes_for_period(routes, "after")
+    assert len(after_routes) == 2
+    assert all(route["ride_count"] == route["rides_after_pivot"] for route in after_routes)
+    assert all(route["first_seen"] == route["after_first_seen"] for route in after_routes)
+    assert all(route["last_seen"] == route["after_last_seen"] for route in after_routes)
+    assert not any(
+        route["endpoint_a_key"] == alias_endpoint_key(work)
+        and route["endpoint_b_key"] == alias_endpoint_key(work)
+        for route in after_routes
+    )
+
+    home_work = next(
+        route
+        for route in after_routes
+        if route["endpoint_a_key"] == alias_endpoint_key(home)
+        and route["endpoint_b_key"] == alias_endpoint_key(work)
+    )
+    assert home_work["ride_count"] == 10
+    assert home_work["first_seen"] == "2024-03-05 00:00"
+    assert home_work["last_seen"] == "2024-03-05 00:00"
+    assert home_work["rides_before_pivot"] == 20
+    assert home_work["rides_after_pivot"] == 10
+
+    before_routes = trim_routes_for_period(routes, "before")
+    assert len(before_routes) == 3
+    assert all(route["ride_count"] == route["rides_before_pivot"] for route in before_routes)
+    assert all(route["first_seen"] == route["before_first_seen"] for route in before_routes)
+    assert all(route["last_seen"] == route["before_last_seen"] for route in before_routes)
+
+    home_work = next(
+        route
+        for route in before_routes
+        if route["endpoint_a_key"] == alias_endpoint_key(home)
+        and route["endpoint_b_key"] == alias_endpoint_key(work)
+    )
+    assert home_work["ride_count"] == 20
+    assert home_work["first_seen"] == "2024-02-03 00:00"
+    assert home_work["last_seen"] == "2024-02-14 00:00"
+
+
+def test_endpoint_counts_are_period_aware(memory_db):
+    import_id = add_period_import(memory_db, "period-endpoint")
+    home, work = setup_period_aliases(memory_db)
+    earliest = datetime(2023, 5, 18)
+    latest = datetime(2026, 11, 18)
+
+    for index in range(2):
+        add_period_ride(
+            memory_db,
+            import_id,
+            earliest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"endpoint-before-{index}",
+        )
+    for index in range(3):
+        add_period_ride(
+            memory_db,
+            import_id,
+            latest,
+            "Example Ave & Sample St",
+            "Test Rd & Demo Blvd",
+            f"endpoint-after-{index}",
+        )
+
+    rebuild_routes(memory_db)
+    pair = canonical_endpoint_pair(
+        alias_endpoint_key(home), alias_endpoint_key(work)
+    )
+
+    before_counts = endpoint_counts(memory_db, alias_endpoint_key(home), period="before")
+    assert before_counts[pair]["start_count"] == 2
+    assert before_counts[pair]["end_count"] == 0
+
+    after_counts = endpoint_counts(memory_db, alias_endpoint_key(home), period="after")
+    assert after_counts[pair]["start_count"] == 3
+    assert after_counts[pair]["end_count"] == 0
+
+    after_routes = get_routes(
+        memory_db,
+        endpoint_key=alias_endpoint_key(home),
+        endpoint="start",
+        period="after",
+    )
+    assert len(after_routes) == 1
+    assert after_routes[0]["start_count"] == 3
+    assert after_routes[0]["ride_count"] == 5
 
 
 def test_route_period_stats_includes_unmapped_station(memory_db):

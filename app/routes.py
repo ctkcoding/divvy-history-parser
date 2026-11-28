@@ -153,6 +153,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
 
     counts: dict[tuple[str, str], list[int]] = {}
     timestamps: list[datetime] = []
+    period_seen: dict[tuple[str, str], dict[str, str | None]] = {}
     for row in rows:
         seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
         if seen_at is None:
@@ -162,8 +163,27 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
             _endpoint_key_for_station(row["end_station_raw"], alias_map),
         )
         entry = counts.setdefault(pair, [0, 0])
-        entry[0 if seen_at < PIVOT_DATE else 1] += 1
+        before_period = seen_at < PIVOT_DATE
+        entry[0 if before_period else 1] += 1
         timestamps.append(seen_at)
+
+        seen_text = seen_at.strftime("%Y-%m-%d %H:%M")
+        seen_entry = period_seen.setdefault(
+            pair,
+            {
+                "before_first_seen": None,
+                "before_last_seen": None,
+                "after_first_seen": None,
+                "after_last_seen": None,
+            },
+        )
+        prefix = "before" if before_period else "after"
+        first_key = f"{prefix}_first_seen"
+        last_key = f"{prefix}_last_seen"
+        if seen_entry[first_key] is None or seen_text < seen_entry[first_key]:
+            seen_entry[first_key] = seen_text
+        if seen_entry[last_key] is None or seen_text > seen_entry[last_key]:
+            seen_entry[last_key] = seen_text
 
     if not timestamps:
         return {
@@ -204,6 +224,10 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
         route_stats[pair] = {
             "rides_before_pivot": before_count,
             "rides_after_pivot": after_count,
+            "before_first_seen": period_seen[pair]["before_first_seen"],
+            "before_last_seen": period_seen[pair]["before_last_seen"],
+            "after_first_seen": period_seen[pair]["after_first_seen"],
+            "after_last_seen": period_seen[pair]["after_last_seen"],
             "before_rate_per_year": round(before_rate, 2),
             "after_rate_per_year": round(after_rate, 2),
             "trend": trend,
@@ -247,6 +271,10 @@ def enrich_route_period_stats(
                 {
                     "rides_before_pivot": 0,
                     "rides_after_pivot": 0,
+                    "before_first_seen": None,
+                    "before_last_seen": None,
+                    "after_first_seen": None,
+                    "after_last_seen": None,
                     "before_rate_per_year": 0.0,
                     "after_rate_per_year": 0.0,
                     "trend": "about even",
@@ -258,6 +286,41 @@ def enrich_route_period_stats(
             item.update(data)
         enriched.append(item)
     return enriched
+
+
+def trim_routes_for_period(
+    rows: list[dict[str, object]], period: str
+) -> list[dict[str, object]]:
+    """Trim route rows to only the selected before/after period.
+
+    The ``ride_count``, ``first_seen``, and ``last_seen`` fields are replaced
+    with period-specific values; routes with no rides in the period are dropped.
+    The trend comparison fields remain full before/after counts.
+    """
+    if period in (None, "all"):
+        return rows
+    if period not in {"before", "after"}:
+        raise ValueError("period must be 'all', 'before', or 'after'")
+
+    trimmed: list[dict[str, object]] = []
+    for row in rows:
+        count = row[f"rides_{period}_pivot"]
+        if count <= 0:
+            continue
+        item = dict(row)
+        item["ride_count"] = count
+        item["first_seen"] = row[f"{period}_first_seen"]
+        item["last_seen"] = row[f"{period}_last_seen"]
+        trimmed.append(item)
+
+    trimmed.sort(
+        key=lambda route: (
+            -route["ride_count"],
+            route["endpoint_a_name"].casefold(),
+            route["endpoint_b_name"].casefold(),
+        )
+    )
+    return trimmed
 
 
 def _alias_station_map(conn: sqlite3.Connection) -> dict[str, int]:
@@ -365,19 +428,22 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
 
 
 def endpoint_counts(
-    conn: sqlite3.Connection, endpoint_key: str
+    conn: sqlite3.Connection,
+    endpoint_key: str,
+    period: str | None = None,
 ) -> dict[tuple[str, str], dict[str, int]]:
     """Per-route direction counts for a selected alias or unmapped station.
 
     ``start_count`` counts rides starting at the endpoint and ``end_count``
     counts rides ending there. Self routes count each ride at both endpoints.
+    ``period`` limits counts to rides before or on/after the pivot.
     """
     kind, value = parse_endpoint_key(endpoint_key)
     selected_key = alias_endpoint_key(value) if kind == "alias" else station_endpoint_key(value)
     alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
-        SELECT start_station_raw, end_station_raw
+        SELECT date_raw, start_time_raw, start_station_raw, end_station_raw
         FROM rides
         WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
         """
@@ -385,6 +451,14 @@ def endpoint_counts(
 
     counts: dict[tuple[str, str], dict[str, int]] = {}
     for row in rows:
+        if period in {"before", "after"}:
+            seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
+            if seen_at is None:
+                continue
+            if period == "before" and seen_at >= PIVOT_DATE:
+                continue
+            if period == "after" and seen_at < PIVOT_DATE:
+                continue
         start_key = _endpoint_key_for_station(row["start_station_raw"], alias_map)
         end_key = _endpoint_key_for_station(row["end_station_raw"], alias_map)
         pair = canonical_endpoint_pair(start_key, end_key)
@@ -515,12 +589,14 @@ def get_routes(
     conn: sqlite3.Connection,
     endpoint_key: str | None = None,
     endpoint: str | None = None,
+    period: str | None = None,
 ) -> list[sqlite3.Row | dict[str, object]]:
     """Routes sorted by all-time frequency, with optional endpoint filter.
 
     ``endpoint`` accepts ``start``, ``end``, or ``both``. ``both`` returns routes
     touching the endpoint at either start or end. Filtered rows include
     ``start_count`` and ``end_count`` alongside the combined ``ride_count``.
+    ``period`` trims endpoint counts to the selected before/after period.
     """
     rows = conn.execute(
         """
@@ -541,10 +617,17 @@ def get_routes(
         """
     ).fetchall()
 
+    if period not in {None, "all", "before", "after"}:
+        raise ValueError("period must be 'all', 'before', or 'after'")
+
     if endpoint_key is not None and endpoint is not None:
         if endpoint not in {"start", "end", "both"}:
             raise ValueError("endpoint must be 'start', 'end', or 'both'")
-        counts = endpoint_counts(conn, endpoint_key)
+        counts = endpoint_counts(
+            conn,
+            endpoint_key,
+            period=None if period in (None, "all") else period,
+        )
         if endpoint == "start":
             allowed = {pair for pair, data in counts.items() if data["start_count"] > 0}
         elif endpoint == "end":
