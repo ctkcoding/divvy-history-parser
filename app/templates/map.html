@@ -67,14 +67,19 @@
 
   <h3>Unlocated locations</h3>
   {% if unlocated %}
-  <p class="hint">These raw station strings lack coordinates. Look them up through Photon or set a manual override.</p>
+  <p class="hint">These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.</p>
   <table>
-    <tr><th>Raw location</th><th>Rides</th><th>Error</th><th>Manual override</th></tr>
+    <tr><th>Raw location</th><th>Rides</th><th>Error</th><th>Photon lookup</th><th>Manual override</th></tr>
     {% for item in unlocated %}
     <tr>
       <td>{{ item.station_raw }}</td>
       <td><span class="badge">{{ item.ride_count }}</span></td>
       <td>{{ item.geocode_error }}</td>
+      <td>
+        <form class="inline" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
+          <button type="submit">Look up with Photon</button>
+        </form>
+      </td>
       <td>
         <form class="row" action="{{ url_for('station_location_override', station_raw=item.station_raw) }}" method="post">
           <label class="visually-hidden" for="lat-{{ loop.index }}">Latitude</label>
@@ -90,14 +95,6 @@
   {% else %}
   <p class="hint">All raw locations currently have coordinates.</p>
   {% endif %}
-
-  <h3>Address lookup</h3>
-  <form id="geocode-form" class="row">
-    <label class="visually-hidden" for="geocode-station">Raw location</label>
-    <input id="geocode-station" name="station_raw" type="text" placeholder="Station name or address" required>
-    <button type="submit">Look up address</button>
-  </form>
-  <div id="geocode-result" class="hint"></div>
 </section>
 {% endblock %}
 

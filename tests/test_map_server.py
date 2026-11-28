@@ -127,6 +127,25 @@ def setup_home_work(client):
     return home_id, work_id
 
 
+def make_unlocated_endpoint(client):
+    setup_one_direction(client)
+
+    conn = db.connect(server.DB_PATH)
+    conn.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = '1234 N Clark St'
+        WHERE id = (
+            SELECT id FROM rides
+            WHERE end_station_raw IS NOT NULL
+            LIMIT 1
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
 def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
     client, fake_manager = map_client
     response = client.get("/map")
@@ -442,6 +461,75 @@ def test_station_manual_override_rejects_bad_bounds(map_client):
     assert b"Latitude must be between -90 and 90" in response.data
 
 
+def test_station_lookup_commits_photon_location_for_maps(map_client):
+    client, fake_manager = map_client
+    make_unlocated_endpoint(client)
+    station_raw = "1234 N Clark St"
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Saved Photon lookup" in response.data
+    assert fake_manager.calls[0] == "start"
+    assert fake_manager.calls[1][0] == "structured"
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, latitude, longitude, geocode_error FROM station_locations WHERE station_raw = ?",
+        (station_raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "photon"
+    assert row["latitude"] == 41.88
+    assert row["longitude"] == -87.65
+    assert row["geocode_error"] is None
+
+    payload = client.get("/map/data.json?route_mode=station").get_json()
+    station = next(
+        item for item in payload["stations"] if item["station_raw"] == station_raw
+    )
+    assert station["latitude"] == 41.88
+    assert station["longitude"] == -87.65
+    assert station["source"] == "photon"
+
+
+def test_station_lookup_failure_commits_unlocated_error(map_client):
+    client, fake_manager = map_client
+    fake_manager.proxy_result = {"features": []}
+    make_unlocated_endpoint(client)
+    station_raw = "1234 N Clark St"
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Photon lookup failed" in response.data
+    assert fake_manager.calls[0] == "start"
+    assert [call[0] for call in fake_manager.calls[1:3]] == ["structured", "api"]
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, geocode_error FROM station_locations WHERE station_raw = ?",
+        (station_raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "unlocated"
+    assert "No Chicago address match" in row["geocode_error"]
+
+
+def test_station_lookup_lazy_start_only_when_backend_stopped(map_client):
+    client, fake_manager = map_client
+    fake_manager.start()
+    fake_manager.calls = []
+    response = client.post(
+        "/stations/{}/location/lookup".format(quote("1234 N Clark St", safe="")),
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+    assert [call[0] for call in fake_manager.calls] == ["structured"]
+
+
 def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)
@@ -468,7 +556,9 @@ def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
     assert response.status_code == 200
     assert b"1234 N Clark St" in response.data
     assert b"Manual override" in response.data
-    assert b"Address lookup" in response.data
+    assert b"Photon lookup" in response.data
+    assert b"Look up with Photon" in response.data
+    assert b"Address lookup" not in response.data
 
 
 def test_aliases_map_json_station_and_alias_focus(map_client):

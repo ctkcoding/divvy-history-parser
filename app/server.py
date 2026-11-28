@@ -923,6 +923,40 @@ def station_location_override(station_raw):
     return redirect(url_for("map_page"))
 
 
+@app.route("/stations/<station_raw>/location/lookup", methods=["POST"])
+def station_location_lookup(station_raw):
+    conn = db_conn()
+    try:
+        # Start Photon lazily, even if the map toggle is disabled; startup failures
+        # surface through the proxy/unlocated path just like /map/geocode.
+        if not PHOTON_MANAGER.status().get("running"):
+            PHOTON_MANAGER.start()
+        try:
+            location = geo.resolve_station(conn, station_raw, PHOTON_MANAGER)
+        except ValueError as exc:
+            flash(str(exc), "error")
+        else:
+            conn.commit()
+            station = geo.normalize_station(station_raw)
+            latitude = location.get("latitude")
+            longitude = location.get("longitude")
+            if latitude is not None and longitude is not None:
+                flash(
+                    f"Saved Photon lookup for '{station}': "
+                    f"{latitude:.5f}, {longitude:.5f} ({location.get('source')}).",
+                    "message",
+                )
+            else:
+                flash(
+                    f"Photon lookup failed for '{station}': "
+                    f"{location.get('geocode_error') or 'No coordinates found'}.",
+                    "error",
+                )
+    finally:
+        conn.close()
+    return redirect(url_for("map_page"))
+
+
 @app.route("/cost", methods=["GET", "POST"])
 def cost_page():
     conn = db_conn()
