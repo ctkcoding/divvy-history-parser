@@ -346,6 +346,7 @@ parser/venv/bin/python app/server.py   # local web UI
 - Update `README.md`, `AGENTS.md`, `specs.md`, `implementation.md`; append post-implementation checks to `plans/mapping_1.md`–`plans/mapping_3.md`.
 - Verify PMTiles/Photon sizes, offline map behavior, range serving, container startup, and full pytest suite.
 - Measured sizes: PMTiles 72 MB (bounds `-87.95,41.60`–`-87.50,42.15`, maxzoom 15); filtered Chicago JSONL 1.6 GB (685,679 records, 685,844 places); Photon DB 198 MB (685,677 documents); container image 457 MB; vendored map assets 1.5 MB.
+- Added `compose.yaml` and verified with `podman compose -f compose.yaml up --build -d`: `/` and `/map` returned 200, PMTiles range returned `206`, `chicago.pmtiles` was read-only inside the container while `divvy.db` and Photon logs were writable, map toggle started healthy Photon, geocoding cached a Photon coordinate, toggle disable stopped Photon, and `podman compose down` removed the container/network.
 - Photon serve verified on `127.0.0.1:2322` (`/status` healthy); `/structured` resolved `900 W Harrison St` and `/api` resolved `Example Ave & Sample St`; container-mounted Photon resolved `1234 N Clark St` as `photon`, failures became `unlocated`, and toggle enable/disable started/stopped the backend.
 
 **Verification**:
@@ -389,6 +390,12 @@ docker run --rm -p 5050:5000 -v "$PWD/app/data:/app/app/data" -v "$PWD/photon_da
     -v "$PWD/photon_data:/photon_data" \
     divvy-history-parser
   ```
+- Run through Compose (Podman or Docker):
+  ```bash
+  podman compose -f compose.yaml up --build -d
+  podman compose -f compose.yaml down
+  ```
+  `compose.yaml` mounts `app/data` writable, overlays `chicago.pmtiles` read-only, and mounts `photon_data` writable for Photon logs/locks/state.
 - Load extension unpacked:
   - Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`.
   - Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick a file in `web-extension/`.

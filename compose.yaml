@@ -1,0 +1,22 @@
+services:
+  divvy:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: divvy-history-parser
+    ports:
+      - "5050:5000"
+    volumes:
+      # Writable app data for SQLite, uploads, aliases, settings, and manual overrides.
+      - type: bind
+        source: ./app/data
+        target: /app/app/data
+      # PMTiles is read-only to the container; Flask only reads this file.
+      - type: bind
+        source: ./app/data/chicago.pmtiles
+        target: /app/app/data/chicago.pmtiles
+        read_only: true
+      # Photon needs writable logs/locks/state, so keep its data directory writable.
+      - type: bind
+        source: ./photon_data
+        target: /photon_data

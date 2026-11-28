@@ -99,6 +99,23 @@ podman run --rm -p 5050:5000 \
 
 Open `http://localhost:5050/`. The host port is 5050 because macOS Control Center already listens on port 5000. Mounting `app/data` persists `divvy.db` and `chicago.pmtiles`; mounting `photon_data` supplies the Chicago Photon database at `/photon_data`. Without these mounts the database is ephemeral inside the container and the map/Photon assets are unavailable. The image bundles Java 21 (`eclipse-temurin:21-jre`) and downloads the pinned `photon-1.3.0.jar` into `/opt/photon/photon.jar` at build time; runtime never fetches external assets. The container runs the Flask CLI on `0.0.0.0:5000` without debug/reloader.
 
+### Compose
+
+`compose.yaml` builds the same image and keeps `chicago.pmtiles` read-only while leaving `app/data` writable for SQLite and `photon_data` writable for Photon logs/locks/state:
+
+```bash
+podman compose -f compose.yaml up --build -d
+podman compose -f compose.yaml down
+```
+
+Docker Compose works identically with `docker compose -f compose.yaml up --build -d`. The compose file mounts:
+
+- `./app/data:/app/app/data` — writable app data (SQLite, uploads, aliases, settings, manual overrides)
+- `./app/data/chicago.pmtiles:/app/app/data/chicago.pmtiles:ro` — read-only PMTiles file overlay
+- `./photon_data:/photon_data` — writable Photon database/logs
+
+The read-only PMTiles overlay is verified inside the container: `chicago.pmtiles` is not writable, `divvy.db` remains writable, and Photon logs stay writable.
+
 ## Tests
 
 ```bash
