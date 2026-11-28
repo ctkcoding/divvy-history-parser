@@ -208,7 +208,33 @@ def aliases_page():
     try:
         aliases = list_aliases(conn)
         unmapped = unmapped_stations(conn)
-        return render_template("aliases.html", aliases=aliases, unmapped=unmapped)
+        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        return render_template(
+            "aliases.html",
+            aliases=aliases,
+            unmapped=unmapped,
+            map_enabled=enabled,
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/aliases/map.json")
+def aliases_map_data():
+    conn = db_conn()
+    try:
+        alias_id = request.args.get("alias_id", type=int)
+        station_raw = request.args.get("station_raw")
+        if alias_id is not None and station_raw:
+            return jsonify({"error": "Provide alias_id or station_raw, not both."}), 400
+        if alias_id is None and not station_raw:
+            return jsonify({"error": "Provide alias_id or station_raw."}), 400
+        try:
+            data = geo.alias_map_focus(conn, alias_id=alias_id, station_raw=station_raw)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        conn.commit()
+        return jsonify(data)
     finally:
         conn.close()
 

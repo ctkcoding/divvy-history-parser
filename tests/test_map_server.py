@@ -445,3 +445,69 @@ def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
     assert b"1234 N Clark St" in response.data
     assert b"Manual override" in response.data
     assert b"Address lookup" in response.data
+
+
+def test_aliases_map_json_station_and_alias_focus(map_client):
+    client, _ = map_client
+    home_id = setup_one_direction(client)
+
+    station_payload = client.get(
+        "/aliases/map.json?station_raw={}".format(
+            quote("Example Ave & Sample St", safe="")
+        )
+    ).get_json()
+    station_focus = station_payload["focus"]
+    assert station_focus["kind"] == "station"
+    assert station_focus["located"] is True
+    assert station_focus["radius_miles"] == 1.0
+    assert station_focus["radius_circle"]["properties"]["radius_miles"] == 1.0
+    assert station_focus["center"]["latitude"] == 41.910535
+
+    alias_payload = client.get(
+        "/aliases/map.json?alias_id={}".format(home_id)
+    ).get_json()
+    alias_focus = alias_payload["focus"]
+    assert alias_focus["kind"] == "alias"
+    assert alias_focus["located"] is True
+    assert alias_focus["radius_miles"] == 0.5
+    assert alias_focus["center"] == alias_focus["centroid"]
+    assert alias_focus["stations"][0]["station_raw"] == "Example Ave & Sample St"
+    assert alias_payload["attribution"] == "Protomaps © OpenStreetMap contributors"
+
+
+def test_aliases_map_json_validation(map_client):
+    client, _ = map_client
+    missing = client.get("/aliases/map.json")
+    assert missing.status_code == 400
+    assert "Provide alias_id or station_raw" in missing.get_json()["error"]
+
+    both = client.get("/aliases/map.json?alias_id=1&station_raw=Campbell")
+    assert both.status_code == 400
+    assert "not both" in both.get_json()["error"]
+
+    unknown = client.get("/aliases/map.json?alias_id=999")
+    assert unknown.status_code == 400
+    assert "does not exist" in unknown.get_json()["error"]
+
+
+def test_aliases_page_gates_map_assets(map_client):
+    client, fake_manager = map_client
+    setup_one_direction(client)
+
+    disabled = client.get("/aliases")
+    assert disabled.status_code == 200
+    assert b'class="name-link alias-map-trigger"' in disabled.data
+    assert b"data-alias-id=" in disabled.data
+    assert b"data-station-raw=" in disabled.data
+    assert b"alias-map-dialog" not in disabled.data
+    assert b"vendor/map/maplibre-gl.js" not in disabled.data
+    assert b"vendor/map/pmtiles.js" not in disabled.data
+
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    enabled = client.get("/aliases")
+    assert enabled.status_code == 200
+    assert b"alias-map-dialog" in enabled.data
+    assert b"vendor/map/maplibre-gl.css" in enabled.data
+    assert b"vendor/map/maplibre-gl.js" in enabled.data
+    assert b"vendor/map/pmtiles.js" in enabled.data
+    assert b"aliases-map.js" in enabled.data

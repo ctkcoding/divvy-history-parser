@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import re
 import sqlite3
 from datetime import datetime
@@ -29,6 +30,11 @@ CHICAGO_CITY = "Chicago"
 CHICAGO_STATE = "IL"
 CHICAGO_COUNTRY = "US"
 
+EARTH_RADIUS_MILES = 3958.8
+STATION_CONTEXT_RADIUS_MILES = 1.0
+ALIAS_CLUSTER_RADIUS_MILES = 0.5
+ALIAS_OUTLIER_RADIUS_MILES = 0.25
+
 HOUSE_NUMBER_RE = re.compile(r"^(\d+[A-Za-z]?)\s+(.+)$")
 POSTCODE_RE = re.compile(r"\b(\d{5})\b")
 INTERSECTION_RE = re.compile(r"\s&\s")
@@ -36,6 +42,62 @@ INTERSECTION_RE = re.compile(r"\s&\s")
 
 def normalize_station(station_raw: str) -> str:
     return normalize_station_raw(station_raw)
+
+
+def haversine_miles(
+    latitude_a: float, longitude_a: float, latitude_b: float, longitude_b: float
+) -> float:
+    """Great-circle distance in miles between two WGS84 coordinates."""
+    lat_a = math.radians(latitude_a)
+    lat_b = math.radians(latitude_b)
+    delta_lat = lat_b - lat_a
+    delta_lon = math.radians(longitude_b - longitude_a)
+    sin_lat = math.sin(delta_lat / 2)
+    sin_lon = math.sin(delta_lon / 2)
+    a = sin_lat * sin_lat + math.cos(lat_a) * math.cos(lat_b) * sin_lon * sin_lon
+    return 2 * EARTH_RADIUS_MILES * math.asin(math.sqrt(a))
+
+
+def destination_point(
+    latitude: float, longitude: float, distance_miles: float, bearing_degrees: float
+) -> tuple[float, float]:
+    """Return a point ``distance_miles`` away along a compass bearing."""
+    lat = math.radians(latitude)
+    lon = math.radians(longitude)
+    bearing = math.radians(bearing_degrees)
+    angular_distance = distance_miles / EARTH_RADIUS_MILES
+
+    dest_lat = math.asin(
+        math.sin(lat) * math.cos(angular_distance)
+        + math.cos(lat) * math.sin(angular_distance) * math.cos(bearing)
+    )
+    dest_lon = lon + math.atan2(
+        math.sin(bearing) * math.sin(angular_distance) * math.cos(lat),
+        math.cos(angular_distance) - math.sin(lat) * math.sin(dest_lat),
+    )
+    return math.degrees(dest_lat), math.degrees(dest_lon)
+
+
+def radius_circle(
+    latitude: float, longitude: float, radius_miles: float
+) -> dict[str, object]:
+    """Build a closed GeoJSON polygon approximating a radius circle."""
+    points: list[list[float]] = []
+    for bearing in range(0, 360, 10):
+        point_latitude, point_longitude = destination_point(
+            latitude, longitude, radius_miles, bearing
+        )
+        points.append([point_longitude, point_latitude])
+    points.append(points[0])
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Polygon", "coordinates": [points]},
+        "properties": {
+            "radius_miles": radius_miles,
+            "center_latitude": latitude,
+            "center_longitude": longitude,
+        },
+    }
 
 
 def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, float]]:
@@ -428,6 +490,186 @@ def _unmapped_station_rows(conn: sqlite3.Connection) -> list[dict[str, object]]:
             )
         result.append(item)
     return result
+
+
+def _member_payload(station_raw: str, location: dict[str, object] | None) -> dict[str, object]:
+    member: dict[str, object] = {
+        "station_raw": station_raw,
+        "latitude": None,
+        "longitude": None,
+        "source": None,
+        "geocode_error": None,
+        "located": False,
+    }
+    if location is not None:
+        member.update(
+            {
+                "latitude": location["latitude"],
+                "longitude": location["longitude"],
+                "source": location["source"],
+                "geocode_error": location["geocode_error"],
+            }
+        )
+        member["located"] = (
+            location["latitude"] is not None and location["longitude"] is not None
+        )
+    return member
+
+
+def alias_map_focus(
+    conn: sqlite3.Connection,
+    alias_id: int | None = None,
+    station_raw: str | None = None,
+) -> dict[str, object]:
+    """Build focused map context for one unmapped station or one alias.
+
+    Unmapped stations use a 1-mile radius around the station. Aliases normally
+    use a 1/2-mile radius around the centroid; when a member is farther than
+    1/2 mile from the centroid, a 1/4-mile radius around that outlier station
+    is used while all located members remain on the map.
+    """
+    sync_station_locations(conn)
+
+    if alias_id is not None and station_raw:
+        raise ValueError("Provide either alias_id or station_raw, not both.")
+    if alias_id is None and not station_raw:
+        raise ValueError("Provide alias_id or station_raw.")
+
+    if station_raw is not None:
+        station = normalize_station(station_raw)
+        if not station:
+            raise ValueError("Station name cannot be empty.")
+        location = station_location(conn, station)
+        member = _member_payload(station, location)
+        located = member["located"]
+        focus: dict[str, object] = {
+            "kind": "station",
+            "title": station,
+            "name": station,
+            "station_raw": station,
+            "alias_id": None,
+            "radius_miles": STATION_CONTEXT_RADIUS_MILES,
+            "center": (
+                {
+                    "latitude": member["latitude"],
+                    "longitude": member["longitude"],
+                }
+                if located
+                else None
+            ),
+            "centroid": None,
+            "farthest_station": None,
+            "spread_miles": None,
+            "stations": [member],
+            "unlocated": [] if located else [member],
+            "located": located,
+            "radius_circle": (
+                radius_circle(
+                    member["latitude"], member["longitude"], STATION_CONTEXT_RADIUS_MILES
+                )
+                if located
+                else None
+            ),
+            "caption": (
+                "1-mile radius around this station"
+                if located
+                else "No coordinates yet for this station"
+            ),
+        }
+        return {
+            "focus": focus,
+            "bbox": list(CHICAGO_BBOX),
+            "attribution": "Protomaps © OpenStreetMap contributors",
+        }
+
+    aliases = _alias_rows(conn)
+    alias = next((item for item in aliases if item["id"] == alias_id), None)
+    if alias is None:
+        raise ValueError(f"Alias {alias_id} does not exist.")
+
+    members = list(alias["stations"])
+    located_members = [
+        member
+        for member in members
+        if member["latitude"] is not None and member["longitude"] is not None
+    ]
+    unlocated = [
+        member
+        for member in members
+        if member["latitude"] is None or member["longitude"] is None
+    ]
+    centroid = (
+        {"latitude": alias["latitude"], "longitude": alias["longitude"]}
+        if located_members
+        else None
+    )
+
+    focus = {
+        "kind": "alias",
+        "title": alias["name"],
+        "name": alias["name"],
+        "station_raw": None,
+        "alias_id": alias["id"],
+        "radius_miles": None,
+        "center": None,
+        "centroid": centroid,
+        "farthest_station": None,
+        "spread_miles": None,
+        "stations": members,
+        "unlocated": unlocated,
+        "located": bool(located_members),
+        "radius_circle": None,
+        "caption": "No coordinates yet for this alias",
+    }
+
+    if located_members and centroid is not None:
+        farthest = max(
+            located_members,
+            key=lambda member: haversine_miles(
+                centroid["latitude"],
+                centroid["longitude"],
+                member["latitude"],
+                member["longitude"],
+            ),
+        )
+        spread_miles = haversine_miles(
+            centroid["latitude"],
+            centroid["longitude"],
+            farthest["latitude"],
+            farthest["longitude"],
+        )
+        if spread_miles > ALIAS_CLUSTER_RADIUS_MILES:
+            radius_miles = ALIAS_OUTLIER_RADIUS_MILES
+            center = {
+                "latitude": farthest["latitude"],
+                "longitude": farthest["longitude"],
+            }
+            caption = (
+                f"1/4-mile radius around outlier station '{farthest['station_raw']}' "
+                f"({spread_miles:.2f} mi from the alias centroid)"
+            )
+        else:
+            radius_miles = ALIAS_CLUSTER_RADIUS_MILES
+            center = centroid
+            caption = "1/2-mile radius around the alias centroid"
+        focus.update(
+            {
+                "radius_miles": radius_miles,
+                "center": center,
+                "farthest_station": farthest,
+                "spread_miles": spread_miles,
+                "radius_circle": radius_circle(
+                    center["latitude"], center["longitude"], radius_miles
+                ),
+                "caption": caption,
+            }
+        )
+
+    return {
+        "focus": focus,
+        "bbox": list(CHICAGO_BBOX),
+        "attribution": "Protomaps © OpenStreetMap contributors",
+    }
 
 
 def unlocated_stations(conn: sqlite3.Connection) -> list[dict[str, object]]:

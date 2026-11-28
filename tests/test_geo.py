@@ -1,3 +1,5 @@
+import pytest
+
 from app import geo
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
@@ -362,3 +364,93 @@ def test_resolve_station_returns_existing_manual_override(memory_db):
     assert location["source"] == "manual"
     assert location["latitude"] == 40.0
     assert location["longitude"] == -88.0
+
+
+def test_haversine_and_radius_circle_geometry(memory_db):
+    setup_home_work(memory_db)
+    geo.sync_station_locations(memory_db)
+    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
+    western = geo.station_location(memory_db, "Test Rd & Demo Blvd")
+    assert campbell["latitude"] == 41.910535
+    assert western["latitude"] == 41.91552
+
+    distance = geo.haversine_miles(
+        campbell["latitude"], campbell["longitude"],
+        western["latitude"], western["longitude"],
+    )
+    assert 0 < distance < 1
+
+    circle = geo.radius_circle(campbell["latitude"], campbell["longitude"], 1.0)
+    ring = circle["geometry"]["coordinates"][0]
+    assert ring[0] == ring[-1]
+    assert circle["properties"]["radius_miles"] == 1.0
+    for longitude, latitude in ring[:-1]:
+        assert geo.haversine_miles(
+            campbell["latitude"], campbell["longitude"], latitude, longitude
+        ) == pytest.approx(1.0, abs=0.05)
+
+
+def test_alias_map_focus_station_uses_one_mile_radius(memory_db):
+    setup_home_work(memory_db)
+    data = geo.alias_map_focus(memory_db, station_raw="Example Ave & Sample St")
+    focus = data["focus"]
+    assert focus["kind"] == "station"
+    assert focus["located"] is True
+    assert focus["radius_miles"] == 1.0
+    assert focus["center"]["latitude"] == 41.910535
+    assert focus["center"]["longitude"] == -87.689556
+    assert focus["radius_circle"]["properties"]["radius_miles"] == 1.0
+    assert focus["unlocated"] == []
+
+
+def test_alias_map_focus_unlocated_station_keeps_entry(memory_db):
+    data = geo.alias_map_focus(memory_db, station_raw="9999 Unknown Test Ave")
+    focus = data["focus"]
+    assert focus["kind"] == "station"
+    assert focus["located"] is False
+    assert focus["radius_miles"] == 1.0
+    assert focus["center"] is None
+    assert focus["radius_circle"] is None
+    assert focus["stations"][0]["station_raw"] == "9999 Unknown Test Ave"
+    assert focus["unlocated"][0]["station_raw"] == "9999 Unknown Test Ave"
+
+
+def test_alias_map_focus_cluster_uses_half_mile_centroid(memory_db):
+    home, _ = setup_home_work(memory_db)
+    data = geo.alias_map_focus(memory_db, alias_id=home)
+    focus = data["focus"]
+    assert focus["kind"] == "alias"
+    assert focus["located"] is True
+    assert focus["radius_miles"] == 0.5
+    assert focus["center"] == focus["centroid"]
+    assert focus["radius_circle"]["properties"]["radius_miles"] == 0.5
+    assert focus["spread_miles"] <= 0.5
+    assert focus["caption"] == "1/2-mile radius around the alias centroid"
+
+
+def test_alias_map_focus_spread_uses_quarter_mile_outlier(memory_db):
+    home = create_alias(memory_db, "home")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, home, "Test Rd & Demo Blvd")
+    assign_station(memory_db, home, "Remote Test Station")
+    geo.manual_override(memory_db, "Remote Test Station", 41.95, -87.60)
+
+    data = geo.alias_map_focus(memory_db, alias_id=home)
+    focus = data["focus"]
+    assert focus["located"] is True
+    assert focus["spread_miles"] > 0.5
+    assert focus["radius_miles"] == 0.25
+    assert focus["center"]["latitude"] == 41.95
+    assert focus["center"]["longitude"] == -87.60
+    assert focus["farthest_station"]["station_raw"] == "Remote Test Station"
+    assert focus["radius_circle"]["properties"]["radius_miles"] == 0.25
+    assert "Remote Test Station" in focus["caption"]
+
+
+def test_alias_map_focus_rejects_missing_or_ambiguous_targets(memory_db):
+    with pytest.raises(ValueError, match="Provide alias_id or station_raw"):
+        geo.alias_map_focus(memory_db)
+    with pytest.raises(ValueError, match="not both"):
+        geo.alias_map_focus(memory_db, alias_id=1, station_raw="Example Ave & Sample St")
+    with pytest.raises(ValueError, match="does not exist"):
+        geo.alias_map_focus(memory_db, alias_id=999)

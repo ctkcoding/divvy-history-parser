@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% import "_alias_picker.html" as alias_picker %}
 {% block title %}Aliases{% endblock %}
+
+{% block extra_head %}
+{% if map_enabled %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/map/maplibre-gl.css') }}">
+{% endif %}
+{% endblock %}
+
 {% block content %}
 <section class="card">
   <h2>Create alias</h2>
@@ -23,7 +30,11 @@
     <tr><th>Name</th><th>Stations</th><th>Actions</th></tr>
     {% for alias in aliases %}
     <tr>
-      <td>{{ alias.name }}</td>
+      <td>
+        <button type="button" class="name-link alias-map-trigger"
+                data-alias-id="{{ alias.id }}" data-name="{{ alias.name }}"
+                title="Show alias stations on the map">{{ alias.name }}</button>
+      </td>
       <td>
         {% if alias.stations %}
           {% for station in alias.stations %}
@@ -72,7 +83,11 @@
     <tr><th>Station</th><th>Ride appearances</th><th>Map to alias</th></tr>
     {% for station in unmapped %}
     <tr>
-      <td>{{ station.station_raw }}</td>
+      <td>
+        <button type="button" class="name-link alias-map-trigger"
+                data-station-raw="{{ station.station_raw }}" data-name="{{ station.station_raw }}"
+                title="Show station on the map">{{ station.station_raw }}</button>
+      </td>
       <td><span class="badge">{{ station.ride_count }}</span></td>
       <td>
         {% if aliases %}
@@ -92,8 +107,27 @@
   <p class="hint">All stations are mapped.</p>
   {% endif %}
 </section>
+
+{% if map_enabled %}
+<dialog id="alias-map-dialog" class="map-dialog" aria-labelledby="alias-map-title">
+  <div class="map-dialog-head">
+    <h3 id="alias-map-title">Station map</h3>
+    <button type="button" id="alias-map-close">Close</button>
+  </div>
+  <p id="alias-map-caption" class="hint"></p>
+  <div id="alias-map-canvas" class="map-canvas"></div>
+  <div id="alias-map-status" class="hint"></div>
+  <p class="attribution">Protomaps © OpenStreetMap contributors</p>
+</dialog>
+{% endif %}
+<div id="alias-map-notice" class="hint"></div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
+{% if map_enabled %}
+<script src="{{ url_for('static', filename='vendor/map/pmtiles.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/map/maplibre-gl.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='aliases-map.js') }}" defer></script>
 {% endblock %}

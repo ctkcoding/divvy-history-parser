@@ -18,6 +18,8 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - locations that cannot be resolved are listed as unlocated and can be corrected with a manual latitude/longitude override
   - alias stations, unmapped stations, route endpoints, and ride-level start/end markers are shown; endpoint filters use actual ride direction and show direction-specific counts
   - route grouping can switch between alias endpoints (centroid lines) and actual raw station endpoints (station-coordinate lines); endpoint filters follow the selected grouping, and ride markers always show actual start/end stations
+  - clicking an unmapped station name on the Aliases tab opens focused local map context with a 1-mile radius around that station
+  - clicking an alias name shows all member stations plus the alias centroid with a 1/2-mile radius around the centroid; when the farthest station is more than 1/2 mile from the centroid, a 1/4-mile radius around that outlier station is used while every member remains visible
   - struck routes are greyed/dashed on the map
   - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
   - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it
