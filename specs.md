@@ -8,6 +8,7 @@ This repo should cover two main parts. one is simple and the other has a few lin
 - allow me to set custom names for different start and stop locations (ie home, work, beach, etc)
 - custom names should be able to have multiple stations per name since multiple stations can all be near one real-world landmark
 - auto collect routes in a list by shared start and/or end point using custom names or unmapped raw locations by frequency
+  - route rows show frequency, example raw station names, and first/last-seen metadata; alias-endpoint routes list representative raw stations alongside the alias names
 - a review page that will allow me to strike routes from future needs
   - clicking a route’s location pair opens a focused offline map dialog showing alias centroid/member stations or unmapped station coordinates plus the route line; active routes are blue and struck routes grey/dashed
   - strike/undo actions preserve the current pagination page and scroll back to the affected route row instead of jumping to the top
@@ -26,4 +27,5 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - focus radii define viewport framing only; no literal circle outline is drawn on the map
   - struck routes are greyed/dashed on the map
   - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
+  - the Chicago tile archive covers east Chicago/lakefront beyond -87.50 so low-zoom tiles include roads and landuse; dense route lines use zoom-scaled opacity/width so streets remain visible behind routes, and the map background uses a beige fallback rather than grey
   - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it

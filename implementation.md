@@ -263,7 +263,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Create "home" with multiple stations; import a ride whose start station maps to "home"; confirm normalized ride links to the alias. Confirm a station cannot belong to multiple aliases.
 
-### Phase 7 — Completed: route collection by frequency
+### Phase 7 — Partially completed: route collection by frequency (example raw stations pending)
 - Define routes as unordered alias pairs regardless of direction; canonicalize the pair (e.g., smaller alias ID first).
 - Aggregate all-time ride counts by route; combine both directions.
 - Sort descending by frequency.
@@ -274,6 +274,8 @@ All open questions were resolved during planning (see Confirmed decisions). This
 **Verification**: With sample rides and aliases, route counts combine both directions, match expected all-time frequencies, and endpoint filters return correct routes.
 
 **Post-implementation extension**: routes were generalized to include unmapped raw station endpoints. The routes endpoint dropdown combines aliases and unmapped stations ranked by distinct trip count then route count, with counts displayed. Routes, Review, and Cost paginate at 200 rows; endpoint filters reset to page 1. Mapping/reassigning/unmapping a station that changes struck routes shows a pre-commit confirmation dialog offering strike migration or discard; multiple affected strikes collapsing into one route combine unique reasons.
+
+**Pending completion**: The required "example raw stations" display remains incomplete. Alias-endpoint routes currently show only alias names; unmapped station endpoints show raw station names. Add representative raw station examples for alias-endpoint routes derived from rides mapping to the route pair, render them in the Routes table, cover them in `tests/test_routes.py`, and update the Phase 7 check. Detailed completion notes: `plans/phase_7.md` §Pending completion.
 
 ### Phase 8 — Completed: review and strike routes
 - Build a review page listing routes with strike controls and reason text.
@@ -384,6 +386,35 @@ parser/venv/bin/python app/server.py   # open /rides
 ```
 Upload the current capture, confirm raw fields/counts, filter by upload, assign aliases and confirm raw station text plus alias badges, and confirm pagination for both sections.
 
+### Phase 16 — Pending: map grey-area fixes and diagnostic logging cleanup
+- Research is recorded in `plans/map_fix.md`; the grey rectangle visible at zoom ~10.02 comes from three factors: the PMTiles archive east bbox ends at `-87.50`, cutting off east Chicago/lakefront tiles (`z10/263/380` is 951 bytes with boundaries/earth/places/water only, no roads/landuse); dense route lines obscure downtown detail at low zoom even on populated tiles (`z10/262/380`); and the style background `#cccccc` shows through as grey where tiles are empty or obscured.
+- Rebuild `app/data/chicago.pmtiles` with a wider east bbox: change `BBOX` in `scripts/build_pmtiles.sh` from `-87.95,41.60,-87.50,42.15` to `-87.95,41.60,-87.30,42.15` (or `-87.00`), keeping pinned build `20261127.pmtiles` and maxzoom 15. Verify `pmtiles show` bounds and that tile `10 263 380` includes roads/landuse; update documented bounds/sizes in README/AGENTS and superseded Phase 14 notes.
+- Add zoom-based opacity/width for `route-lines` in `app/static/map.js`: interpolate `line-opacity` by zoom (for example ~0.25 at zoom 10 rising to ~0.65 at zoom 12), optionally reduce low-zoom `line-width`; preserve struck route grey/dashed styling and popup/click behavior.
+- Change the map style background in `app/static/vendor/map/style.json` from `#cccccc` to beige (`#e2dfda`), keeping local glyph/sprite/source paths and attribution unchanged.
+- Add diagnostic tile x/y logging to the PMTiles protocol wrapper and MapLibre error logging (optionally add a route-layer toggle) to confirm the grey source; after confirmation, remove temporary zoom/tile logs or keep only deliberate diagnostics (diagnostic logging cleanup). Detailed notes: `plans/phase_16.md`.
+- Verification: rebuild the archive; confirm east tiles include roads/landuse; run the app/container with host-mounted assets; zoom to ~10.02 and confirm the grey rectangle is gone with streets visible behind routes and routes still readable; confirm HTTP range serving and offline behavior remain intact; run `parser/venv/bin/python -m pytest tests`.
+
+### Phase 17 — Pending: build-input cleanup
+- Discussed but not executed; no files deleted yet. Run cleanup only after Phase 16's PMTiles rebuild and verification are complete.
+- Safe deletion candidates once rebuilding is done: PMTiles CLI source archive (`build/tmp/pmtiles/pmtiles.zip`), the USA Photon dump (`build/tmp/photon/photon-dump-usa.jsonl.zst`), filtered Chicago JSONL (`build/tmp/photon/chicago.jsonl`), and the PMTiles CLI binary (`build/tmp/pmtiles/pmtiles`) if not rebuilding.
+- Keep host assets and required runtime/build inputs: `app/data/chicago.pmtiles`, `photon_data/photon_data`, `app/data/divvy_stations.csv`, local Photon jar `build/tmp/photon/photon-1.3.0.jar` (or container `/opt/photon/photon.jar`), build scripts, and vendored assets.
+- Do not delete the PMTiles CLI binary or source archive until the PMTiles rebuild is done. Verify remaining assets, rebuild scripts, and pytest remain healthy; delete no committed files. Detailed notes: `plans/phase_17.md`.
+
+## Revisit/decide (not required; revisit if desired)
+
+- **Address lookup preview/accept flow** — Superseded and not implemented. The original plan to move the standalone Address lookup section above Unlocated locations, show a suggested Photon point on an inline mini map, and offer an Accept button was replaced by the simpler per-row **Look up with Photon** immediate-commit flow; the standalone address lookup form was removed entirely. Revisit if a preview-before-commit suggestion workflow is desired.
+- **In-place manual overrides and endpoint picker refresh** — Manual override forms still submit as native POSTs and redirect to `/map`, causing a full page reload. After an in-place AJAX Photon lookup, endpoint picker dropdown labels are not refreshed; only the row and `/map/data.json` map data update. Revisit for AJAX parity if desired.
+
+## Optional extensions (not required; defer unless requested)
+
+- **Per-ride pricing mode** — Price each historical ride from its own bike type and duration, or simulate projected rides from the observed mix/duration distribution, instead of using route-level expected/average pricing.
+- **Observed tax source/prevalence** — Derive tax prevalence or an observed tax source from post-pivot active-route e-bike rides; tax currently remains the manual 15% setting.
+- **Exact dock-no-classic program detection** — Verify the free e-bike program condition (no classic bike available at the dock) beyond the `$0.00` “Ebike ride with low assist” price label; this would need dock inventory data or another signal.
+- **UI display of the free-program flag** — Surface `rides.free_ebike_program` in the Rides tab; the flag is currently stored in SQLite but not displayed.
+- **Optional DB CLI init command** — Phase 5 says an optional CLI init command for `app/db.py`; none exists. Schema initialization is automatic via `ensure_db`/`init_db` on first run.
+- **Collapsed-card re-expand/re-rip note** — `issues.html` does not mention that collapsed cards can be re-expanded/re-ripped before cleaning; add a UI hint if desired.
+- **Legacy `output.csv` artifact** — The gitignored legacy CSV artifact still exists in the repo root; optional cleanup only, since the CLI/CSV workflow is already retired.
+
 ## Build and run commands
 
 - Install dependencies (venv pip script is broken):
@@ -446,7 +477,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.
-- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost.
+- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost. Route rows show frequency, first/last-seen metadata, and example raw station names for alias and unmapped endpoints.
 - Review page persists strike decisions/reasons, supports undo, and excludes struck routes from future-needs/cost views while retaining historical frequency.
 - Cost page implements the `pricing.md` two-tier model with configurable membership fee, bike/duration assumptions, parking source (manual or observed basis-aware prevalence), tax assumptions, projection basis/multiplier, and annual totals; Annual totals render after Settings, active routes are ranked by modeled annual cost, struck routes are excluded, and price-breakdown line items feed historical parking-rate derivation plus free-program flags.
 - Date/time raw strings are stored under the Chicago/Central US assumption; no other timezone handling.
