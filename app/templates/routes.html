@@ -47,9 +47,11 @@
     {% for route in routes %}
     <tr class="{% if route.struck %}struck{% endif %}">
       <td>
-        {% if route.endpoint_a_kind == 'station' %}{{ route.endpoint_a_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_a_name }}{% endif %}
+        {% if route.endpoint_a_kind == 'station' %}{{ route.endpoint_a_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_a_name }}
+          {% if route.endpoint_a_example_stations %}<span class="example-stations">{{ route.endpoint_a_example_stations|join(', ') }}</span>{% endif %}{% endif %}
         ↔
-        {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}{% endif %}
+        {% if route.endpoint_b_kind == 'station' %}{{ route.endpoint_b_name }} <span class="badge warn">unmapped</span>{% else %}{{ route.endpoint_b_name }}
+          {% if route.endpoint_b_example_stations %}<span class="example-stations">{{ route.endpoint_b_example_stations|join(', ') }}</span>{% endif %}{% endif %}
       </td>
       <td><span class="badge">{{ route.ride_count }}</span></td>
       {% if selected_endpoint_key and selected_endpoint %}

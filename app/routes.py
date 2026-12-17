@@ -13,6 +13,8 @@ TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 PIVOT_DATE = datetime(2024, 1, 1)
 PIVOT_LABEL = "January 1, 2024"
 
+MAX_EXAMPLE_STATIONS = 3
+
 
 def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
     """Alias-only canonical pair retained for alias route comparisons."""
@@ -341,6 +343,50 @@ def _endpoint_columns(endpoint_key: str) -> dict[str, object]:
     if kind == "alias":
         return {"kind": "alias", "alias_id": value, "station_raw": None}
     return {"kind": "station", "alias_id": None, "station_raw": value}
+
+
+def _route_example_stations(
+    conn: sqlite3.Connection, alias_map: dict[str, int]
+) -> dict[tuple[str, str], dict[str, list[str]]]:
+    """Representative raw station names observed at each route endpoint.
+
+    Raw station counts are collected for each endpoint key across both directions
+    of the canonical unordered route. Lists are ordered by frequency descending
+    then raw station name ascending, and capped for display.
+    """
+    rows = conn.execute(
+        """
+        SELECT start_station_raw, end_station_raw
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
+    ).fetchall()
+
+    counts: dict[tuple[str, str], dict[str, dict[str, int]]] = {}
+    for row in rows:
+        start_raw = normalize_station_raw(row["start_station_raw"])
+        end_raw = normalize_station_raw(row["end_station_raw"])
+        start_key = _endpoint_key_for_station(start_raw, alias_map)
+        end_key = _endpoint_key_for_station(end_raw, alias_map)
+        pair = canonical_endpoint_pair(start_key, end_key)
+        by_endpoint = counts.setdefault(pair, {})
+        for key, raw in ((start_key, start_raw), (end_key, end_raw)):
+            station_counts = by_endpoint.setdefault(key, {})
+            station_counts[raw] = station_counts.get(raw, 0) + 1
+
+    examples: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for pair, by_endpoint in counts.items():
+        endpoint_lists: dict[str, list[str]] = {}
+        for key, station_counts in by_endpoint.items():
+            ordered = sorted(
+                station_counts.items(),
+                key=lambda item: (-item[1], item[0].casefold(), item[0]),
+            )
+            endpoint_lists[key] = [
+                station for station, _count in ordered[:MAX_EXAMPLE_STATIONS]
+            ]
+        examples[pair] = endpoint_lists
+    return examples
 
 
 def rebuild_routes(conn: sqlite3.Connection) -> None:
@@ -833,6 +879,9 @@ def get_routes(
     touching the endpoint at either start or end. Filtered rows include
     ``start_count`` and ``end_count`` alongside the combined ``ride_count``.
     ``period`` trims endpoint counts to the selected before/after period.
+    Alias endpoints carry capped representative raw station lists in
+    ``endpoint_a_example_stations`` and ``endpoint_b_example_stations``;
+    unmapped endpoints carry their raw station name in the matching list.
     """
     rows = conn.execute(
         """
@@ -855,6 +904,21 @@ def get_routes(
 
     if period not in {None, "all", "before", "after"}:
         raise ValueError("period must be 'all', 'before', or 'after'")
+
+    examples = _route_example_stations(conn, _alias_station_map(conn))
+    enriched_rows: list[dict[str, object]] = []
+    for row in rows:
+        item = dict(row)
+        pair = (item["endpoint_a_key"], item["endpoint_b_key"])
+        pair_examples = examples.get(pair, {})
+        item["endpoint_a_example_stations"] = pair_examples.get(
+            item["endpoint_a_key"], []
+        )
+        item["endpoint_b_example_stations"] = pair_examples.get(
+            item["endpoint_b_key"], []
+        )
+        enriched_rows.append(item)
+    rows = enriched_rows
 
     if endpoint_key is not None and endpoint is not None:
         if endpoint not in {"start", "end", "both"}:

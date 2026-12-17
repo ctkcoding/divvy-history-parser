@@ -4,12 +4,14 @@
 # Requires the `pmtiles` CLI (https://github.com/protomaps/go-pmtiles).
 # The resulting file is a host-mounted asset at app/data/chicago.pmtiles and is
 # deliberately excluded from the container image and git history.
+# The original 20261127.pmtiles pin is no longer hosted (HTTP 404); the default
+# below is pinned to the available 20261216.pmtiles build.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-PROTOMAPS_BUILD="${PROTOMAPS_BUILD:-https://build.protomaps.com/20261127.pmtiles}"
-BBOX="${BBOX:--87.95,41.60,-87.50,42.15}"
+PROTOMAPS_BUILD="${PROTOMAPS_BUILD:-https://build.protomaps.com/20261216.pmtiles}"
+BBOX="${BBOX:--87.95,41.60,-87.30,42.15}"
 MAXZOOM="${MAXZOOM:-15}"
 OUTPUT="${OUTPUT:-${PROJECT_ROOT}/app/data/chicago.pmtiles}"
 PMTILES_BIN="${PMTILES_BIN:-pmtiles}"

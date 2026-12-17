@@ -158,6 +158,12 @@ tr.struck td { color: var(--muted); }
 table.preview th { width: 12rem; }
 
 /* stacked first/last seen lines inside one cell, with no internal borders */
+.example-stations {
+  display: block;
+  color: var(--muted);
+  font-size: .8rem;
+}
+
 .seen-cell { white-space: normal; }
 .seen-line { display: block; }
 .seen-line + .seen-line { margin-top: .1rem; }

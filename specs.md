@@ -9,6 +9,9 @@ This repo should cover two main parts. one is simple and the other has a few lin
 - custom names should be able to have multiple stations per name since multiple stations can all be near one real-world landmark
 - auto collect routes in a list by shared start and/or end point using custom names or unmapped raw locations by frequency
   - route rows show frequency, example raw station names, and first/last-seen metadata; alias-endpoint routes list representative raw stations alongside the alias names
+  - routes compare normalized before/after frequency trends against the January 1, 2024 pivot (rates as rides/year over archive-span period lengths, ranked tiers over distinct active frequency levels, red shades for more before, green for more after, grey/black for about even)
+  - routes support period filters (`all`, `before`, `after` trimming rides and seen dates while trend counts stay full), trend filtering, and endpoint filters, with pagination preserving filters
+- a Patterns tab that detects unusually frequent ride windows per route using a Poisson scan over daily windows (3/7/14/30/60/90/180/365 days), baseline per-route long-term rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood, plus global all-ride windows; routes with fewer than 5 rides are skipped and counted, eligible routes paginate at 200 rows, and patterns are independent of the January 1, 2024 pivot
 - a review page that will allow me to strike routes from future needs
   - clicking a route’s location pair opens a focused offline map dialog showing alias centroid/member stations or unmapped station coordinates plus the route line; active routes are blue and struck routes grey/dashed
   - strike/undo actions preserve the current pagination page and scroll back to the affected route row instead of jumping to the top
@@ -27,5 +30,5 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - focus radii define viewport framing only; no literal circle outline is drawn on the map
   - struck routes are greyed/dashed on the map
   - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
-  - the Chicago tile archive covers east Chicago/lakefront beyond -87.50 so low-zoom tiles include roads and landuse; dense route lines use zoom-scaled opacity/width so streets remain visible behind routes, and the map background uses a beige fallback rather than grey
+  - the Chicago tile archive covers east Chicago/lakefront beyond -87.50 (bounds `-87.95,41.60`–`-87.30,42.15`); open-lake tile `z10/263/380` renders boundaries/earth/places/water, while south-lakefront `z10/263/381` and downtown `z10/262/380` include roads and landuse; dense route lines use zoom-scaled opacity/width so streets remain visible behind routes, and the map background uses beige `#e2dfda` rather than grey
   - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it

@@ -7,8 +7,8 @@
 ## Sources reviewed
 
 - `specs.md` — requirements/roadmap.
-- `README.md` — current usage and TODOs.
-- `parser/divvy.py` — current CLI parser.
+- `README.md` — current usage and commands.
+- `parser/ride_parser.py` — reusable parser module (legacy `parser/divvy.py` CLI/CSV retired).
 - `web-extension/manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`, `offscreen.html`, `offscreen.js`, `README.md`.
 - `data/2026/Ride history _ Divvy-1735000000000.html` — current valid, up-to-date full-page capture from the extension after Rip All Rides (gitignored).
 - `data/2026/divvy_rip_20240115.html` — point-in-time snapshot of the Divvy page when the extension was built: first two rides expanded, remaining collapsed, Show More button present (gitignored).
@@ -20,46 +20,29 @@
 ### Browser extension
 - Generic "Page-HTML-Ripper". **This remains the intended extension design** per user direction: it expands ride cards and downloads full HTML; it does not parse or extract ride data.
 - Popup actions:
+  - **Rip All Rides** runs Load All Rides → Ride Details → Rip Page automatically.
   - **Load All Rides** repeatedly clicks `button[data-testid="DATA_TESTID_SHOW_MORE"]` until it disappears or is disabled.
   - **Ride Details** clicks every `button[data-testid="core-ui-icon-button"]` to expand ride cards, then cleans up overlays/scroll locks.
   - **Rip Page** injects `content.js`, which sends the page HTML to the background script; the background downloads `<sanitized-title>-<timestamp>.html`.
 - Manifest is MV3 with both `background.scripts` (Firefox 121+) and `background.service_worker` (Chrome 121+); Chrome ignores scripts, Firefox uses scripts. Chrome downloads through `offscreen.html`/`offscreen.js` because MV3 service workers cannot call `URL.createObjectURL`; Firefox downloads from its background page.
 - `background.js` uses `api = browser || chrome` for extension APIs, and injected functions use `extApi = browser || chrome`.
 
-### Parser
-- `parser/divvy.py` is a single CLI script: `python divvy.py <html-file>`.
-- It scans for `div[class*="Components__Wrapper"]` cards and extracts only:
-  - Date
-  - Start station
-  - Start time
-  - End station
-  - End time
-- It writes `output.csv` in the **current working directory** (hardcoded), always writes a header, and exits 1 when no wrapper cards are found.
-- It relies on styled-components hashed classes:
-  - `sc-cx1xxi-0 eOzbdu` for the date
-  - `Components__Start-sc-1yewqdd-0 bSShsJ`
-  - `Components__End-sc-1yewqdd-1 dUHFFN`
-  - `sc-cx1xxi-0 bRSchk` for stations
-  - `Components__TextMuted-sc-19oq86k-0 bepYxb` for start/end times
-- Trips without a start block still produce a CSV row with blank fields.
-- It ignores price, duration, bike ID/type, and ride-detail error/collapsed states, even though those exist in the sample markup.
-- This CLI/CSV path is legacy and will be dropped once the web UI exists.
-
-### README
-- Usage says the parser takes a stripped fragment: only the `<div class="Components__Wrapper...">` block, nothing higher in the chain.
-- TODOs: "date-version this" parser; "tool for mapping meaning of stations."
-- Per specs and user decisions, full-page extension HTML is accepted, and the legacy CLI/CSV workflow is dropped.
+### Parser and app
+- `parser/ride_parser.py` scans ride cards anywhere in the document, preferring `data-testid` anchors with styled-components class fallbacks; returns structured records with raw date/times/stations, duration, price total and price-breakdown line items (`price_items`, `has_parking_fee`, `free_ebike_program`), bike ID/type, details status, and raw card snippets for quarantine.
+- The legacy `parser/divvy.py` CLI/CSV path is retired; no standalone parser CLI remains.
+- `app/` is a Flask web app: `server.py` (routes/UI), `db.py` (SQLite schema), `ingest.py` (upload → parse → validate → import), `aliases.py`, `routes.py`, `periods.py` (Poisson-scan frequency windows), `cost.py`, `pricing.py`, `geo.py`, `photon.py`, Jinja templates (`upload.html`, `aliases.html`, `routes.html`, `review.html`, `issues.html`, `cost.html`, `map.html`, `rides.html`, `patterns.html`), and `app/static/` (including offline `map.js`, `style.css`).
+- `README.md` describes the web app workflow and commands; legacy CLI/CSV instructions are removed.
 
 ### Sample data (local, gitignored)
-- `data/2026/Ride history _ Divvy-1735000000000.html`: current valid, up-to-date full-page capture from the extension after Rip All Rides; use as the primary current input.
-- `data/2026/divvy_rip_20240115.html`: point-in-time snapshot of the Divvy page when the extension was built; first two rides expanded, remaining collapsed, Show More button present. Use for regression/quarantine checks.
+- `data/2026/Ride history _ Divvy-1735000000000.html`: current valid, up-to-date full-page capture from the extension after Rip All Rides; use as the primary current input. Parses complete cards (one missing end station quarantined).
+- `data/2026/divvy_rip_20240115.html`: point-in-time snapshot of the Divvy page when the extension was built; first two rides expanded, remaining collapsed, Show More button present. Parses complete and collapsed.
 - `data/2025/single.html`: one complete, expanded ride.
 - `data/2025/double.html`: two complete, expanded rides.
 - `data/2025/24_hist.html`: 930 ride cards, of which:
   - 901 have complete expanded details (`DATA_TESTID_RIDE_DETAILS_INFO`).
   - 20 show `DATA_TESTID_RIDE_DETAILS_ERROR` ("Something went wrong, please try again later.").
   - 9 have no details container (collapsed / not expanded).
-- Observed fields beyond the current parser:
+- Parsed fields include:
   - Price summary (`Price: $0.00`) and price breakdown line items/total.
   - Duration (`Duration: 7 min`).
   - Bike ID (`75520`, `463-6007`) and bike type from image `src` (`divvy_bike_classic_v2`, `divvy_bike_cosmo`).
@@ -67,10 +50,10 @@
 - `data/2025/double.json` is exploratory `html-to-json` output; it is not consumed by the parser.
 
 ### Environment
-- `parser/venv` exists with bs4, pandas, numpy, html-to-json, lxml, etc.
-- There is no `requirements.txt`, package manifest, test suite, lint config, or CI.
+- `parser/venv` exists; dependencies are listed in `requirements.txt` and installed with `parser/venv/bin/python -m pip install -r requirements.txt`.
 - `parser/venv/bin/pip` is broken (shebang and `pyvenv.cfg` point to `/Users/example/...`); `parser/venv/bin/python` works, and `parser/venv/bin/python -m pip` can install packages.
-- `data/`, `output.csv`, `parser/venv/`, and `/web-extension/web-ext-artifacts/*` are gitignored.
+- `tests/` contains pytest tests and committed fixtures; no CI or lint config exists.
+- `data/`, `output.csv`, `parser/venv/`, `/web-extension/web-ext-artifacts/*`, `app/data/divvy.db`, `app/data/chicago.pmtiles`, `photon_data/`, and `build/` are gitignored.
 
 ## Requirements from `specs.md`
 
@@ -113,13 +96,15 @@ All previously open questions are resolved; no unresolved questions remain.
 5. **Alias uniqueness**: one station belongs to exactly one alias; reassignment is allowed.
 6. **Routes**: unordered endpoint pair (alias or unmapped raw station) regardless of direction; all-time frequency; endpoint-filter views for routes touching either endpoint type; dropdown ranked by trip count with trip/route counts; routes/review/cost paginate at 200 rows. Mapping/reassigning/unmapping stations with affected strikes prompts for strike migration or discard.
 7. **Striking**: undoable; only excludes the route from future-needs/cost views.
-8. **Cost calculation**: `pricing.md` supplies the rate rules; the Cost tab supports the non-member single ride and annual member tiers, configurable membership fee, bike/duration assumptions, e-bike parking/tax assumptions, manual or observed parking source, projection basis/multiplier, and annual totals rendered directly after Settings. Active routes are ranked by modeled annual cost and bike mix/duration follow the selected basis; struck routes remain excluded.
+8. **Cost calculation**: `pricing.md` supplies the rate rules; the Cost tab supports the non-member single ride and annual member tiers, configurable membership fee, bike/duration assumptions, e-bike parking/tax assumptions, manual or observed parking source (`cost_parking_source`), projection basis/multiplier, and annual totals rendered directly after Settings. Active routes are ranked by modeled annual cost and bike mix/duration follow the selected basis; struck routes remain excluded.
 9. **Duplicates**: flag duplicates and place them in `import_issues`; they do not become rides or inflate route frequency.
 10. **Date/time storage**: store raw strings; assume Chicago/Central US time; no other timezone or daylight-saving handling.
-11. **Auth/multi-user**: personal computer only; no authentication; local single-user app.
-12. **CSV/legacy CLI**: drop CSV import and legacy CLI once the web UI exists.
-13. **Parser selector versioning**: no ongoing version registry for a one-time load; data-testid-first with class fallbacks; validate once against uploaded HTML; quarantine parse failures with structured errors; optional markup signature diagnostics.
-14. **Upload limits/validation**: cap uploads around 10–20 MB and add a basic HTML sanity check with clear errors.
+11. **Route trends/period filters**: routes compare normalized before/after frequency trends against the January 1, 2024 pivot: rates are rides/year over archive-span period lengths, tiers are ranked over distinct active frequency levels, and trend classes use red shades for more before, green for more after, and grey/black for about even. `/routes` supports `period` (`all`, `before`, `after` trimming rides/seen dates while trend counts stay full), `trend` filtering, and endpoint filters; pagination preserves filters. `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
+12. **Patterns tab**: `/patterns` (`app/periods.py`) detects unusually frequent windows via a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days, baseline per-route long-term rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, and selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood; it also computes global all-ride windows. Routes with fewer than 5 rides are skipped and counted; eligible routes paginate at 200 rows; patterns are independent of the January 1, 2024 pivot.
+13. **Auth/multi-user**: personal computer only; no authentication; local single-user app.
+14. **CSV/legacy CLI**: drop CSV import and legacy CLI once the web UI exists.
+15. **Parser selector versioning**: no ongoing version registry for a one-time load; data-testid-first with class fallbacks; validate once against uploaded HTML; quarantine parse failures with structured errors; optional markup signature diagnostics.
+16. **Upload limits/validation**: cap uploads around 10–20 MB and add a basic HTML sanity check with clear errors.
 
 ## Confirmed target architecture
 
@@ -137,7 +122,8 @@ app/
   ingest.py          # upload -> parse -> validate -> DB import
   db.py              # SQLite schema and queries
   aliases.py         # station alias management
-  routes.py          # route aggregation and endpoint filters
+  routes.py          # route aggregation, endpoint/period/trend filters, example stations
+  periods.py         # Poisson-scan frequency windows (Patterns tab)
   cost.py            # annual cost model and settings
   pricing.py         # two-tier pricing formulas and vehicle mapping
   geo.py             # station coordinate resolution and map JSON
@@ -150,12 +136,17 @@ app/
     issues.html
     cost.html
     map.html
+    rides.html
+    patterns.html
   static/
     map.js           # offline MapLibre/PMTiles rendering
+    style.css
     vendor/map/      # pinned MapLibre, pmtiles, Protomaps style/fonts/sprites
 scripts/
-  build_pmtiles.sh   # pinned Protomaps Chicago extract
+  build_pmtiles.sh   # Protomaps Chicago extract (20261216 build, wider bbox)
   build_photon_db.sh # pinned USA dump -> Chicago Photon database
+  filter_photon_dump.py
+  backfill_price_items.py
 parser/
   ride_parser.py     # reusable HTML parser
 tests/
@@ -163,6 +154,7 @@ tests/
   test_parser.py
   test_ingest.py
   test_routes.py
+  test_periods.py
 requirements.txt
 ```
 
@@ -174,12 +166,12 @@ SQLite tables (names illustrative):
 - `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, price-breakdown line items (`price_items` JSON), `has_parking_fee`, `free_ebike_program`, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
 - `station_aliases`: custom name (home, work, beach, etc.).
 - `alias_stations`: alias_id + raw station string; unique station mapping (one alias per station); supports multiple stations per alias.
-- `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency.
+- `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency. Route rows expose `endpoint_a_example_stations`/`endpoint_b_example_stations` (raw station counts per endpoint across both directions, sorted frequency descending then name ascending, capped at 3 via `MAX_EXAMPLE_STATIONS`; unmapped endpoints keep their raw station name). Trend/period views are computed in `app/routes.py` against the January 1, 2024 pivot without adding tables; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
 - `station_locations`: `station_raw` primary key, nullable `latitude`/`longitude`, `source` (`divvy_snapshot`, `photon`, `manual`, `unlocated`; CHECK constraint), `confidence`, `geocode_error`, `geocoded_at`, `updated_at`; manual overrides are never overwritten by snapshot sync or geocoding.
-- `app_settings`: `key` primary key, `value`, `updated_at`; stores `map_enabled` (`0`/`1`) and cost settings (`cost_membership_tier`, `cost_membership_fee`, `cost_include_membership_fee`, `cost_bike_assumption`, `cost_custom_ebike_percent`, `cost_duration_mode`, `cost_fixed_minutes`, `cost_parking_share`, `cost_parking_waiver`, `cost_tax_rate`, `cost_projection_basis`, `cost_projection_multiplier`, `annual_classic_free_minutes`).
-- Cost settings live in `app_settings`; no separate cost-input table is needed.
+- `app_settings`: `key` primary key, `value`, `updated_at`; stores `map_enabled` (`0`/`1`) and cost settings (`cost_membership_tier`, `cost_membership_fee`, `cost_include_membership_fee`, `cost_bike_assumption`, `cost_custom_ebike_percent`, `cost_duration_mode`, `cost_fixed_minutes`, `cost_parking_share` default 18.75%, `cost_parking_source` manual/observed, `cost_parking_waiver`, `cost_tax_rate` default 15%, `cost_projection_basis`, `cost_projection_multiplier`, `annual_classic_free_minutes`).
+- Cost settings live in `app_settings`; no separate cost-input table is needed. Patterns are computed on demand from rides in `app/periods.py`; no patterns table is stored.
 
 ## Step-by-step implementation plan
 
@@ -263,7 +255,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Verification**: Create "home" with multiple stations; import a ride whose start station maps to "home"; confirm normalized ride links to the alias. Confirm a station cannot belong to multiple aliases.
 
-### Phase 7 — Partially completed: route collection by frequency (example raw stations pending)
+### Phase 7 — Completed: route collection by frequency
 - Define routes as unordered alias pairs regardless of direction; canonicalize the pair (e.g., smaller alias ID first).
 - Aggregate all-time ride counts by route; combine both directions.
 - Sort descending by frequency.
@@ -275,7 +267,9 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Post-implementation extension**: routes were generalized to include unmapped raw station endpoints. The routes endpoint dropdown combines aliases and unmapped stations ranked by distinct trip count then route count, with counts displayed. Routes, Review, and Cost paginate at 200 rows; endpoint filters reset to page 1. Mapping/reassigning/unmapping a station that changes struck routes shows a pre-commit confirmation dialog offering strike migration or discard; multiple affected strikes collapsing into one route combine unique reasons.
 
-**Pending completion**: The required "example raw stations" display remains incomplete. Alias-endpoint routes currently show only alias names; unmapped station endpoints show raw station names. Add representative raw station examples for alias-endpoint routes derived from rides mapping to the route pair, render them in the Routes table, cover them in `tests/test_routes.py`, and update the Phase 7 check. Detailed completion notes: `plans/phase_7.md` §Pending completion.
+**Example raw stations completion**: `app/routes.py` collects raw station counts per endpoint key across both directions of the canonical route, sorts frequency descending then name ascending, caps at 3 (`MAX_EXAMPLE_STATIONS`), and exposes `endpoint_a_example_stations`/`endpoint_b_example_stations`; unmapped endpoints contain their raw station name. `app/templates/routes.html` renders representative raw station names under alias names with `.example-stations` styling in `app/static/style.css`. `tests/test_routes.py` covers multiple member stations, deterministic ordering/capping, unmapped endpoints, and no regression to frequency/canonicalization/endpoint filters/duplicates. Detailed notes: `plans/phase_7.md`.
+
+**Trend/period/Patterns extensions**: `/routes` adds normalized before/after frequency trends against the January 1, 2024 pivot (rates as rides/year over archive-span period lengths, tiers ranked over distinct active frequency levels, red shades for more before, green for more after, grey/black for about even), plus `period` (`all`/`before`/`after` trimming rides and seen dates while trend counts stay full), `trend`, and endpoint filters with pagination preserving filters; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count. The **Patterns** tab (`/patterns`, `app/periods.py`, `app/templates/patterns.html`) runs a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days with per-route long-term baseline rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood, plus global all-ride windows; routes with fewer than 5 rides are skipped and counted, eligible routes paginate at 200 rows, and patterns are independent of the pivot. Tests: `tests/test_routes.py` and `tests/test_periods.py`.
 
 ### Phase 8 — Completed: review and strike routes
 - Build a review page listing routes with strike controls and reason text.
@@ -328,7 +322,7 @@ parser/venv/bin/python app/server.py   # local web UI
 - Commit the City of Chicago Socrata snapshot `bbyy-e7gq` as `app/data/divvy_stations.csv` (1,234 rows); normalize station names with the routes/aliases whitespace normalization.
 - Implement `app/geo.py`: snapshot loading, exact-match `sync_station_locations`, address parsing hooks, manual override/unlocated helpers, and `route_map_data` JSON with aliases, unmapped stations, routes, ride-level start/end points, endpoint options, bbox, attribution, and unlocated entries.
 - Vendor offline map assets under `app/static/vendor/map/`: MapLibre GL JS `5.0.0` UMD, `pmtiles` `4.5.0`, Protomaps themes `4.5.0` light style with local glyph/sprite paths, and font ranges `0-255`/`256-511` for `Noto Sans Regular`/`Italic`.
-- Pin Protomaps build `https://build.protomaps.com/20261127.pmtiles`, extract Chicago bbox `-87.95,41.60,-87.50,42.15` at maxzoom 15 into host-mounted `app/data/chicago.pmtiles`; add `scripts/build_pmtiles.sh` and verify with `pmtiles show`.
+- Pin Protomaps build `https://build.protomaps.com/20261127.pmtiles`, extract Chicago bbox `-87.95,41.60,-87.50,42.15` at maxzoom 15 into host-mounted `app/data/chicago.pmtiles`; add `scripts/build_pmtiles.sh` and verify with `pmtiles show`. **Superseded by Phase 16**: the `20261127` build URL now returns HTTP 404; the archive was rebuilt from `20261216.pmtiles` with bbox `-87.95,41.60,-87.30,42.15` (75 MB). The geocoder `CHICAGO_BBOX` in `app/geo.py` and `scripts/filter_photon_dump.py` remains `-87.95,41.60,-87.50,42.15`; do not confuse archive bounds with geocoder bbox.
 - Add Flask routes `/map`, `/map/toggle`, `/map/tiles/chicago.pmtiles` (range-capable `send_file`), `/map/data.json`, `/stations/<station_raw>/location`, and `/stations/<station_raw>/location/lookup`; add a **Map** tab to `base.html` and `map.html` with toggle, backend status, endpoint filter, map canvas, unlocated Photon-lookup and override forms, and attribution “Protomaps © OpenStreetMap contributors”.
 - Write `app/static/map.js`: register the PMTiles protocol, load the local style with the `pmtiles://` source URL, draw alias/unmapped markers, route lines, ride-level points, grey/dashed struck routes, and popups with combined/direction counts; handle unlocated-row Photon lookups via AJAX, remove successful rows, and refresh map data in place without reloading. No external requests.
 - Tests cover schema, snapshot exact matches, manual/unlocated handling, PMTiles range `206`, endpoint-filter direction counts, struck flags, template attribution/assets, and no external services.
@@ -355,7 +349,7 @@ parser/venv/bin/python app/server.py   # local web UI
 - Run container with `-v "$PWD/app/data:/app/app/data" -v "$PWD/photon_data:/photon_data"`.
 - Update `README.md`, `AGENTS.md`, `specs.md`, `implementation.md`; append post-implementation checks to `plans/mapping_1.md`–`plans/mapping_3.md`.
 - Verify PMTiles/Photon sizes, offline map behavior, range serving, container startup, and full pytest suite.
-- Measured sizes: PMTiles 72 MB (bounds `-87.95,41.60`–`-87.50,42.15`, maxzoom 15); filtered Chicago JSONL 1.6 GB (685,679 records, 685,844 places); Photon DB 198 MB (685,677 documents); container image 457 MB; vendored map assets 1.5 MB.
+- Measured sizes (Phase 14; PMTiles later superseded by Phase 16): PMTiles 72 MB (bounds `-87.95,41.60`–`-87.50,42.15`, maxzoom 15); filtered Chicago JSONL 1.6 GB (685,679 records, 685,844 places); Photon DB 198 MB (685,677 documents); container image 457 MB; vendored map assets 1.5 MB. Current PMTiles after Phase 16: 75 MB (bounds `-87.95,41.60`–`-87.30,42.15`).
 - Added `compose.yaml` and verified with `podman compose -f compose.yaml up --build -d`: `/` and `/map` returned 200, PMTiles range returned `206`, `chicago.pmtiles` was read-only inside the container while `divvy.db` and Photon logs were writable, map toggle started healthy Photon, geocoding cached a Photon coordinate, toggle disable stopped Photon, and `podman compose down` removed the container/network.
 - Photon serve verified on `127.0.0.1:2322` (`/status` healthy); `/structured` resolved `900 W Harrison St` and `/api` resolved `Example Ave & Sample St`; container-mounted Photon resolved `1234 N Clark St` as `photon`, failures became `unlocated`, and toggle enable/disable started/stopped the backend.
 
@@ -386,19 +380,19 @@ parser/venv/bin/python app/server.py   # open /rides
 ```
 Upload the current capture, confirm raw fields/counts, filter by upload, assign aliases and confirm raw station text plus alias badges, and confirm pagination for both sections.
 
-### Phase 16 — Pending: map grey-area fixes and diagnostic logging cleanup
-- Research is recorded in `plans/map_fix.md`; the grey rectangle visible at zoom ~10.02 comes from three factors: the PMTiles archive east bbox ends at `-87.50`, cutting off east Chicago/lakefront tiles (`z10/263/380` is 951 bytes with boundaries/earth/places/water only, no roads/landuse); dense route lines obscure downtown detail at low zoom even on populated tiles (`z10/262/380`); and the style background `#cccccc` shows through as grey where tiles are empty or obscured.
-- Rebuild `app/data/chicago.pmtiles` with a wider east bbox: change `BBOX` in `scripts/build_pmtiles.sh` from `-87.95,41.60,-87.50,42.15` to `-87.95,41.60,-87.30,42.15` (or `-87.00`), keeping pinned build `20261127.pmtiles` and maxzoom 15. Verify `pmtiles show` bounds and that tile `10 263 380` includes roads/landuse; update documented bounds/sizes in README/AGENTS and superseded Phase 14 notes.
-- Add zoom-based opacity/width for `route-lines` in `app/static/map.js`: interpolate `line-opacity` by zoom (for example ~0.25 at zoom 10 rising to ~0.65 at zoom 12), optionally reduce low-zoom `line-width`; preserve struck route grey/dashed styling and popup/click behavior.
-- Change the map style background in `app/static/vendor/map/style.json` from `#cccccc` to beige (`#e2dfda`), keeping local glyph/sprite/source paths and attribution unchanged.
-- Add diagnostic tile x/y logging to the PMTiles protocol wrapper and MapLibre error logging (optionally add a route-layer toggle) to confirm the grey source; after confirmation, remove temporary zoom/tile logs or keep only deliberate diagnostics (diagnostic logging cleanup). Detailed notes: `plans/phase_16.md`.
-- Verification: rebuild the archive; confirm east tiles include roads/landuse; run the app/container with host-mounted assets; zoom to ~10.02 and confirm the grey rectangle is gone with streets visible behind routes and routes still readable; confirm HTTP range serving and offline behavior remain intact; run `parser/venv/bin/python -m pytest tests`.
+### Phase 16 — Completed: map grey-area fixes and diagnostic logging cleanup
+- Research is recorded in `plans/map_fix.md`; the grey rectangle visible at zoom ~10.02 came from three factors: the PMTiles archive east bbox ended at `-87.50`, cutting off east Chicago/lakefront tiles; dense route lines obscured downtown detail at low zoom; and the style background `#cccccc` showed through as grey where tiles were empty or obscured.
+- Rebuilt `app/data/chicago.pmtiles` with wider east bbox `-87.95,41.60,-87.30,42.15`, maxzoom 15, from `https://build.protomaps.com/20261216.pmtiles` because pinned `20261127.pmtiles` now returns HTTP 404. `scripts/build_pmtiles.sh` defaults were updated accordingly. `pmtiles show` confirms bounds `(-87.95, 41.60)`–`(-87.30, 42.15)`, 5538 addressed tiles / 3549 entries / 3422 contents, 75 MB. Verified tile facts truthfully: open-lake tile `z10/263/380` still contains only boundaries/earth/places/water (1419 uncompressed bytes; no roads/landuse because it is lake), while `z10/263/381` (south lakefront, 107030 bytes) and `z10/262/380` (downtown, 138152 bytes) include roads/landuse. The wider archive covers east lakefront tiles beyond `-87.50`.
+- `app/static/map.js` uses zoom-scaled `route-lines`/`route-lines-struck` paint (active opacity 0.25 at zoom 10 to 0.65 at zoom 12), preserves struck grey/dashed styling and route popups/clicks, and updates `#map-status` on MapLibre error events. No stale temporary tile/zoom console logs remain.
+- `app/static/vendor/map/style.json` background is beige `#e2dfda`; local glyph/sprite/source paths and attribution are unchanged.
+- Docs bounds/sizes updated in `README.md`, `AGENTS.md`, `implementation.md`, and phase plans; geocoder `CHICAGO_BBOX` remains `-87.95,41.60,-87.50,42.15` and is documented distinctly from archive bounds.
+- Verification: rebuilt archive bounds/tiles confirmed; offline assets and HTTP range serving unchanged; full `parser/venv/bin/python -m pytest tests` passes. Detailed notes: `plans/phase_16.md`.
 
-### Phase 17 — Pending: build-input cleanup
-- Discussed but not executed; no files deleted yet. Run cleanup only after Phase 16's PMTiles rebuild and verification are complete.
-- Safe deletion candidates once rebuilding is done: PMTiles CLI source archive (`build/tmp/pmtiles/pmtiles.zip`), the USA Photon dump (`build/tmp/photon/photon-dump-usa.jsonl.zst`), filtered Chicago JSONL (`build/tmp/photon/chicago.jsonl`), and the PMTiles CLI binary (`build/tmp/pmtiles/pmtiles`) if not rebuilding.
-- Keep host assets and required runtime/build inputs: `app/data/chicago.pmtiles`, `photon_data/photon_data`, `app/data/divvy_stations.csv`, local Photon jar `build/tmp/photon/photon-1.3.0.jar` (or container `/opt/photon/photon.jar`), build scripts, and vendored assets.
-- Do not delete the PMTiles CLI binary or source archive until the PMTiles rebuild is done. Verify remaining assets, rebuild scripts, and pytest remain healthy; delete no committed files. Detailed notes: `plans/phase_17.md`.
+### Phase 17 — Completed: build-input cleanup
+- Executed after Phase 16 rebuild and verification. Removed safe build scratch artifacts: `build/tmp/pmtiles/pmtiles.zip`, `build/tmp/pmtiles/pmtiles`, temporary tile inspection files, and the empty `build/tmp/pmtiles/` directory; no USA Photon dump or filtered Chicago JSONL files remained.
+- Kept host assets and required runtime/build inputs: `app/data/chicago.pmtiles` (75 MB), `photon_data/photon_data` (198 MB), `app/data/divvy_stations.csv`, local Photon jar `build/tmp/photon/photon-1.3.0.jar` (94 MB; container uses `/opt/photon/photon.jar`), build scripts (`scripts/build_pmtiles.sh`, `scripts/build_photon_db.sh`, `scripts/filter_photon_dump.py`), vendored assets, and committed files.
+- Future PMTiles rebuilds require reinstalling the `pmtiles` CLI or restoring the binary via `PMTILES_BIN`; `scripts/build_pmtiles.sh` checks for the CLI. Documentation notes this requirement.
+- Verification: kept assets exist with expected sizes, rebuild scripts intact, no committed files deleted, and `parser/venv/bin/python -m pytest tests` passes. Detailed notes: `plans/phase_17.md`.
 
 ## Revisit/decide (not required; revisit if desired)
 
@@ -419,7 +413,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 
 - Install dependencies (venv pip script is broken):
   ```bash
-  parser/venv/bin/python -m pip install flask pytest
+  parser/venv/bin/python -m pip install -r requirements.txt
   ```
 - Run tests:
   ```bash
@@ -437,9 +431,10 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
   ```
 - Rebuild host map assets:
   ```bash
-  scripts/build_pmtiles.sh   # app/data/chicago.pmtiles
+  scripts/build_pmtiles.sh   # app/data/chicago.pmtiles (75 MB; needs pmtiles CLI or PMTILES_BIN)
   scripts/build_photon_db.sh # photon_data/photon_data
   ```
+  The PMTiles CLI binary and source archive were removed during Phase 17 cleanup; reinstall `pmtiles` or restore it before rebuilding. `scripts/build_pmtiles.sh` defaults to `PROTOMAPS_BUILD=https://build.protomaps.com/20261216.pmtiles` and `BBOX=-87.95,41.60,-87.30,42.15` (the original `20261127.pmtiles` pin now returns HTTP 404).
 - Run the container with map/geocoder mounts:
   ```bash
   docker run --rm -p 5050:5000 \
@@ -468,6 +463,8 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - **Upload safeguards**: cap uploads around 10–20 MB and validate HTML basics even though the app runs locally.
 - **Extension vs app responsibilities**: the extension only expands cards and rips full HTML; all parsing/normalization/DB logic lives in the app. Do not add extraction logic to the extension.
 - **Cost assumptions**: `pricing.md` supplies tier rates, but parking/tax are observed approximations (18.75% e-bike parking occurrence, 15% Chicago transaction tax on e-bikes). Keep them configurable and do not apply them to classic rides. Parking source can be `manual` (configured share) or `observed` (basis-aware active-route e-bike prevalence with manual fallback); bike mix/duration stats also follow the selected projection basis and exclude struck routes.
+- **Map archive bounds vs geocoder bbox**: current PMTiles archive bounds are `(-87.95, 41.60)`–`(-87.30, 42.15)` (75 MB, `20261216.pmtiles`); geocoder `CHICAGO_BBOX` in `app/geo.py` and `scripts/filter_photon_dump.py` remains `-87.95,41.60,-87.50,42.15` and tests assert that geocoder bbox. Open-lake tile `z10/263/380` legitimately renders water/earth without roads/landuse; south-lakefront `z10/263/381` and downtown `z10/262/380` include roads/landuse. Route paint scales opacity/width by zoom and the style background is beige `#e2dfda`.
+- **Pivot vs Patterns**: route trends and period filters use the January 1, 2024 pivot, while the Patterns Poisson scan is independent of that pivot and uses per-route long-term baseline rates.
 
 ## Acceptance criteria
 
@@ -477,7 +474,8 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.
-- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost. Route rows show frequency, first/last-seen metadata, and example raw station names for alias and unmapped endpoints.
+- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost. Route rows show frequency, first/last-seen metadata, and example raw station names for alias and unmapped endpoints (representative raw stations sorted frequency descending then name ascending, capped at 3). Routes compare before/after frequency trends against the January 1, 2024 pivot and support `period` (`all`/`before`/`after` trimming rides/seen dates while trend counts stay full) and `trend` filters with pagination preserving filters.
+- The Patterns tab detects unusually frequent windows per route and globally via a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days with per-route long-term baseline rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05, adjacent-window merging, up to 3 non-overlapping windows ranked by Poisson log-likelihood, skipped routes with fewer than 5 rides counted, eligible routes paginated at 200 rows, and independence from the pivot.
 - Review page persists strike decisions/reasons, supports undo, and excludes struck routes from future-needs/cost views while retaining historical frequency.
 - Cost page implements the `pricing.md` two-tier model with configurable membership fee, bike/duration assumptions, parking source (manual or observed basis-aware prevalence), tax assumptions, projection basis/multiplier, and annual totals; Annual totals render after Settings, active routes are ranked by modeled annual cost, struck routes are excluded, and price-breakdown line items feed historical parking-rate derivation plus free-program flags.
 - Date/time raw strings are stored under the Chicago/Central US assumption; no other timezone handling.
@@ -487,6 +485,6 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Map JSON shows alias/unmapped stations, route endpoints, ride-level start/end markers, direction-specific counts for endpoint filters, struck routes grey/dashed, and attribution “Protomaps © OpenStreetMap contributors”.
 - Map route grouping offers alias-endpoint routes (centroid lines) or raw-station routes (actual station-coordinate lines); endpoint filters and options follow the selected grouping, ride markers always use actual stations, and raw-station routes inherit struck/reason from their alias route pair.
 - Map toggle starts/stops Photon; app exit terminates it; duplicate processes are guarded.
-- PMTiles and Photon DB are host-mounted and excluded from the image; the container bundles Java 21 and the pinned Photon jar.
+- PMTiles and Photon DB are host-mounted and excluded from the image; the container bundles Java 21 and the pinned Photon jar. The PMTiles archive is 75 MB with bounds `(-87.95, 41.60)`–`(-87.30, 42.15)`, zoom-scaled route opacity/width, beige `#e2dfda` background, MapLibre error status updates, and no stale temporary tile/zoom logs. Build scratch artifacts are cleaned up; future PMTiles rebuilds require reinstalling the `pmtiles` CLI or setting `PMTILES_BIN`.
 - Tests mock Photon HTTP/subprocess, use the committed PMTiles fixture, and do not hit external services.
 - Parser and app tests pass with `parser/venv/bin/python -m pytest tests`.

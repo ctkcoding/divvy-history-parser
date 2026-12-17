@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
 from app.routes import (
+    MAX_EXAMPLE_STATIONS,
     PIVOT_DATE,
     alias_endpoint_key,
     canonical_endpoint_pair,
@@ -728,3 +729,98 @@ def test_trend_color_class_maps_trend_and_tier():
     assert trend_color_class("about even", "grey") == "even-low"
     assert trend_color_class("about even", "light-green") == "even-high"
     assert trend_color_class("about even", "deep-green") == "even-high"
+
+
+def test_alias_route_examples_include_raw_stations_from_both_directions(memory_db):
+    import_id = add_period_import(memory_db, "route-examples")
+    home = create_alias(memory_db, "home")
+    work = create_alias(memory_db, "work")
+    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, home, "Example Rd & Test St")
+    assign_station(memory_db, home, "Test Ave & Sample Rd")
+    assign_station(memory_db, work, "Test Rd & Demo Blvd")
+    assign_station(memory_db, work, "Demo St & Example Rd")
+    assign_station(memory_db, work, "Sample Blvd & Demo Ave")
+    assign_station(memory_db, work, "Test Blvd & Example Rd")
+
+    when = datetime(2026, 11, 24)
+    rides = [
+        ("Example Ave & Sample St", "Test Rd & Demo Blvd", "ex-1"),
+        ("Example Ave & Sample St", "Test Rd & Demo Blvd", "ex-2"),
+        ("Example Rd & Test St", "Test Rd & Demo Blvd", "ex-3"),
+        ("Test Ave & Sample Rd", "Test Rd & Demo Blvd", "ex-4"),
+        ("Test Rd & Demo Blvd", "Example Ave & Sample St", "ex-5"),
+        ("Example Ave & Sample St", "Demo St & Example Rd", "ex-6"),
+        ("Example Ave & Sample St", "Sample Blvd & Demo Ave", "ex-7"),
+        ("Example Ave & Sample St", "Test Blvd & Example Rd", "ex-8"),
+    ]
+    for start_raw, end_raw, dedup_key in rides:
+        add_period_ride(memory_db, import_id, when, start_raw, end_raw, dedup_key)
+
+    rebuild_routes(memory_db)
+    home_key = alias_endpoint_key(home)
+    work_key = alias_endpoint_key(work)
+    route = next(
+        item
+        for item in get_routes(memory_db)
+        if item["endpoint_a_key"] == home_key and item["endpoint_b_key"] == work_key
+    )
+
+    assert route["endpoint_a_name"] == "home"
+    assert route["endpoint_b_name"] == "work"
+    assert route["ride_count"] == 8
+    assert route["endpoint_a_example_stations"] == [
+        "Example Ave & Sample St",
+        "Example Rd & Test St",
+        "Test Ave & Sample Rd",
+    ]
+    assert route["endpoint_b_example_stations"] == [
+        "Test Rd & Demo Blvd",
+        "Sample Blvd & Demo Ave",
+        "Test Blvd & Example Rd",
+    ]
+    assert len(route["endpoint_b_example_stations"]) == MAX_EXAMPLE_STATIONS
+    assert "Demo St & Example Rd" not in route["endpoint_b_example_stations"]
+
+    filtered = get_routes(
+        memory_db,
+        endpoint_key=home_key,
+        endpoint="start",
+    )
+    filtered_route = next(
+        item for item in filtered if item["endpoint_b_key"] == work_key
+    )
+    assert filtered_route["ride_count"] == 8
+    assert filtered_route["start_count"] == 7
+    assert filtered_route["end_count"] == 1
+    assert filtered_route["endpoint_a_example_stations"] == route[
+        "endpoint_a_example_stations"
+    ]
+
+
+def test_unmapped_endpoint_examples_keep_raw_station_names(memory_db):
+    setup_partial_aliases(memory_db, "routes.html")
+    routes = get_routes(memory_db)
+    home_station = next(
+        route
+        for route in routes
+        if route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    )
+    assert home_station["endpoint_a_example_stations"] == [
+        "Example Ave & Sample St"
+    ]
+    assert home_station["endpoint_b_example_stations"] == [
+        "Test Rd & Demo Blvd"
+    ]
+
+    home_home = next(
+        route
+        for route in routes
+        if route["endpoint_a_name"] == "home" and route["endpoint_b_name"] == "home"
+    )
+    assert home_home["endpoint_a_example_stations"] == [
+        "Example Ave & Sample St"
+    ]
+    assert home_home["endpoint_b_example_stations"] == [
+        "Example Ave & Sample St"
+    ]
