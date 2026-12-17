@@ -337,8 +337,8 @@
         filter: ["==", ["get", "struck"], 1],
         paint: {
           "line-color": "#8f8f8f",
-          "line-width": 3,
-          "line-opacity": 0.7,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.5, 12, 3],
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.35, 12, 0.7],
           "line-dasharray": [4, 2]
         }
       },
@@ -349,8 +349,8 @@
         filter: ["==", ["get", "struck"], 0],
         paint: {
           "line-color": "#2f5d9a",
-          "line-width": 2,
-          "line-opacity": 0.65
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1, 12, 2],
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.25, 12, 0.65]
         }
       },
       {
