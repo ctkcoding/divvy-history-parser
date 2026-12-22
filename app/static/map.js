@@ -91,12 +91,36 @@
   var routeMode = canvas.dataset.routeMode || "alias";
   var endpointKey = canvas.dataset.endpointKey || "";
   var endpoint = canvas.dataset.endpoint || "";
+  // Manual-test affordance: start with the bare basemap so tile-level issues
+  // (e.g. the grey-area investigation) can be checked without overlay paint.
+  var overlaysVisible = false;
+  var overlayLayerIds = [
+    "ride-end-points",
+    "ride-start-points",
+    "route-lines-struck",
+    "route-lines",
+    "alias-member-points",
+    "station-points",
+    "alias-points"
+  ];
   var statusEl = document.getElementById("map-status");
   var protocol = new pmtiles.Protocol();
   maplibregl.addProtocol("pmtiles", protocol.tile);
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
+  }
+
+  function applyOverlayVisibility(map) {
+    overlayLayerIds.forEach(function (layerId) {
+      if (map.getLayer(layerId)) {
+        map.setLayoutProperty(
+          layerId,
+          "visibility",
+          overlaysVisible ? "visible" : "none"
+        );
+      }
+    });
   }
 
   function point(latitude, longitude, properties) {
@@ -410,6 +434,7 @@
     layerDefinitions().forEach(function (layer) {
       if (!map.getLayer(layer.id)) map.addLayer(layer);
     });
+    applyOverlayVisibility(map);
 
     var popup = new maplibregl.Popup({ closeButton: true, maxWidth: 360 });
     function clickHandler(layerId, renderer) {
@@ -452,7 +477,10 @@
         locatedRides +
         " ride endpoints, " +
         stations.features.length +
-        " station markers."
+        " station markers." +
+        (overlaysVisible
+          ? ""
+          : ' Overlays are hidden; press "Show ride data" to draw them.')
     );
   }
 
@@ -548,6 +576,25 @@
       updateFullscreenButton();
       resizeMap();
     });
+  }
+
+  var overlaysButton = document.getElementById("map-overlays-toggle");
+
+  function updateOverlaysButton() {
+    if (!overlaysButton) return;
+    overlaysButton.textContent = overlaysVisible
+      ? "Hide ride data"
+      : "Show ride data";
+    overlaysButton.setAttribute("aria-pressed", overlaysVisible ? "true" : "false");
+  }
+
+  if (overlaysButton) {
+    overlaysButton.addEventListener("click", function () {
+      overlaysVisible = !overlaysVisible;
+      updateOverlaysButton();
+      if (currentMap) applyOverlayVisibility(currentMap);
+    });
+    updateOverlaysButton();
   }
 
 })();
