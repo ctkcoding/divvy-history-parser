@@ -105,7 +105,104 @@
   ];
   var statusEl = document.getElementById("map-status");
   var protocol = new pmtiles.Protocol();
-  maplibregl.addProtocol("pmtiles", protocol.tile);
+
+  // --- Tile-retrieval diagnostics (grey-area investigation; remove once the
+  // root cause is confirmed). Wraps the protocol handler registered with
+  // MapLibre so every tile request logs its z/x/y and what the PMTiles reader
+  // actually returned:
+  //   FOUND <n> bytes  -> the archive has the tile and data was delivered
+  //   EMPTY/MISSING    -> the reader returned no data (MapLibre paints the
+  //                       beige background here -- the grey case)
+  //   ERROR <msg>      -> the fetch/parse rejected
+  //   ABORTED          -> the request was cancelled (normal while panning)
+  //   METADATA OK      -> non-tile TileJSON response
+  // Watch these in the browser DevTools console (filter on "[tile]"), or
+  // inspect window.__tileDiag and call window.__tileDiagSummary() at any time.
+  var tileDiag = {
+    found: 0,
+    missing: 0,
+    errors: 0,
+    aborted: 0,
+    metadata: 0,
+    missingTiles: [],
+    errorTiles: []
+  };
+  window.__tileDiag = tileDiag;
+  var rawTile = protocol.tile;
+
+  function tileDiagLabel(parameters) {
+    var url = (parameters && parameters.url) || "";
+    var m = /(\d+)\/(\d+)\/(\d+)\/?$/.exec(url);
+    if (m) return m[1] + "/" + m[2] + "/" + m[3];
+    return url + (parameters && parameters.type ? " [" + parameters.type + "]" : "");
+  }
+
+  function loggedTile(parameters, abortController) {
+    var label = tileDiagLabel(parameters);
+    var out = rawTile.call(protocol, parameters, abortController);
+    if (out && typeof out.then === "function") {
+      out.then(function (result) {
+        try {
+          var data = result && result.data;
+          if (data != null && data.byteLength != null) {
+            // Binary tile payload (Uint8Array/ArrayBuffer).
+            if (data.byteLength > 0) {
+              tileDiag.found += 1;
+              console.log("[tile] " + label + " FOUND " + data.byteLength + " bytes");
+            } else {
+              tileDiag.missing += 1;
+              tileDiag.missingTiles.push(label);
+              console.warn("[tile] " + label + " EMPTY/MISSING");
+            }
+          } else if (data != null) {
+            // Non-tile metadata response (TileJSON object).
+            tileDiag.metadata += 1;
+            console.log("[tile] " + label + " METADATA OK");
+          } else {
+            tileDiag.missing += 1;
+            tileDiag.missingTiles.push(label);
+            console.warn("[tile] " + label + " EMPTY/MISSING");
+          }
+        } catch (e) {
+          // Diagnostics must never break the map.
+        }
+      }, function (err) {
+        try {
+          var msg = err && err.message ? err.message : String(err);
+          if (err && (err.name === "AbortError" || /abort/i.test(msg))) {
+            tileDiag.aborted += 1;
+            console.log("[tile] " + label + " ABORTED");
+          } else {
+            tileDiag.errors += 1;
+            tileDiag.errorTiles.push(label);
+            console.error("[tile] " + label + " ERROR " + msg);
+          }
+        } catch (e) {
+          // ignore
+        }
+      });
+    }
+    return out;
+  }
+
+  window.__tileDiagSummary = function () {
+    console.log(
+      "[tileDiag] found=" + tileDiag.found +
+      " missing=" + tileDiag.missing +
+      " errors=" + tileDiag.errors +
+      " aborted=" + tileDiag.aborted +
+      " metadata=" + tileDiag.metadata
+    );
+    if (tileDiag.missingTiles.length) {
+      console.log("[tileDiag] missing z/x/y: " + tileDiag.missingTiles.join(", "));
+    }
+    if (tileDiag.errorTiles.length) {
+      console.log("[tileDiag] errored z/x/y: " + tileDiag.errorTiles.join(", "));
+    }
+  };
+
+  maplibregl.addProtocol("pmtiles", loggedTile);
+  // --- end tile diagnostics ---
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
@@ -517,6 +614,8 @@
         style: style,
         center: [-87.63, 41.88],
         zoom: 11,
+        minZoom: 10,
+        maxZoom: 15,
         attributionControl: true
       });
       currentMap.addControl(new maplibregl.NavigationControl(), "top-right");
