@@ -1,30 +1,10 @@
-{% extends "base.html" %}
+{# Explore-step Rides sub-view. The import filter lives in the unified
+   filter row (explore.html); this partial renders the two data sections. #}
 {% import "_pagination.html" as pagination %}
-{% block title %}Rides{% endblock %}
-{% block content %}
-<section class="card">
-  <h2>Raw ride data</h2>
-  <p class="hint">Fields are shown exactly as parsed from the uploaded HTML. Station names show the raw text plus an alias badge when that station is mapped.</p>
-
-  <form class="row" action="{{ url_for('rides_page') }}" method="get">
-    <label class="visually-hidden" for="rides-import">Uploaded HTML file</label>
-    <select id="rides-import" name="import_id">
-      <option value="" {% if not selected_import_id %}selected{% endif %}>All imports</option>
-      {% for option in import_options %}
-      <option value="{{ option.id }}" {% if option.id == selected_import_id %}selected{% endif %}>
-        {{ option.filename }} — {{ option.imported_at }} ({{ option.complete_count }} complete, {{ option.error_count }} error, {{ option.collapsed_count }} collapsed, {{ option.duplicate_count }} duplicate)
-      </option>
-      {% endfor %}
-    </select>
-    <button type="submit">Filter</button>
-    <a class="hint" href="{{ url_for('rides_page') }}">Clear</a>
-  </form>
-
-  <p class="hint">Showing: {{ selected_import_filename or "all imports" }}</p>
-</section>
-
 <section class="card">
   <h2>Normalized rides</h2>
+  <p class="hint">Fields are shown exactly as parsed from the uploaded HTML. Station names show the raw text plus an alias badge when that station is mapped.</p>
+  <p class="hint">Showing: {{ selected_import_filename or "all imports" }}</p>
   <p><span class="badge ok">{{ rides_page_info.total }} rides</span></p>
   <p class="hint">Newest ride date first. Rows with unparseable dates fall back to import order.</p>
 
@@ -65,7 +45,7 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('rides_page', rides_page_info, import_id=selected_import_id, label='rides') }}
+  {{ pagination.pagination('explore_page', rides_page_info, view='rides', import_id=selected_import_id, label='rides') }}
   {% else %}
   <p class="hint">No normalized rides match the current filter.</p>
   {% endif %}
@@ -74,7 +54,7 @@
 <section class="card">
   <h2>Non-normalized cards</h2>
   <p><span class="badge warn">{{ issues_page_info.total }} quarantined cards</span></p>
-  <p class="hint">Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge.</p>
+  <p class="hint">Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge. Repair or discard pending cards on the Upload step's Data Cleanup section.</p>
 
   {% if issues %}
   <table>
@@ -105,9 +85,8 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('rides_page', issues_page_info, import_id=selected_import_id, label='quarantined cards', page_param='issue_page') }}
+  {{ pagination.pagination('explore_page', issues_page_info, view='rides', import_id=selected_import_id, label='quarantined cards', page_param='issue_page') }}
   {% else %}
   <p class="hint">No pending or discarded quarantine records match the current filter.</p>
   {% endif %}
 </section>
-{% endblock %}

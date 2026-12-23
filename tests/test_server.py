@@ -42,11 +42,11 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"Imported 1 rides" in response.data
 
     assert server_client.get("/").status_code == 200
-    assert server_client.get("/aliases").status_code == 200
-    assert server_client.get("/routes").status_code == 200
+    assert server_client.get("/explore?view=aliases").status_code == 200
+    assert server_client.get("/explore?view=routes").status_code == 200
     assert server_client.get("/patterns").status_code == 200
     assert server_client.get("/review").status_code == 200
-    assert server_client.get("/issues").status_code == 200
+    assert server_client.get("/explore?view=rides").status_code == 200
     assert server_client.get("/cost").status_code == 200
 
     server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
@@ -67,26 +67,26 @@ def test_upload_to_issues_to_cost_workflow(server_client):
         follow_redirects=True,
     )
 
-    routes_response = server_client.get("/routes")
+    routes_response = server_client.get("/explore?view=routes")
     assert b"home" in routes_response.data
     assert b"work" in routes_response.data
     assert b"1" in routes_response.data
     assert b"March 3, 2024 9:15 AM" in routes_response.data
 
-    conn = db.connect(server.DB_PATH)
-    imported_at = conn.execute("SELECT imported_at FROM imports").fetchone()[0]
-    conn.close()
-    assert imported_at.encode("utf-8") not in routes_response.data
+    # NOTE: the old check that imported_at never leaks onto the routes page is
+    # gone by design — the unified filter row shows import metadata (filename,
+    # imported_at, counts) on every Explore view. The routes table itself
+    # still aggregates across imports with no per-import columns.
 
     filtered_response = server_client.get(
-        "/routes?alias_id=%d&endpoint=both" % home_id
+        "/explore?view=routes&alias_id=%d&endpoint=both" % home_id
     )
     assert filtered_response.status_code == 200
     assert b"Endpoint rides" in filtered_response.data
     assert b"1 starts" in filtered_response.data
     assert b"0 ends" in filtered_response.data
 
-    alias_only_response = server_client.get("/routes?alias_id=%d" % home_id)
+    alias_only_response = server_client.get("/explore?view=routes&alias_id=%d" % home_id)
     assert alias_only_response.status_code == 200
     assert b"Endpoint rides" in alias_only_response.data
 
@@ -124,6 +124,9 @@ def test_cost_page_shows_two_tiers_settings_and_totals(server_client):
     assert b"Upfront membership fee" in response.data
     assert b"Ride fees (including unlock fees)" in response.data
     assert b"Chicago transaction tax" in response.data
+    # Hidden features carry the TBD note at the bottom of the page.
+    assert b"Patterns, Review, and the trend pivot date are hidden for now." in response.data
+    assert b"Enabling and streamlining them is TBD" in response.data
     assert response.data.index(b"Settings") < response.data.index(b"Annual totals")
     assert response.data.index(b"Annual totals") < response.data.index(b"Active routes")
     assert b"ranked by modeled annual cost" in response.data
@@ -221,7 +224,7 @@ def test_alias_reassign_and_unassign_via_server(server_client):
         follow_redirects=True,
     )
 
-    aliases_response = server_client.get("/aliases")
+    aliases_response = server_client.get("/explore?view=aliases")
     assert b"Reassign" in aliases_response.data
     assert b"Unmap" in aliases_response.data
 
@@ -255,7 +258,7 @@ def test_alias_reassign_and_unassign_via_server(server_client):
     conn.close()
     assert mapped == 0
 
-    aliases_response = server_client.get("/aliases")
+    aliases_response = server_client.get("/explore?view=aliases")
     assert b"Halsted St &amp; 69th St" in aliases_response.data
 
 
@@ -269,26 +272,25 @@ def test_alias_pickers_are_filterable_comboboxes(server_client):
     work_id = conn.execute("SELECT id FROM station_aliases WHERE name = 'work'").fetchone()[0]
     conn.close()
 
-    aliases_response = server_client.get("/aliases")
+    aliases_response = server_client.get("/explore?view=aliases")
     assert aliases_response.status_code == 200
     assert b'class="alias-combobox"' in aliases_response.data
     assert b'data-alias-required="true"' in aliases_response.data
     assert f'data-alias-id="{home_id}"'.encode() in aliases_response.data
     assert f'data-alias-id="{work_id}"'.encode() in aliases_response.data
     assert b'name="alias_id"' in aliases_response.data
-    assert b"<select" not in aliases_response.data
 
-    routes_response = server_client.get("/routes")
+    routes_response = server_client.get("/explore?view=routes")
     assert routes_response.status_code == 200
     assert b'class="alias-combobox endpoint-combobox"' in routes_response.data
     assert b'data-empty-means-all="true"' in routes_response.data
     assert f'data-endpoint-key="alias:{home_id}"'.encode() in routes_response.data
     assert f'data-endpoint-key="alias:{work_id}"'.encode() in routes_response.data
-    assert b'id="route-endpoint-key"' in routes_response.data
-    assert b'<select id="route-endpoint-key"' not in routes_response.data
-    assert b'<select id="route-endpoint"' in routes_response.data
+    assert b'id="explore-endpoint-key"' in routes_response.data
+    assert b'<select id="explore-endpoint-key"' not in routes_response.data
+    assert b'<select id="explore-endpoint"' in routes_response.data
 
-    filtered_response = server_client.get("/routes?alias_id=%d" % home_id)
+    filtered_response = server_client.get("/explore?view=routes&alias_id=%d" % home_id)
     assert filtered_response.status_code == 200
     assert b'value="home"' in filtered_response.data
     assert f'value="alias:{home_id}"'.encode() in filtered_response.data
@@ -328,7 +330,9 @@ def test_upload_validation_and_duplicate_reimport(server_client):
 
 def test_issue_page_shows_preview_raw_html_and_actions(server_client):
     upload(server_client, "error.html")
-    issues_response = server_client.get("/issues")
+    issues_response = server_client.get("/")
+    assert b'id="data-cleanup"' in issues_response.data
+    assert b"Data Cleanup" in issues_response.data
     assert b"Something went wrong" in issues_response.data
     assert b"Raw card HTML snippet" in issues_response.data
     assert b"Clean into ride" in issues_response.data
@@ -338,17 +342,33 @@ def test_issue_page_shows_preview_raw_html_and_actions(server_client):
     issue_id = conn.execute("SELECT id FROM import_issues WHERE status = 'pending'").fetchone()[0]
     conn.close()
 
-    server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
-    cleaned_response = server_client.get("/issues")
-    assert b"Status: cleaned" in cleaned_response.data
+    cleaned_response = server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
+    assert b"Issue cleaned into ride" in cleaned_response.data
+    # The cleaned issue leaves Data Cleanup and becomes a normalized ride.
+    assert b"Something went wrong" not in cleaned_response.data
+    rides_response = server_client.get("/explore?view=rides")
+    assert b">cleaned</span>" in rides_response.data
+
+    conn = db.connect(server.DB_PATH)
+    status = conn.execute(
+        "SELECT status FROM import_issues WHERE id = ?", (issue_id,)
+    ).fetchone()[0]
+    conn.close()
+    assert status == "cleaned"
 
     upload(server_client, "collapsed.html")
     conn = db.connect(server.DB_PATH)
     pending_id = conn.execute("SELECT id FROM import_issues WHERE status = 'pending'").fetchone()[0]
     conn.close()
-    server_client.post("/issues/%d/discard" % pending_id, follow_redirects=True)
-    discarded_response = server_client.get("/issues")
-    assert b"Status: discarded" in discarded_response.data
+    discarded_response = server_client.post("/issues/%d/discard" % pending_id, follow_redirects=True)
+    assert b"Issue discarded" in discarded_response.data
+
+    conn = db.connect(server.DB_PATH)
+    status = conn.execute(
+        "SELECT status FROM import_issues WHERE id = ?", (pending_id,)
+    ).fetchone()[0]
+    conn.close()
+    assert status == "discarded"
 
 
 def test_duplicate_issue_cannot_be_cleaned_via_server(server_client):
@@ -375,7 +395,7 @@ def test_routes_endpoint_picker_includes_unmapped_stations_and_filters(server_cl
         follow_redirects=True,
     )
 
-    routes_response = server_client.get("/routes")
+    routes_response = server_client.get("/explore?view=routes")
     assert routes_response.status_code == 200
     assert b'data-endpoint-key="station:Halsted St &amp; 69th St"' in routes_response.data
     assert b'data-label="Halsted St &amp; 69th St"' in routes_response.data
@@ -385,7 +405,7 @@ def test_routes_endpoint_picker_includes_unmapped_stations_and_filters(server_cl
 
     station_key = "station:Halsted St & 69th St"
     filtered_response = server_client.get(
-        "/routes?endpoint_key=%s&endpoint=both" % quote(station_key, safe="")
+        "/explore?view=routes&endpoint_key=%s&endpoint=both" % quote(station_key, safe="")
     )
     assert filtered_response.status_code == 200
     assert b"Endpoint rides" in filtered_response.data
@@ -416,7 +436,7 @@ def test_routes_page_combines_seen_and_shows_trend(server_client):
         follow_redirects=True,
     )
 
-    response = server_client.get("/routes")
+    response = server_client.get("/explore?view=routes")
     assert response.status_code == 200
     assert b"<th>Rides</th>" in response.data
     assert b"<th>All-time rides</th>" not in response.data
@@ -452,19 +472,19 @@ def test_routes_page_filters_by_frequency_trend(server_client):
         follow_redirects=True,
     )
 
-    after_response = server_client.get("/routes?trend=" + quote("more after"))
+    after_response = server_client.get("/explore?view=routes&trend=" + quote("more after"))
     assert after_response.status_code == 200
     assert b"<table>" in after_response.data
     assert b"more after" in after_response.data
     assert b'class="trend after-mid"' in after_response.data
     assert b"0 before / 2 after" in after_response.data
 
-    before_response = server_client.get("/routes?trend=" + quote("more before"))
+    before_response = server_client.get("/explore?view=routes&trend=" + quote("more before"))
     assert before_response.status_code == 200
     assert b"<table>" not in before_response.data
     assert b"No routes match the current filters." in before_response.data
 
-    even_response = server_client.get("/routes?trend=" + quote("about even"))
+    even_response = server_client.get("/explore?view=routes&trend=" + quote("about even"))
     assert even_response.status_code == 200
     assert b"<table>" not in even_response.data
     assert b"No routes match the current filters." in even_response.data
@@ -491,7 +511,7 @@ def test_routes_page_filters_by_date_period(server_client):
         follow_redirects=True,
     )
 
-    after_response = server_client.get("/routes?period=after")
+    after_response = server_client.get("/explore?view=routes&period=after")
     assert after_response.status_code == 200
     assert b"<table>" in after_response.data
     assert b"<th>Rides</th>" in after_response.data
@@ -501,12 +521,12 @@ def test_routes_page_filters_by_date_period(server_client):
     assert b"March 1, 2024" in after_response.data
     assert b"March 3, 2024" in after_response.data
 
-    before_response = server_client.get("/routes?period=before")
+    before_response = server_client.get("/explore?view=routes&period=before")
     assert before_response.status_code == 200
     assert b"<table>" not in before_response.data
     assert b"No routes match the current filters." in before_response.data
 
-    all_response = server_client.get("/routes?period=all")
+    all_response = server_client.get("/explore?view=routes&period=all")
     assert all_response.status_code == 200
     assert b"<table>" in all_response.data
     assert b"<th>Rides</th>" in all_response.data
@@ -733,9 +753,9 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
         follow_redirects=True,
     )
 
-    response = server_client.get("/rides")
+    response = server_client.get("/explore?view=rides")
     assert response.status_code == 200
-    assert b'href="/rides"' in response.data
+    assert b'class="subtab active" href="/explore?view=rides"' in response.data
     assert b"Normalized rides" in response.data
     assert b"Non-normalized cards" in response.data
     assert b'<span class="badge ok">3 rides</span>' in response.data
@@ -756,7 +776,7 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
     ).fetchone()[0]
     conn.close()
 
-    filtered_response = server_client.get("/rides?import_id=%d" % error_import_id)
+    filtered_response = server_client.get("/explore?view=rides&import_id=%d" % error_import_id)
     assert filtered_response.status_code == 200
     assert b'<span class="badge ok">0 rides</span>' in filtered_response.data
     assert b'<span class="badge warn">1 quarantined cards</span>' in filtered_response.data
@@ -773,7 +793,7 @@ def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
     conn.close()
 
     server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
-    response = server_client.get("/rides")
+    response = server_client.get("/explore?view=rides")
     assert b'<span class="badge ok">1 rides</span>' in response.data
     assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
     assert b">cleaned</span>" in response.data
@@ -782,7 +802,7 @@ def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
 
 
 def test_rides_page_empty_sections(server_client):
-    response = server_client.get("/rides")
+    response = server_client.get("/explore?view=rides")
     assert response.status_code == 200
     assert b'<span class="badge ok">0 rides</span>' in response.data
     assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
@@ -818,7 +838,7 @@ def test_rides_page_paginates_each_section_independently(server_client):
     conn.commit()
     conn.close()
 
-    response = server_client.get("/rides?page=2&issue_page=2")
+    response = server_client.get("/explore?view=rides&page=2&issue_page=2")
     assert response.status_code == 200
     assert "Showing 201–205 of 205 rides".encode("utf-8") in response.data
     assert "Showing 201–205 of 205 quarantined cards".encode("utf-8") in response.data
@@ -908,29 +928,56 @@ def test_wizard_stepper_renders_with_locked_future_steps(server_client):
     # Future steps are locked (non-interactive spans) on a fresh session.
     assert b'class="step locked"' in response.data
     assert b'class="step visited"' not in response.data
-    # Map is an auxiliary link that is always available.
-    assert b'class="step-map-link" href="/map"' in response.data
-    # The wizard bar offers the first step forward; Upload has no Back.
-    assert b'class="wizard-bar"' in response.data
-    assert b"Next: Issues" in response.data
+    # The auxiliary Map pill is gone; Explore and Cost are the remaining steps.
+    assert b'class="step-map-link"' not in response.data
+    # No pending issues means no Data Cleanup section yet.
+    assert b'id="data-cleanup"' not in response.data
+    # The top row offers Next right-aligned; Upload has no Back.
+    assert b'class="wizard-next wizard-next-top"' in response.data
+    assert b"Next: Explore" in response.data
     assert b'class="wizard-back"' not in response.data
+    # The bottom wizard bar still renders.
+    assert b'class="wizard-bar"' in response.data
+    # The first-visit intro modal renders on Upload.
+    assert b'class="intro-dialog"' in response.data
+    assert b"Get started" in response.data
+
+
+def test_wizard_intro_modal_dismissal(server_client):
+    response = server_client.get("/")
+    assert b'class="intro-dialog"' in response.data
+
+    dismissed = server_client.post("/wizard/intro/dismiss", follow_redirects=True)
+    assert dismissed.status_code == 200
+    assert b'class="intro-dialog"' not in dismissed.data
+
+    # Start over clears step progress but does not resurface the intro modal.
+    server_client.get("/explore")
+    server_client.post("/wizard/reset", follow_redirects=True)
+    response = server_client.get("/")
+    assert b'class="step visited"' not in response.data
+    assert b'class="intro-dialog"' not in response.data
 
 
 def test_wizard_marks_visited_steps(server_client):
-    server_client.get("/issues")
+    server_client.get("/explore")
     response = server_client.get("/")
     # Visited steps become clickable links in the stepper.
-    assert b'class="step visited" href="/issues"' in response.data
+    assert b'class="step visited" href="/explore"' in response.data
     # Steps beyond the visited one stay locked.
     assert b'class="step locked"' in response.data
 
 
 def test_wizard_back_and_next_links(server_client):
-    response = server_client.get("/rides")
+    response = server_client.get("/explore")
     assert response.status_code == 200
-    assert b'class="wizard-back" href="/issues"' in response.data
-    assert b'class="wizard-next" href="/aliases"' in response.data
-    assert b"Next: Aliases" in response.data
+    # The top row mirrors the bottom bar: Back leftmost, Next rightmost.
+    assert b'class="wizard-back wizard-back-top" href="/"' in response.data
+    assert b'class="wizard-next wizard-next-top" href="/cost"' in response.data
+    assert b"Next: Cost" in response.data
+    # The bottom bar keeps the same links.
+    assert b'class="wizard-back" href="/"' in response.data
+    assert b'class="wizard-next" href="/cost"' in response.data
 
 
 def test_wizard_lenient_gating_allows_direct_urls(server_client):
@@ -942,9 +989,11 @@ def test_wizard_lenient_gating_allows_direct_urls(server_client):
 
 
 def test_wizard_last_step_has_no_next_and_offers_reset(server_client):
-    server_client.get("/issues")
+    server_client.get("/explore")
     response = server_client.get("/cost")
+    # Back is present (top and bottom); Next is gone everywhere.
     assert b'class="wizard-next"' not in response.data
+    assert b'class="wizard-back"' in response.data
     assert b"end of the wizard" in response.data
     assert b"Start over" in response.data
 
@@ -952,3 +1001,47 @@ def test_wizard_last_step_has_no_next_and_offers_reset(server_client):
     response = server_client.get("/")
     # Reset clears all visited steps.
     assert b'class="step visited"' not in response.data
+
+
+def test_legacy_page_urls_redirect_into_the_wizard(server_client):
+    cases = {
+        "/rides": "/explore?view=rides",
+        "/routes": "/explore?view=routes",
+        "/aliases": "/explore?view=aliases",
+        "/issues": "/#data-cleanup",
+    }
+    for url, target in cases.items():
+        response = server_client.get(url)
+        assert response.status_code == 302, url
+        assert response.headers["Location"] == target, url
+
+
+def test_explore_page_intro_paragraph_and_subtabs(server_client):
+    response = server_client.get("/explore")
+    assert response.status_code == 200
+    # The intro paragraph is verbatim from the simplification notes.
+    assert (
+        b"Your data is uploaded and cleaned! Take a look at it by individual rides, "
+        b"repeated routes from specific stations, or more"
+    ) in response.data
+    # Rides is the default sub-view; all three sub-tabs render.
+    assert b'class="subtab active" href="/explore?view=rides"' in response.data
+    assert b'href="/explore?view=routes"' in response.data
+    assert b'href="/explore?view=aliases"' in response.data
+    # The unified filter row carries the familiar controls with a hidden view.
+    assert b'name="view" value="rides"' in response.data
+    assert b'name="route_mode"' in response.data
+    assert b'name="endpoint_key"' in response.data
+    assert b'name="trend"' in response.data
+    assert b'name="period"' in response.data
+    assert b'name="import_id"' in response.data
+    # The pivot-date form is hidden for now.
+    assert b'name="pivot_date"' not in response.data
+    # The map card renders inside Explore.
+    assert b'id="map-card"' in response.data
+
+    routes_response = server_client.get("/explore?view=routes")
+    assert b'class="subtab active" href="/explore?view=routes"' in routes_response.data
+
+    aliases_response = server_client.get("/explore?view=aliases")
+    assert b"group them into an alias" in aliases_response.data

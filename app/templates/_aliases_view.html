@@ -1,14 +1,10 @@
-{% extends "base.html" %}
+{# Explore-step Aliases sub-view. #}
 {% import "_alias_picker.html" as alias_picker %}
-{% block title %}Aliases{% endblock %}
+<section class="card">
+  <h2>Station aliases</h2>
+  <p>If multiple Divvy stations are near a place you use often — home, work, a favorite beach — you can group them into an alias. Then rides from any of those stations count together as a single route, like “home to the beach,” which makes your patterns much easier to read.</p>
+</section>
 
-{% block extra_head %}
-{% if map_enabled %}
-<link rel="stylesheet" href="{{ url_for('static', filename='vendor/map/maplibre-gl.css') }}">
-{% endif %}
-{% endblock %}
-
-{% block content %}
 <section class="card">
   <h2>Create alias</h2>
   <p class="hint">Each raw station belongs to exactly one alias. An alias may contain multiple stations.</p>
@@ -121,13 +117,3 @@
 </dialog>
 {% endif %}
 <div id="alias-map-notice" class="hint"></div>
-{% endblock %}
-
-{% block scripts %}
-<script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
-{% if map_enabled %}
-<script src="{{ url_for('static', filename='vendor/map/pmtiles.js') }}"></script>
-<script src="{{ url_for('static', filename='vendor/map/maplibre-gl.js') }}"></script>
-{% endif %}
-<script src="{{ url_for('static', filename='aliases-map.js') }}" defer></script>
-{% endblock %}

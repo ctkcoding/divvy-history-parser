@@ -1,6 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Upload{% endblock %}
 {% block content %}
+{% if show_intro %}
+<dialog class="intro-dialog" open aria-labelledby="intro-title">
+  <div class="intro-card" role="document">
+    <h2 id="intro-title">Welcome to Divvy History</h2>
+    <ol class="intro-steps">
+      <li><strong>Upload</strong> — Choose the HTML file the Page-HTML-Ripper extension downloaded. Cards that don't parse cleanly are held in the Data Cleanup section below, where you can repair them into your ride history or discard them.</li>
+      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations on the map, or as grouped station aliases like “home” and “beach.”</li>
+      <li><strong>Cost</strong> — See projected annual riding cost with adjustable assumptions.</li>
+    </ol>
+    <p class="hint">Patterns, Review, and the trend pivot date are hidden for now — enabling them is TBD.</p>
+    <form method="post" action="{{ url_for('wizard_intro_dismiss') }}">
+      <button type="submit">Get started</button>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
 <section class="card">
   <h2>Upload ride history</h2>
   <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension.</p>
@@ -37,7 +54,51 @@
 
   <p class="hint">
     <span class="badge {% if pending_issues %}warn{% endif %}">{{ pending_issues|length }} pending</span>
-    quarantined issues. <a href="{{ url_for('issues_page') }}">Review issues</a>
+    quarantined issues. <a href="#data-cleanup">Review issues</a>
   </p>
 </section>
+
+{% if pending_issues %}
+<section class="card" id="data-cleanup">
+  <h2>Data Cleanup</h2>
+  <p class="hint">Some ride cards in your upload didn't parse perfectly, so they're held here instead of being lost. Review each card below and choose to fix it into your ride history or discard it.</p>
+
+  {% for issue in pending_issues %}
+  <div class="report">
+    <h3>{{ issue.filename }} — {{ issue.error_reason }}</h3>
+    <p>
+      <span class="badge warn">Status: {{ issue.status }}</span>
+    </p>
+
+    <table class="preview">
+      <tr><th>Date</th><td>{{ issue.preview.date_raw or '' }}</td></tr>
+      <tr><th>Start station</th><td>{{ issue.preview.start_station_raw or '' }}</td></tr>
+      <tr><th>Start time</th><td>{{ issue.preview.start_time_raw or '' }}</td></tr>
+      <tr><th>End station</th><td>{{ issue.preview.end_station_raw or '' }}</td></tr>
+      <tr><th>End time</th><td>{{ issue.preview.end_time_raw or '' }}</td></tr>
+      <tr><th>Duration</th><td>{{ issue.preview.duration_raw or '' }}</td></tr>
+      <tr><th>Price</th><td>{{ issue.preview.price_total_raw or '' }}</td></tr>
+      <tr><th>Bike</th><td>{{ issue.preview.bike_id or '' }} / {{ issue.preview.bike_type or '' }}</td></tr>
+    </table>
+
+    <details>
+      <summary>Raw card HTML snippet</summary>
+      <pre>{{ issue.raw_html }}</pre>
+    </details>
+
+    <div class="actions">
+      <form class="inline" action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
+        <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>Clean into ride</button>
+      </form>
+      <form class="inline" action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
+        <button type="submit" class="danger">Discard</button>
+      </form>
+    </div>
+    {% if 'Duplicate ride' in issue.error_reason %}
+    <p class="hint">Duplicate issues cannot be cleaned; discard them so route frequency stays correct.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
 {% endblock %}

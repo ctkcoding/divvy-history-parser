@@ -146,28 +146,31 @@ def make_unlocated_endpoint(client):
     conn.close()
 
 
-def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
+def test_explore_disabled_map_skips_assets_and_shows_attribution(map_client):
     client, fake_manager = map_client
-    response = client.get("/map")
+    response = client.get("/explore")
     assert response.status_code == 200
     assert b"Protomaps \xc2\xa9 OpenStreetMap contributors" in response.data
     assert b"vendor/map/maplibre-gl.css" not in response.data
     assert b"vendor/map/maplibre-gl.js" not in response.data
     assert b"vendor/map/pmtiles.js" not in response.data
     assert b"Map assets are skipped" in response.data
-    assert b"map.js" in response.data
+    # map.js is gated behind the backend toggle like the other map assets.
+    assert b"map.js" not in response.data
     assert fake_manager.calls == ["stop"]
 
 
-def test_map_page_renders_stepper_without_wizard_bar(map_client):
+def test_hidden_pages_render_stepper_without_wizard_bar(map_client):
     client, _fake_manager = map_client
-    response = client.get("/map")
+    # Hidden feature pages keep the stepper but render no wizard bar...
+    response = client.get("/patterns")
     assert response.status_code == 200
-    # The stepper stays visible on the auxiliary Map page...
     assert b'class="stepper"' in response.data
-    assert b'class="step-map-link" href="/map"' in response.data
-    # ...but Map is not a wizard step, so no Back/Next bar renders.
     assert b'class="wizard-bar"' not in response.data
+    # ...and the old standalone pages redirect into the wizard.
+    shim = client.get("/map")
+    assert shim.status_code == 302
+    assert shim.headers["Location"].endswith("/explore#map-card")
 
 
 def test_map_toggle_enable_starts_backend_and_loads_assets(map_client):
@@ -283,26 +286,30 @@ def test_map_data_flags_struck_routes(map_client):
     assert payload["routes"][0]["reason"] == "test"
 
 
-def test_map_page_station_mode_lists_raw_station_options(map_client):
+def test_explore_station_mode_defaults_and_picker_offers_aliases(map_client):
     client, fake_manager = map_client
     setup_home_work(client)
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
-    response = client.get("/map?route_mode=station")
+    response = client.get("/explore?route_mode=station")
     assert response.status_code == 200
     assert b"Actual station routes" in response.data
     assert b'data-route-mode="station"' in response.data
-    assert b"Halsted St &amp; 63rd St" in response.data
-    assert b"Halsted St &amp; 69th St" in response.data
+    assert b'<option value="station" selected>' in response.data
+    # The unified picker offers aliases (plus unmapped stations); the Rides
+    # sub-view still shows the raw station names with alias badges.
+    assert b'data-endpoint-key="alias:' in response.data
     assert b"home" in response.data
     assert b"work" in response.data
+    assert b"Halsted St &amp; 63rd St" in response.data
+    assert b"Halsted St &amp; 69th St" in response.data
 
 
-def test_map_page_defaults_to_station_mode_and_offers_fullscreen(map_client):
+def test_explore_defaults_to_station_mode_and_offers_fullscreen(map_client):
     client, fake_manager = map_client
     setup_home_work(client)
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
 
-    response = client.get("/map")
+    response = client.get("/explore")
     assert response.status_code == 200
     assert b'data-route-mode="station"' in response.data
     assert b'<option value="station" selected>' in response.data
@@ -314,9 +321,9 @@ def test_map_page_defaults_to_station_mode_and_offers_fullscreen(map_client):
     assert all(route["endpoint_a_location"]["kind"] == "station" for route in payload["routes"])
 
 
-def test_map_page_disabled_skips_fullscreen_control(map_client):
+def test_explore_disabled_map_skips_fullscreen_control(map_client):
     client, _ = map_client
-    response = client.get("/map")
+    response = client.get("/explore")
     assert response.status_code == 200
     assert b'id="map-fullscreen"' not in response.data
 
@@ -378,14 +385,20 @@ def test_map_data_rejects_invalid_route_mode_and_incompatible_endpoint(map_clien
     assert "station endpoint key" in incompatible.get_json()["error"]
 
 
-def test_map_page_clears_incompatible_endpoint_when_switching_modes(map_client):
+def test_explore_map_ignores_incompatible_endpoint_key(map_client):
     client, _ = map_client
     home_id = setup_one_direction(client)
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
-    response = client.get(f"/map?route_mode=station&endpoint_key=alias:{home_id}")
+    # An alias key in station mode is kept for the Routes view but dropped
+    # from the map canvas data attributes (no /map/data.json error).
+    response = client.get(f"/explore?route_mode=station&endpoint_key=alias:{home_id}")
     assert response.status_code == 200
     assert b'data-endpoint-key=""' in response.data
     assert b'data-endpoint=""' in response.data
+    # The Routes sub-view still honors the alias filter.
+    routes_response = client.get(f"/explore?view=routes&route_mode=station&endpoint_key=alias:{home_id}")
+    assert routes_response.status_code == 200
+    assert b"Endpoint rides" in routes_response.data
 
 
 def test_map_geocode_caches_photon_coordinates(map_client):
@@ -476,6 +489,9 @@ def test_station_manual_override_rejects_bad_bounds(map_client):
 def test_station_lookup_commits_photon_location_for_maps(map_client):
     client, fake_manager = map_client
     make_unlocated_endpoint(client)
+    # Setup redirects land on /explore, which runs the Photon lifecycle;
+    # reset the log so the lookup's own calls are asserted in isolation.
+    fake_manager.calls = []
     station_raw = "1234 N Clark St"
     response = client.post(
         "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
@@ -510,6 +526,7 @@ def test_station_lookup_failure_commits_unlocated_error(map_client):
     client, fake_manager = map_client
     fake_manager.proxy_result = {"features": []}
     make_unlocated_endpoint(client)
+    fake_manager.calls = []
     station_raw = "1234 N Clark St"
     response = client.post(
         "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
@@ -533,6 +550,7 @@ def test_station_lookup_failure_commits_unlocated_error(map_client):
 def test_station_lookup_ajax_returns_json_and_commits(map_client):
     client, fake_manager = map_client
     make_unlocated_endpoint(client)
+    fake_manager.calls = []
     station_raw = "1234 N Clark St"
     response = client.post(
         "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
@@ -563,6 +581,7 @@ def test_station_lookup_ajax_failure_returns_unlocated_json(map_client):
     client, fake_manager = map_client
     fake_manager.proxy_result = {"features": []}
     make_unlocated_endpoint(client)
+    fake_manager.calls = []
     station_raw = "1234 N Clark St"
     response = client.post(
         "/stations/{}/location/lookup".format(quote(station_raw, safe="")),
@@ -609,7 +628,7 @@ def test_station_lookup_lazy_start_only_when_backend_stopped(map_client):
     assert [call[0] for call in fake_manager.calls] == ["structured"]
 
 
-def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
+def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)
 
@@ -631,7 +650,7 @@ def test_map_page_enabled_shows_unlocated_and_override_form(map_client):
     fake_manager.proxy_result = {"features": []}
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
     client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
-    response = client.get("/map")
+    response = client.get("/explore")
     assert response.status_code == 200
     assert b"1234 N Clark St" in response.data
     assert b"Manual override" in response.data
@@ -744,11 +763,11 @@ def test_aliases_map_json_validation(map_client):
     assert "does not exist" in unknown.get_json()["error"]
 
 
-def test_aliases_page_gates_map_assets(map_client):
+def test_aliases_view_gates_map_assets(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)
 
-    disabled = client.get("/aliases")
+    disabled = client.get("/explore?view=aliases")
     assert disabled.status_code == 200
     assert b'class="name-link alias-map-trigger"' in disabled.data
     assert b"data-alias-id=" in disabled.data
@@ -758,7 +777,7 @@ def test_aliases_page_gates_map_assets(map_client):
     assert b"vendor/map/pmtiles.js" not in disabled.data
 
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
-    enabled = client.get("/aliases")
+    enabled = client.get("/explore?view=aliases")
     assert enabled.status_code == 200
     assert b"alias-map-dialog" in enabled.data
     assert b"vendor/map/maplibre-gl.css" in enabled.data

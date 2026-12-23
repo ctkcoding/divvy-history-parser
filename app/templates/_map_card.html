@@ -1,0 +1,73 @@
+{# Explore-step map card. Filter controls live in the unified filter row
+   (explore.html); the canvas data-attribute contract for map.js is unchanged. #}
+<h2>Map</h2>
+<p class="hint">Offline Chicago map using local Protomaps PMTiles and a self-hosted Photon geocoder. No external map or geocoder requests are made.</p>
+<p class="attribution">Protomaps © OpenStreetMap contributors</p>
+
+<form class="row" action="{{ url_for('map_toggle') }}" method="post">
+  <label>
+    <input type="checkbox" name="map_enabled" value="1" {% if map_enabled %}checked{% endif %}>
+    Load map backend
+  </label>
+  <button type="submit">Update map</button>
+</form>
+
+<p class="backend-status">
+  Backend:
+  {% if backend_status.running %}
+    running{% if backend_status.healthy %} and healthy{% else %} but unhealthy{% endif %}
+    {% if backend_status.pid %}(pid {{ backend_status.pid }}){% endif %}
+  {% else %}
+    stopped
+  {% endif %}
+  {% if backend_status.error %}<span class="badge warn">{{ backend_status.error }}</span>{% endif %}
+</p>
+
+{% if map_enabled %}
+<p class="hint">Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.</p>
+
+<div class="map-toolbar row">
+  <button type="button" id="map-fullscreen" aria-pressed="false">Full screen</button>
+  <button type="button" id="map-overlays-toggle" aria-pressed="false">Show ride data</button>
+</div>
+
+<div id="map" class="map-canvas"
+     data-route-mode="{{ route_mode }}"
+     data-endpoint-key="{{ map_endpoint_key or '' }}"
+     data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"></div>
+<div id="map-status" class="hint"></div>
+{% else %}
+<p class="hint">Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.</p>
+{% endif %}
+
+<h3>Unlocated locations</h3>
+{% if unlocated %}
+<p class="hint">These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.</p>
+<div id="unlocated-status" class="hint"></div>
+<table id="unlocated-table">
+  <tr><th>Raw location</th><th>Rides</th><th>Error</th><th>Photon lookup</th><th>Manual override</th></tr>
+  {% for item in unlocated %}
+  <tr>
+    <td>{{ item.station_raw }}</td>
+    <td><span class="badge">{{ item.ride_count }}</span></td>
+    <td>{{ item.geocode_error }}</td>
+    <td>
+      <form class="inline photon-lookup-form" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
+        <button type="submit">Look up with Photon</button>
+      </form>
+    </td>
+    <td>
+      <form class="row" action="{{ url_for('station_location_override', station_raw=item.station_raw) }}" method="post">
+        <label class="visually-hidden" for="lat-{{ loop.index }}">Latitude</label>
+        <input id="lat-{{ loop.index }}" name="latitude" type="number" step="any" placeholder="Latitude" required>
+        <label class="visually-hidden" for="lon-{{ loop.index }}">Longitude</label>
+        <input id="lon-{{ loop.index }}" name="longitude" type="number" step="any" placeholder="Longitude" required>
+        <button type="submit">Save override</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="hint">All raw locations currently have coordinates.</p>
+{% endif %}

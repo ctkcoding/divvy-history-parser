@@ -121,13 +121,39 @@ def wizard_reset():
     return redirect(url_for("index"))
 
 
+@app.route("/wizard/intro/dismiss", methods=["POST"])
+def wizard_intro_dismiss():
+    """Record that the Upload-page intro modal has been seen."""
+    wizard.mark_intro_seen()
+    return redirect(url_for("index"))
+
+
 @app.route("/")
 def index():
     conn = db_conn()
     try:
         imports = db.recent_imports(conn)
-        pending_issues = db.import_issues(conn, status="pending")
-        return render_template("upload.html", imports=imports, pending_issues=pending_issues)
+        pending_rows = db.import_issues(conn, status="pending")
+        pending_issues = []
+        for row in pending_rows:
+            preview = json.loads(row["parsed_preview"])
+            pending_issues.append(
+                {
+                    "id": row["id"],
+                    "filename": row["filename"],
+                    "error_reason": row["error_reason"],
+                    "status": row["status"],
+                    "cleaned_ride_id": row["cleaned_ride_id"],
+                    "raw_html": row["raw_html"],
+                    "preview": preview,
+                }
+            )
+        return render_template(
+            "upload.html",
+            imports=imports,
+            pending_issues=pending_issues,
+            show_intro=not wizard.intro_seen(),
+        )
     finally:
         conn.close()
 
@@ -155,15 +181,93 @@ def upload_page():
     return redirect(url_for("index"))
 
 
-@app.route("/rides")
-def rides_page():
+@app.route("/explore")
+def explore_page():
+    """Explore step: map card, unified filters, and Rides/Routes/Aliases sub-views."""
     conn = db_conn()
     try:
+        view = request.args.get("view")
+        if view not in {"rides", "routes", "aliases"}:
+            view = "rides"
+
+        rebuild_routes(conn)
+        conn.commit()
+        geo.sync_station_locations(conn)
+        conn.commit()
+
+        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        if enabled:
+            backend_status = PHOTON_MANAGER.start()
+        else:
+            backend_status = PHOTON_MANAGER.stop()
+
+        route_mode = request.args.get("route_mode", "station")
+        if route_mode not in {"alias", "station"}:
+            route_mode = "station"
+
+        endpoint_key = request.args.get("endpoint_key")
+        alias_id = request.args.get("alias_id", type=int)
+        if endpoint_key is None and alias_id is not None:
+            endpoint_key = alias_endpoint_key(alias_id)
+
+        endpoint = request.args.get("endpoint")
+        kind = None
+        value = None
+        if endpoint_key is not None:
+            try:
+                kind, value = parse_endpoint_key(endpoint_key)
+            except ValueError:
+                endpoint_key = None
+                endpoint = None
+            else:
+                if endpoint not in {"start", "end", "both"}:
+                    endpoint = "both"
+
+        period = request.args.get("period", "all")
+        if period not in {"all", "before", "after"}:
+            period = "all"
+
+        trend_filter = request.args.get("trend")
+        if trend_filter not in {"more before", "more after", "about even"}:
+            trend_filter = None
+
+        # The picker always offers alias + unmapped options; the map canvas
+        # only receives endpoint keys valid for the current route mode, so an
+        # invalid combination shows the unfiltered map instead of erroring.
+        options = endpoint_options(conn)
+        selected_endpoint_label = None
+        map_endpoint_key = None
+        if endpoint_key is not None:
+            for option in options:
+                if option["key"] == endpoint_key:
+                    selected_endpoint_label = option["label"]
+                    break
+            if route_mode == "station":
+                if kind == "station":
+                    map_endpoint_key = endpoint_key
+            elif kind == "alias":
+                map_endpoint_key = endpoint_key
+            else:
+                mapped = conn.execute(
+                    "SELECT 1 FROM alias_stations WHERE station_raw = ?",
+                    (value,),
+                ).fetchone()
+                if mapped is None:
+                    map_endpoint_key = endpoint_key
+
+        # Rides sub-view data.
         import_id = request.args.get("import_id", type=int)
         if import_id is not None:
             exists = conn.execute("SELECT 1 FROM imports WHERE id = ?", (import_id,)).fetchone()
             if exists is None:
                 import_id = None
+
+        import_options = db.import_options(conn)
+        selected_import_filename = None
+        for option in import_options:
+            if option["id"] == import_id:
+                selected_import_filename = option["filename"]
+                break
 
         rides = db.rides_table(conn, import_id)
         rides.sort(
@@ -189,45 +293,71 @@ def rides_page():
                 }
             )
 
-        options = db.import_options(conn)
-        selected_filename = None
-        for option in options:
-            if option["id"] == import_id:
-                selected_filename = option["filename"]
-                break
+        rides_page_arg = request.args.get("page", type=int) if view == "rides" else None
+        issue_page_arg = request.args.get("issue_page", type=int) if view == "rides" else None
+        sliced_rides, rides_page_info = paginate(rides, rides_page_arg)
+        sliced_issues, issues_page_info = paginate(issues, issue_page_arg)
 
-        sliced_rides, rides_page_info = paginate(rides, request.args.get("page", type=int))
-        sliced_issues, issues_page_info = paginate(issues, request.args.get("issue_page", type=int))
+        # Routes sub-view data.
+        routes = get_routes(
+            conn,
+            endpoint_key=endpoint_key,
+            endpoint=endpoint,
+            period=None if period == "all" else period,
+        )
+        period_stats = route_period_stats(conn)
+        routes = enrich_route_period_stats(routes, period_stats)
+        routes = trim_routes_for_period(routes, period)
+        if trend_filter:
+            routes = [route for route in routes if route["trend"] == trend_filter]
+        routes_page_arg = request.args.get("page", type=int) if view == "routes" else None
+        sliced_routes, routes_page_info = paginate(routes, routes_page_arg)
+
+        # Aliases sub-view data.
+        aliases = list_aliases(conn)
+        unmapped = unmapped_stations(conn)
 
         return render_template(
-            "rides.html",
+            "explore.html",
+            view=view,
             rides=sliced_rides,
             issues=sliced_issues,
-            import_options=options,
+            import_options=import_options,
             selected_import_id=import_id,
-            selected_import_filename=selected_filename,
+            selected_import_filename=selected_import_filename,
             rides_page_info=rides_page_info,
             issues_page_info=issues_page_info,
+            routes=sliced_routes,
+            routes_page_info=routes_page_info,
+            endpoint_options=options,
+            selected_endpoint_key=endpoint_key,
+            selected_endpoint_label=selected_endpoint_label,
+            selected_endpoint=endpoint,
+            selected_trend=trend_filter,
+            selected_period=period,
+            route_mode=route_mode,
+            map_endpoint_key=map_endpoint_key,
+            aliases=aliases,
+            unmapped=unmapped,
+            map_enabled=enabled,
+            backend_status=backend_status,
+            unlocated=geo.unlocated_stations(conn),
+            pivot_label=get_pivot_label(conn),
         )
     finally:
         conn.close()
+
+
+@app.route("/rides")
+def rides_page():
+    """Redirect shim: the Rides view now lives in the Explore step."""
+    return redirect(url_for("explore_page", view="rides"))
 
 
 @app.route("/aliases")
 def aliases_page():
-    conn = db_conn()
-    try:
-        aliases = list_aliases(conn)
-        unmapped = unmapped_stations(conn)
-        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
-        return render_template(
-            "aliases.html",
-            aliases=aliases,
-            unmapped=unmapped,
-            map_enabled=enabled,
-        )
-    finally:
-        conn.close()
+    """Redirect shim: the Aliases view now lives in the Explore step."""
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/map.json")
@@ -263,7 +393,7 @@ def aliases_create():
             flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/<int:alias_id>/rename", methods=["POST"])
@@ -279,7 +409,7 @@ def alias_rename(alias_id):
             flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/<int:alias_id>/delete", methods=["POST"])
@@ -291,7 +421,7 @@ def alias_delete(alias_id):
         flash("Alias deleted and routes recomputed.", "message")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/assign", methods=["POST"])
@@ -327,7 +457,7 @@ def alias_assign():
                     flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/reassign", methods=["POST"])
@@ -362,7 +492,7 @@ def alias_reassign():
                     flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/unassign", methods=["POST"])
@@ -393,7 +523,7 @@ def alias_unassign():
                 flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/aliases/mapping/confirm", methods=["POST"])
@@ -406,15 +536,15 @@ def alias_mapping_confirm():
         choice = request.form.get("strike_migration", "discard")
         if mode not in {"assign", "reassign", "unassign"}:
             flash("Unknown mapping mode.", "error")
-            return redirect(url_for("aliases_page"))
+            return redirect(url_for("explore_page", view="aliases"))
         if mode != "unassign" and alias_id is None:
             flash("Choose an alias before submitting.", "error")
-            return redirect(url_for("aliases_page"))
+            return redirect(url_for("explore_page", view="aliases"))
         try:
             plan = strike_migration_plan(conn, station_raw, alias_id, mode)
         except ValueError as exc:
             flash(str(exc), "error")
-            return redirect(url_for("aliases_page"))
+            return redirect(url_for("explore_page", view="aliases"))
 
         with conn:
             if mode == "unassign":
@@ -433,76 +563,13 @@ def alias_mapping_confirm():
         flash(message, "message")
     finally:
         conn.close()
-    return redirect(url_for("aliases_page"))
+    return redirect(url_for("explore_page", view="aliases"))
 
 
 @app.route("/routes")
 def routes_page():
-    conn = db_conn()
-    try:
-        rebuild_routes(conn)
-        conn.commit()
-
-        endpoint_key = request.args.get("endpoint_key")
-        alias_id = request.args.get("alias_id", type=int)
-        if endpoint_key is None and alias_id is not None:
-            endpoint_key = alias_endpoint_key(alias_id)
-
-        endpoint = request.args.get("endpoint")
-        if endpoint_key is None:
-            endpoint = None
-        else:
-            try:
-                parse_endpoint_key(endpoint_key)
-            except ValueError:
-                endpoint_key = None
-                endpoint = None
-            else:
-                if endpoint not in {"start", "end", "both"}:
-                    endpoint = "both"
-
-        trend_filter = request.args.get("trend")
-        if trend_filter not in {"more before", "more after", "about even"}:
-            trend_filter = None
-
-        period_filter = request.args.get("period", "all")
-        if period_filter not in {"all", "before", "after"}:
-            period_filter = "all"
-
-        page = request.args.get("page", type=int)
-        routes = get_routes(
-            conn,
-            endpoint_key=endpoint_key,
-            endpoint=endpoint,
-            period=None if period_filter == "all" else period_filter,
-        )
-        period_stats = route_period_stats(conn)
-        routes = enrich_route_period_stats(routes, period_stats)
-        routes = trim_routes_for_period(routes, period_filter)
-        if trend_filter:
-            routes = [route for route in routes if route["trend"] == trend_filter]
-        options = endpoint_options(conn)
-        selected_label = None
-        for option in options:
-            if option["key"] == endpoint_key:
-                selected_label = option["label"]
-                break
-        sliced_routes, page_info = paginate(routes, page)
-        return render_template(
-            "routes.html",
-            routes=sliced_routes,
-            endpoint_options=options,
-            selected_endpoint_key=endpoint_key,
-            selected_endpoint_label=selected_label,
-            selected_endpoint=endpoint,
-            selected_trend=trend_filter,
-            selected_period=period_filter,
-            page_info=page_info,
-            pivot_label=get_pivot_label(conn),
-            pivot_value=get_pivot_date(conn).strftime("%Y-%m-%d"),
-        )
-    finally:
-        conn.close()
+    """Redirect shim: the Routes view now lives in the Explore step."""
+    return redirect(url_for("explore_page", view="routes"))
 
 
 @app.route("/routes/pivot", methods=["POST"])
@@ -520,7 +587,7 @@ def routes_pivot():
             flash(f"Trend pivot date set to {get_pivot_label(conn)}.", "message")
     finally:
         conn.close()
-    return redirect(url_for("routes_page"))
+    return redirect(url_for("explore_page", view="routes"))
 
 
 @app.route("/patterns")
@@ -621,26 +688,8 @@ def review_undo(route_id):
 
 @app.route("/issues")
 def issues_page():
-    conn = db_conn()
-    try:
-        rows = db.import_issues(conn)
-        issues = []
-        for row in rows:
-            preview = json.loads(row["parsed_preview"])
-            issues.append(
-                {
-                    "id": row["id"],
-                    "filename": row["filename"],
-                    "error_reason": row["error_reason"],
-                    "status": row["status"],
-                    "cleaned_ride_id": row["cleaned_ride_id"],
-                    "raw_html": row["raw_html"],
-                    "preview": preview,
-                }
-            )
-        return render_template("issues.html", issues=issues)
-    finally:
-        conn.close()
+    """Redirect shim: quarantine cleanup now lives on the Upload step."""
+    return redirect(url_for("index", _anchor="data-cleanup"))
 
 
 @app.route("/issues/<int:issue_id>/clean", methods=["POST"])
@@ -650,7 +699,7 @@ def issue_clean(issue_id):
         flash(f"Issue cleaned into ride {result['ride_id']}.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("issues_page"))
+    return redirect(url_for("index", _anchor="data-cleanup"))
 
 
 @app.route("/issues/<int:issue_id>/discard", methods=["POST"])
@@ -660,78 +709,13 @@ def issue_discard(issue_id):
         flash("Issue discarded but retained in import issues.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("issues_page"))
+    return redirect(url_for("index", _anchor="data-cleanup"))
 
 
 @app.route("/map")
 def map_page():
-    conn = db_conn()
-    try:
-        rebuild_routes(conn)
-        conn.commit()
-        geo.sync_station_locations(conn)
-        conn.commit()
-
-        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
-        if enabled:
-            backend_status = PHOTON_MANAGER.start()
-        else:
-            backend_status = PHOTON_MANAGER.stop()
-
-        route_mode = request.args.get("route_mode", "station")
-        if route_mode not in {"alias", "station"}:
-            route_mode = "station"
-
-        endpoint_key = request.args.get("endpoint_key")
-        alias_id = request.args.get("alias_id", type=int)
-        if endpoint_key is None and alias_id is not None:
-            endpoint_key = alias_endpoint_key(alias_id)
-
-        endpoint = request.args.get("endpoint")
-        if endpoint_key is None:
-            endpoint = None
-        else:
-            try:
-                parse_endpoint_key(endpoint_key)
-            except ValueError:
-                endpoint_key = None
-                endpoint = None
-            else:
-                options = (
-                    endpoint_options(conn)
-                    if route_mode == "alias"
-                    else station_endpoint_options(conn)
-                )
-                if endpoint_key not in {option["key"] for option in options}:
-                    endpoint_key = None
-                    endpoint = None
-                elif endpoint not in {"start", "end", "both"}:
-                    endpoint = "both"
-
-        options = (
-            endpoint_options(conn)
-            if route_mode == "alias"
-            else station_endpoint_options(conn)
-        )
-        selected_label = None
-        for option in options:
-            if option["key"] == endpoint_key:
-                selected_label = option["label"]
-                break
-
-        return render_template(
-            "map.html",
-            map_enabled=enabled,
-            backend_status=backend_status,
-            route_mode=route_mode,
-            endpoint_options=options,
-            selected_endpoint_key=endpoint_key,
-            selected_endpoint_label=selected_label,
-            selected_endpoint=endpoint,
-            unlocated=geo.unlocated_stations(conn),
-        )
-    finally:
-        conn.close()
+    """Redirect shim: the map now lives in the Explore step."""
+    return redirect(url_for("explore_page", _anchor="map-card"))
 
 
 @app.route("/map/toggle", methods=["POST"])
@@ -752,7 +736,7 @@ def map_toggle():
         flash(message, "message" if not status.get("error") else "error")
     finally:
         conn.close()
-    return redirect(url_for("map_page"))
+    return redirect(url_for("explore_page", _anchor="map-card"))
 
 
 @app.route("/map/backend/start", methods=["POST"])
@@ -949,7 +933,7 @@ def station_location_override(station_raw):
                 flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("map_page"))
+    return redirect(url_for("explore_page", _anchor="map-card"))
 
 
 @app.route("/stations/<station_raw>/location/lookup", methods=["POST"])
@@ -995,7 +979,7 @@ def station_location_lookup(station_raw):
             flash(message, "message" if ok else "error")
     finally:
         conn.close()
-    return redirect(url_for("map_page"))
+    return redirect(url_for("explore_page", _anchor="map-card"))
 
 
 @app.route("/cost", methods=["GET", "POST"])

@@ -1,11 +1,15 @@
 """Session-tracked wizard navigation for the local Divvy history app.
 
 The wizard replaces the flat tab navigation with a guided one-step-at-a-time
-flow: Upload → Issues → Rides → Aliases → Routes → Patterns → Review → Cost.
-Visited steps are tracked in the Flask session (signed cookie); gating is
-lenient — locked steps are disabled in the stepper UI, but their URLs still
-work and mark the step as visited. The Map page is an auxiliary utility that
-stays available from any step and is not part of the stepper.
+flow: Upload (with the Data Cleanup section) → Explore (map plus Rides/Routes/
+Aliases sub-views) → Cost. Visited steps are tracked in the Flask session
+(signed cookie); gating is lenient — locked steps are disabled in the stepper
+UI, but their URLs still work and mark the step as visited.
+
+Patterns and Review are hidden from the wizard for now (their routes stay
+alive but unlinked); a TBD note on the Cost page explains that enabling them
+is to be determined. A first-visit intro modal on the Upload page is tracked
+with its own session key so "Start over" does not resurface it.
 """
 
 from __future__ import annotations
@@ -13,33 +17,33 @@ from __future__ import annotations
 from flask import request, session, url_for
 
 SESSION_KEY = "wizard_visited"
+INTRO_KEY = "wizard_intro_seen"
 
-# Ordered wizard steps. Each step owns one or more Flask endpoints, mirroring
-# the endpoint groupings base.html used to hardcode for tab highlighting.
+# Ordered wizard steps. Each step owns one or more Flask endpoints; the old
+# standalone pages (/rides, /routes, /aliases, /map, /issues) remain as
+# redirect shims owned by their successor step.
 WIZARD_STEPS: list[dict] = [
     {
         "key": "upload",
         "label": "Upload",
-        "endpoints": ("index", "upload_page"),
+        "endpoints": (
+            "index",
+            "upload_page",
+            "issues_page",
+            "issue_clean",
+            "issue_discard",
+        ),
         "url": "index",
     },
     {
-        "key": "issues",
-        "label": "Issues",
-        "endpoints": ("issues_page", "issue_clean", "issue_discard"),
-        "url": "issues_page",
-    },
-    {
-        "key": "rides",
-        "label": "Rides",
-        "endpoints": ("rides_page",),
-        "url": "rides_page",
-    },
-    {
-        "key": "aliases",
-        "label": "Aliases",
+        "key": "explore",
+        "label": "Explore",
         "endpoints": (
+            "explore_page",
+            "rides_page",
+            "routes_page",
             "aliases_page",
+            "map_page",
             "aliases_create",
             "alias_rename",
             "alias_delete",
@@ -47,26 +51,12 @@ WIZARD_STEPS: list[dict] = [
             "alias_reassign",
             "alias_unassign",
             "alias_mapping_confirm",
+            "routes_pivot",
+            "map_toggle",
+            "station_location_override",
+            "station_location_lookup",
         ),
-        "url": "aliases_page",
-    },
-    {
-        "key": "routes",
-        "label": "Routes",
-        "endpoints": ("routes_page", "routes_pivot"),
-        "url": "routes_page",
-    },
-    {
-        "key": "patterns",
-        "label": "Patterns",
-        "endpoints": ("patterns_page",),
-        "url": "patterns_page",
-    },
-    {
-        "key": "review",
-        "label": "Review",
-        "endpoints": ("review_page", "review_strike", "review_undo"),
-        "url": "review_page",
+        "url": "explore_page",
     },
     {
         "key": "cost",
@@ -110,16 +100,26 @@ def mark_visited(step_key: str | None) -> None:
 
 
 def reset_progress() -> None:
-    """Clear all wizard progress (Start over)."""
+    """Clear all wizard progress (Start over). The intro flag is kept."""
     session.pop(SESSION_KEY, None)
+
+
+def intro_seen() -> bool:
+    """True when the user has dismissed the Upload-page intro modal."""
+    return bool(session.get(INTRO_KEY))
+
+
+def mark_intro_seen() -> None:
+    """Record that the intro modal has been dismissed."""
+    session[INTRO_KEY] = True
 
 
 def wizard_context(current_endpoint: str | None) -> dict:
     """Build the wizard payload injected into every rendered template.
 
     ``steps`` is the ordered step list with per-step state (``current``,
-    ``visited``, or ``locked``); ``back_url``/``next`` drive the wizard bar;
-    ``map_url`` is the auxiliary Map page that stays available everywhere.
+    ``visited``, or ``locked``); ``back_url``/``next`` drive the wizard bars
+    (top stepper row and bottom bar).
     """
     current_key = step_for_endpoint(current_endpoint)
     visited = set(visited_steps())
@@ -159,7 +159,6 @@ def wizard_context(current_endpoint: str | None) -> dict:
         "back_url": back_url,
         "next": next_step,
         "is_last": current_key == WIZARD_STEPS[-1]["key"],
-        "map_url": url_for("map_page"),
     }
 
 

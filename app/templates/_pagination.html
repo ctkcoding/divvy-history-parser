@@ -1,5 +1,5 @@
 {# Shared pagination controls. #}
-{% macro pagination(endpoint_name, page_info, endpoint_key=None, endpoint=None, trend=None, period=None, import_id=None, label='routes', page_param='page') %}
+{% macro pagination(endpoint_name, page_info, view=None, endpoint_key=None, endpoint=None, trend=None, period=None, import_id=None, label='routes', page_param='page') %}
 {% if page_info.total %}
 <p class="hint">Showing {{ page_info.shown_from }}–{{ page_info.shown_to }} of {{ page_info.total }} {{ label }} · page {{ page_info.page }} of {{ page_info.total_pages }}</p>
 {% if page_info.total_pages > 1 %}
@@ -7,23 +7,23 @@
   {% set endpoint_suffix = ('&endpoint=' ~ endpoint) if endpoint else '' %}
   {% if page_info.page > 1 %}
     {% if page_param == 'issue_page' %}
-      <a href="{{ url_for(endpoint_name, import_id=import_id, issue_page=page_info.page - 1) }}">Previous</a>
+      <a href="{{ url_for(endpoint_name, view=view, import_id=import_id, issue_page=page_info.page - 1) }}">Previous</a>
     {% else %}
-      <a href="{{ url_for(endpoint_name, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=page_info.page - 1) }}{{ endpoint_suffix }}">Previous</a>
+      <a href="{{ url_for(endpoint_name, view=view, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=page_info.page - 1) }}{{ endpoint_suffix }}">Previous</a>
     {% endif %}
   {% endif %}
   {% for p in range(1, page_info.total_pages + 1) %}
     {% if page_param == 'issue_page' %}
-      <a class="{% if p == page_info.page %}active{% endif %}" href="{{ url_for(endpoint_name, import_id=import_id, issue_page=p) }}">{{ p }}</a>
+      <a class="{% if p == page_info.page %}active{% endif %}" href="{{ url_for(endpoint_name, view=view, import_id=import_id, issue_page=p) }}">{{ p }}</a>
     {% else %}
-      <a class="{% if p == page_info.page %}active{% endif %}" href="{{ url_for(endpoint_name, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=p) }}{{ endpoint_suffix }}">{{ p }}</a>
+      <a class="{% if p == page_info.page %}active{% endif %}" href="{{ url_for(endpoint_name, view=view, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=p) }}{{ endpoint_suffix }}">{{ p }}</a>
     {% endif %}
   {% endfor %}
   {% if page_info.page < page_info.total_pages %}
     {% if page_param == 'issue_page' %}
-      <a href="{{ url_for(endpoint_name, import_id=import_id, issue_page=page_info.page + 1) }}">Next</a>
+      <a href="{{ url_for(endpoint_name, view=view, import_id=import_id, issue_page=page_info.page + 1) }}">Next</a>
     {% else %}
-      <a href="{{ url_for(endpoint_name, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=page_info.page + 1) }}{{ endpoint_suffix }}">Next</a>
+      <a href="{{ url_for(endpoint_name, view=view, endpoint_key=endpoint_key, trend=trend, period=period, import_id=import_id, page=page_info.page + 1) }}{{ endpoint_suffix }}">Next</a>
     {% endif %}
   {% endif %}
 </nav>

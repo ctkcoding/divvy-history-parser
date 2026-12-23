@@ -86,18 +86,55 @@ a.step:hover { background: #dde2e9; text-decoration: none; }
 .step.locked { background: #eef0f3; color: var(--muted); opacity: .65; }
 .step.locked .step-number { background: transparent; }
 
-/* auxiliary map link, always available outside the stepper */
-.step-map-link {
-  margin-left: auto;
-  padding: .45rem .8rem;
-  border: 1px dashed #9aa1ab;
+/* top-row wizard nav: Back leftmost, Next right-aligned (steps flow between) */
+.stepper .wizard-next-top { margin-left: auto; }
+
+/* explore sub-tabs (rides | routes | aliases) */
+.subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin: 1rem 0 .6rem;
+}
+.subtab {
+  padding: .45rem 1rem;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fbfcfe;
-  color: #2f5d9a;
-  font-size: .9rem;
+  background: #e3e8ef;
+  color: var(--fg);
   text-decoration: none;
 }
-.step-map-link:hover { background: #f0f3f8; text-decoration: none; }
+.subtab:hover { background: #dde2e9; text-decoration: none; }
+.subtab.active { background: #fff; border-color: #9aa1ab; font-weight: 600; }
+
+/* first-visit intro modal on the Upload step (no-JS <dialog open> overlay) */
+dialog.intro-dialog[open] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 1rem;
+  border: 0;
+  background: rgba(15, 23, 42, .55);
+  display: grid;
+  place-items: center;
+  z-index: 100;
+}
+.intro-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1.1rem 1.3rem;
+  max-width: 34rem;
+  width: 100%;
+  box-shadow: 0 8px 30px rgba(15, 23, 42, .25);
+}
+.intro-card h2 { margin-top: 0; }
+.intro-steps { margin: .6rem 0; padding-left: 1.2rem; }
+.intro-steps li { margin: .4rem 0; }
 
 /* wizard back/next bar */
 .wizard-bar {

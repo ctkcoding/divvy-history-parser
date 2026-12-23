@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "_endpoint_picker.html" as endpoint_picker %}
+{% block title %}Explore{% endblock %}
+
+{% block extra_head %}
+{% if map_enabled %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/map/maplibre-gl.css') }}">
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Explore your data</h2>
+  <p>Your data is uploaded and cleaned! Take a look at it by individual rides, repeated routes from specific stations, or more</p>
+</section>
+
+<section class="card" id="map-card">
+  {% include "_map_card.html" %}
+</section>
+
+<form class="row explore-filter-form" action="{{ url_for('explore_page') }}" method="get">
+  <input type="hidden" name="view" value="{{ view }}">
+  <label class="visually-hidden" for="explore-route-mode">Route mode</label>
+  <select id="explore-route-mode" name="route_mode">
+    <option value="station" {% if route_mode == 'station' %}selected{% endif %}>Actual station routes</option>
+    <option value="alias" {% if route_mode == 'alias' %}selected{% endif %}>Alias routes (centroids)</option>
+  </select>
+  {{ endpoint_picker.endpoint_picker("explore-endpoint-key", endpoint_options, "All locations — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}
+  <label class="visually-hidden" for="explore-endpoint">Endpoint</label>
+  <select id="explore-endpoint" name="endpoint">
+    <option value="both" {% if selected_endpoint == 'both' %}selected{% endif %}>Both endpoints</option>
+    <option value="start" {% if selected_endpoint == 'start' %}selected{% endif %}>Starts at selected location</option>
+    <option value="end" {% if selected_endpoint == 'end' %}selected{% endif %}>Ends at selected location</option>
+  </select>
+  <label class="visually-hidden" for="explore-period">Date period</label>
+  <select id="explore-period" name="period">
+    <option value="all" {% if selected_period == 'all' %}selected{% endif %}>All dates</option>
+    <option value="before" {% if selected_period == 'before' %}selected{% endif %}>Before {{ pivot_label }}</option>
+    <option value="after" {% if selected_period == 'after' %}selected{% endif %}>On/after {{ pivot_label }}</option>
+  </select>
+  <label class="visually-hidden" for="explore-trend">Frequency trend</label>
+  <select id="explore-trend" name="trend">
+    <option value="" {% if not selected_trend %}selected{% endif %}>All frequency trends</option>
+    <option value="more before" {% if selected_trend == 'more before' %}selected{% endif %}>More before</option>
+    <option value="more after" {% if selected_trend == 'more after' %}selected{% endif %}>More after</option>
+    <option value="about even" {% if selected_trend == 'about even' %}selected{% endif %}>About even</option>
+  </select>
+  <label class="visually-hidden" for="explore-import">Uploaded HTML file</label>
+  <select id="explore-import" name="import_id">
+    <option value="" {% if not selected_import_id %}selected{% endif %}>All imports</option>
+    {% for option in import_options %}
+    <option value="{{ option.id }}" {% if option.id == selected_import_id %}selected{% endif %}>
+      {{ option.filename }} — {{ option.imported_at }} ({{ option.complete_count }} complete, {{ option.error_count }} error, {{ option.collapsed_count }} collapsed, {{ option.duplicate_count }} duplicate)
+    </option>
+    {% endfor %}
+  </select>
+  <button type="submit">Filter</button>
+  <a class="hint" href="{{ url_for('explore_page') }}">Clear</a>
+</form>
+
+<nav class="subtabs" aria-label="Explore views">
+  <a class="subtab {% if view == 'rides' %}active{% endif %}" href="{{ url_for('explore_page', view='rides') }}">Rides</a>
+  <a class="subtab {% if view == 'routes' %}active{% endif %}" href="{{ url_for('explore_page', view='routes') }}">Routes</a>
+  <a class="subtab {% if view == 'aliases' %}active{% endif %}" href="{{ url_for('explore_page', view='aliases') }}">Aliases</a>
+</nav>
+
+{% if view == 'rides' %}
+{% include "_rides_view.html" %}
+{% elif view == 'routes' %}
+{% include "_routes_view.html" %}
+{% else %}
+{% include "_aliases_view.html" %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='endpoint-picker.js') }}" defer></script>
+{% if map_enabled %}
+<script src="{{ url_for('static', filename='vendor/map/pmtiles.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/map/maplibre-gl.js') }}"></script>
+<script src="{{ url_for('static', filename='map.js') }}" defer></script>
+{% endif %}
+{% if view == 'aliases' %}
+<script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
+<script src="{{ url_for('static', filename='aliases-map.js') }}" defer></script>
+{% endif %}
+{% endblock %}

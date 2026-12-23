@@ -12,6 +12,9 @@
     <h1>Divvy History</h1>
     <p class="sub">Local ride-history archive: import rides, map stations to aliases, and review routes.</p>
     <nav class="stepper" aria-label="Wizard steps">
+      {% if wizard.back_url %}
+      <a class="wizard-back wizard-back-top" href="{{ wizard.back_url }}">&larr; Back</a>
+      {% endif %}
       {% for step in wizard.steps %}
         {% if step.state == 'current' %}
         <span class="step current" aria-current="step">
@@ -27,7 +30,9 @@
         </span>
         {% endif %}
       {% endfor %}
-      <a class="step-map-link" href="{{ wizard.map_url }}" title="Offline map and geocoder — always available">Map</a>
+      {% if wizard.next %}
+      <a class="wizard-next wizard-next-top" href="{{ wizard.next.url }}">Next: {{ wizard.next.label }} &rarr;</a>
+      {% endif %}
     </nav>
   </header>
 
