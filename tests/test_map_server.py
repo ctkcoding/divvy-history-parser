@@ -159,6 +159,17 @@ def test_map_page_disabled_skips_assets_and_shows_attribution(map_client):
     assert fake_manager.calls == ["stop"]
 
 
+def test_map_page_renders_stepper_without_wizard_bar(map_client):
+    client, _fake_manager = map_client
+    response = client.get("/map")
+    assert response.status_code == 200
+    # The stepper stays visible on the auxiliary Map page...
+    assert b'class="stepper"' in response.data
+    assert b'class="step-map-link" href="/map"' in response.data
+    # ...but Map is not a wizard step, so no Back/Next bar renders.
+    assert b'class="wizard-bar"' not in response.data
+
+
 def test_map_toggle_enable_starts_backend_and_loads_assets(map_client):
     client, fake_manager = map_client
     response = client.post(

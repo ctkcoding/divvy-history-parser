@@ -3,7 +3,7 @@
 ## Project shape
 - `web-extension/` is a standalone Chromium/Firefox page-HTML ripper. It only expands ride cards and downloads full page HTML; it does not parse or extract structured data.
 - `parser/ride_parser.py` is the reusable parser module. Legacy `parser/divvy.py` CLI/CSV workflow has been retired; do not reintroduce CSV output.
-- `app/` is a local Flask web app: `server.py` (routes/UI), `db.py` (SQLite schema), `ingest.py` (upload → parse → validate → import), `aliases.py`, `routes.py`, `periods.py` (Poisson-scan frequency windows), `cost.py`, `pricing.py`, `geo.py` (station coordinates/map JSON), `photon.py` (self-hosted Photon lifecycle/proxy), and Jinja templates under `app/templates/` (including `rides.html`, `patterns.html`, `map.html`).
+- `app/` is a local Flask web app: `server.py` (routes/UI), `db.py` (SQLite schema), `ingest.py` (upload → parse → validate → import), `aliases.py`, `routes.py`, `periods.py` (Poisson-scan frequency windows), `cost.py`, `pricing.py`, `geo.py` (station coordinates/map JSON), `photon.py` (self-hosted Photon lifecycle/proxy), `wizard.py` (session-tracked step navigation), and Jinja templates under `app/templates/` (including `rides.html`, `patterns.html`, `map.html`).
 - `app/templates/map.html` renders the offline map tab; `app/static/map.js` loads MapLibre/PMTiles locally and draws markers/routes. Unlocated rows offer Photon lookup and manual override forms. Vendored pinned assets live under `app/static/vendor/map/`.
 - `Containerfile` builds the app for Docker/Podman; `.dockerignore` excludes local captures, the venv, tests, and the DB.
 - `tests/` contains pytest tests and committed fixtures. No CI or lint config exists.
@@ -33,6 +33,7 @@
 - `web-extension/web-ext-artifacts/page-html-ripper-1.0.xpi` is a stale packaged artifact, not source; rebuild it after manifest/background changes if distributing a Firefox package.
 
 ## App architecture and behavior
+- Navigation is a session-tracked wizard (`app/wizard.py`): steps run Upload → Issues → Rides → Aliases → Routes → Patterns → Review → Cost (final), with a Back/Next bar on every step page. Visited steps live in the Flask session (`wizard_visited`); unvisited future steps render disabled in the stepper but remain reachable by URL (lenient gating) and mark themselves visited. Map is an auxiliary link outside the stepper, always available; `/map` shows the stepper but no wizard bar. `POST /wizard/reset` ("Start over" on Cost) clears progress.
 - Uploads are capped at 20 MB with basic HTML validation; same-HTML re-imports are rejected/no-op.
 - The Rides tab (`/rides`) shows raw parsed fields in two sections: normalized rides (raw station names plus alias badges, status/cleaned badges) and pending/discarded quarantine cards with status badges and counts. An upload dropdown filters both sections; each section paginates at 200 rows independently (`page`/`issue_page`), and normalized rides sort newest ride date first.
 - Complete rides are normalized into SQLite; error, collapsed, missing-start/end, and duplicate cards are quarantined in `import_issues` rather than becoming blank rides.

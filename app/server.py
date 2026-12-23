@@ -15,7 +15,7 @@ if PROJECT_ROOT not in sys.path:
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
-from app import db, geo, photon
+from app import db, geo, photon, wizard
 from app.aliases import (
     assign_station,
     create_alias,
@@ -61,6 +61,8 @@ PMTILES_PATH = os.environ.get(
 MAP_ENABLED_KEY = "map_enabled"
 PHOTON_MANAGER = photon.PhotonManager()
 atexit.register(PHOTON_MANAGER.stop)
+
+wizard.register(app)
 
 
 def format_local_datetime(value: str | None) -> str:
@@ -109,6 +111,13 @@ def paginate(items: list, page: int | None) -> tuple[list, dict[str, int]]:
 @app.errorhandler(413)
 def upload_too_large(error):
     flash("Upload is too large; the limit is 20 MB.", "error")
+    return redirect(url_for("index"))
+
+
+@app.route("/wizard/reset", methods=["POST"])
+def wizard_reset():
+    """Clear wizard progress and return to the first step."""
+    wizard.reset_progress()
     return redirect(url_for("index"))
 
 

@@ -44,23 +44,86 @@ footer {
 a { color: #2f5d9a; text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* page navigation rendered as tabs */
-.tabs {
+/* wizard stepper navigation */
+.stepper {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: .4rem;
   margin: 1rem 0;
 }
-.tab {
-  padding: .45rem 1rem;
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .45rem .8rem;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #e3e8ef;
   color: var(--fg);
   text-decoration: none;
 }
-.tab:hover { background: #dde2e9; text-decoration: none; }
-.tab.active { background: #fff; font-weight: 600; }
+a.step:hover { background: #dde2e9; text-decoration: none; }
+.step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.step.current {
+  background: #fff;
+  border-color: #9aa1ab;
+  font-weight: 600;
+}
+.step.current .step-number { background: var(--fg); border-color: var(--fg); color: #fff; }
+.step.locked { background: #eef0f3; color: var(--muted); opacity: .65; }
+.step.locked .step-number { background: transparent; }
+
+/* auxiliary map link, always available outside the stepper */
+.step-map-link {
+  margin-left: auto;
+  padding: .45rem .8rem;
+  border: 1px dashed #9aa1ab;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #2f5d9a;
+  font-size: .9rem;
+  text-decoration: none;
+}
+.step-map-link:hover { background: #f0f3f8; text-decoration: none; }
+
+/* wizard back/next bar */
+.wizard-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  flex-wrap: wrap;
+  margin: 1.2rem 0 .4rem;
+  padding-top: .9rem;
+  border-top: 1px solid var(--line);
+}
+.wizard-bar-side { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.wizard-back,
+.wizard-next {
+  padding: .5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #eef1f5;
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+.wizard-back:hover { background: #e3e8ef; text-decoration: none; }
+.wizard-next { background: var(--fg); border-color: var(--fg); color: #fff; }
+.wizard-next:hover { background: #34373c; text-decoration: none; }
 
 /* cards */
 section,

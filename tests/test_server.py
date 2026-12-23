@@ -897,3 +897,58 @@ def test_pagination_clamps_and_slices():
     assert page_info["page"] == 3
     assert page_info["shown_from"] == 401
     assert page_info["shown_to"] == 450
+
+
+def test_wizard_stepper_renders_with_locked_future_steps(server_client):
+    response = server_client.get("/")
+    assert response.status_code == 200
+    assert b'class="stepper"' in response.data
+    # Upload is the current step on the first page.
+    assert b'class="step current" aria-current="step"' in response.data
+    # Future steps are locked (non-interactive spans) on a fresh session.
+    assert b'class="step locked"' in response.data
+    assert b'class="step visited"' not in response.data
+    # Map is an auxiliary link that is always available.
+    assert b'class="step-map-link" href="/map"' in response.data
+    # The wizard bar offers the first step forward; Upload has no Back.
+    assert b'class="wizard-bar"' in response.data
+    assert b"Next: Issues" in response.data
+    assert b'class="wizard-back"' not in response.data
+
+
+def test_wizard_marks_visited_steps(server_client):
+    server_client.get("/issues")
+    response = server_client.get("/")
+    # Visited steps become clickable links in the stepper.
+    assert b'class="step visited" href="/issues"' in response.data
+    # Steps beyond the visited one stay locked.
+    assert b'class="step locked"' in response.data
+
+
+def test_wizard_back_and_next_links(server_client):
+    response = server_client.get("/rides")
+    assert response.status_code == 200
+    assert b'class="wizard-back" href="/issues"' in response.data
+    assert b'class="wizard-next" href="/aliases"' in response.data
+    assert b"Next: Aliases" in response.data
+
+
+def test_wizard_lenient_gating_allows_direct_urls(server_client):
+    # Locked steps are still reachable by URL and mark themselves visited.
+    response = server_client.get("/cost")
+    assert response.status_code == 200
+    response = server_client.get("/")
+    assert b'class="step visited" href="/cost"' in response.data
+
+
+def test_wizard_last_step_has_no_next_and_offers_reset(server_client):
+    server_client.get("/issues")
+    response = server_client.get("/cost")
+    assert b'class="wizard-next"' not in response.data
+    assert b"end of the wizard" in response.data
+    assert b"Start over" in response.data
+
+    server_client.post("/wizard/reset", follow_redirects=True)
+    response = server_client.get("/")
+    # Reset clears all visited steps.
+    assert b'class="step visited"' not in response.data

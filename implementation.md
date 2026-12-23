@@ -394,6 +394,13 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Future PMTiles rebuilds require reinstalling the `pmtiles` CLI or restoring the binary via `PMTILES_BIN`; `scripts/build_pmtiles.sh` checks for the CLI. Documentation notes this requirement.
 - Verification: kept assets exist with expected sizes, rebuild scripts intact, no committed files deleted, and `parser/venv/bin/python -m pytest tests` passes. Detailed notes: `plans/phase_17.md`.
 
+### Phase 18 — Completed: wizard navigation
+- Replaced the flat nine-tab navigation with a session-tracked wizard (plan and confirmed decisions: `plans/wizard.md`): steps run Upload → Issues → Rides → Aliases → Routes → Patterns → Review → Cost (final), with a Back/Next wizard bar on every step page.
+- `app/wizard.py` owns the ordered step registry (each step owns one or more Flask endpoints, including `routes_pivot` and `alias_mapping_confirm`), session-based visited tracking (`wizard_visited` in the Flask signed-cookie session), and the `wizard` template context injected via `@app.context_processor`. Gating is lenient: unvisited future steps render as disabled spans in the stepper, but their URLs still work and mark the step visited.
+- The Map page is auxiliary: an always-available dashed pill outside the stepper; `/map` shows the stepper but no wizard bar. `POST /wizard/reset` ("Start over" on Cost) clears progress and returns to Upload.
+- `base.html` renders the stepper and wizard bar; `style.css` replaces the `.tabs`/`.tab` styles with `.stepper`/`.step` (current/visited/locked) and `.wizard-bar` styles. No route, DB schema, POST-handler, or pagination changes.
+- Verification: full `parser/venv/bin/python -m pytest tests` passes, including new wizard tests in `tests/test_server.py` (stepper states, visited marking, Back/Next links, lenient gating, last-step reset) and a `/map` stepper test in `tests/test_map_server.py`; a manual smoke walk of Upload → Cost confirmed stepper states, Back/Next links, and reset.
+
 ## Revisit/decide (not required; revisit if desired)
 
 - **Address lookup preview/accept flow** — Superseded and not implemented. The original plan to move the standalone Address lookup section above Unlocated locations, show a suggested Photon point on an inline mini map, and offer an Accept button was replaced by the simpler per-row **Look up with Photon** immediate-commit flow; the standalone address lookup form was removed entirely. Revisit if a preview-before-commit suggestion workflow is desired.

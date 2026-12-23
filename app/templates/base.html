@@ -8,20 +8,26 @@
   {% block extra_head %}{% endblock %}
 </head>
 <body>
-  {% set ep = request.endpoint %}
   <header>
     <h1>Divvy History</h1>
     <p class="sub">Local ride-history archive: import rides, map stations to aliases, and review routes.</p>
-    <nav class="tabs" aria-label="Pages">
-      <a class="tab {% if ep in ['index', 'upload_page'] %}active{% endif %}" href="{{ url_for('index') }}">Upload</a>
-      <a class="tab {% if ep == 'rides_page' %}active{% endif %}" href="{{ url_for('rides_page') }}">Rides</a>
-      <a class="tab {% if ep in ['aliases_page', 'aliases_create', 'alias_rename', 'alias_delete', 'alias_assign', 'alias_reassign', 'alias_unassign', 'alias_mapping_confirm'] %}active{% endif %}" href="{{ url_for('aliases_page') }}">Aliases</a>
-      <a class="tab {% if ep == 'routes_page' %}active{% endif %}" href="{{ url_for('routes_page') }}">Routes</a>
-      <a class="tab {% if ep == 'patterns_page' %}active{% endif %}" href="{{ url_for('patterns_page') }}">Patterns</a>
-      <a class="tab {% if ep in ['review_page', 'review_strike', 'review_undo'] %}active{% endif %}" href="{{ url_for('review_page') }}">Review</a>
-      <a class="tab {% if ep in ['issues_page', 'issue_clean', 'issue_discard'] %}active{% endif %}" href="{{ url_for('issues_page') }}">Issues</a>
-      <a class="tab {% if ep == 'cost_page' %}active{% endif %}" href="{{ url_for('cost_page') }}">Cost</a>
-      <a class="tab {% if ep in ['map_page', 'map_toggle', 'map_backend_start', 'map_backend_stop', 'map_backend_status', 'map_geocode', 'map_tiles', 'map_data', 'station_location_override'] %}active{% endif %}" href="{{ url_for('map_page') }}">Map</a>
+    <nav class="stepper" aria-label="Wizard steps">
+      {% for step in wizard.steps %}
+        {% if step.state == 'current' %}
+        <span class="step current" aria-current="step">
+          <span class="step-number">{{ step.number }}</span><span>{{ step.label }}</span>
+        </span>
+        {% elif step.state == 'visited' %}
+        <a class="step visited" href="{{ step.url }}">
+          <span class="step-number">{{ step.number }}</span><span>{{ step.label }}</span>
+        </a>
+        {% else %}
+        <span class="step locked" aria-disabled="true" title="Walk the wizard to unlock this step">
+          <span class="step-number">{{ step.number }}</span><span>{{ step.label }}</span>
+        </span>
+        {% endif %}
+      {% endfor %}
+      <a class="step-map-link" href="{{ wizard.map_url }}" title="Offline map and geocoder — always available">Map</a>
     </nav>
   </header>
 
@@ -35,6 +41,25 @@
 
   <main>
     {% block content %}{% endblock %}
+    {% if wizard.current_key %}
+    <nav class="wizard-bar" aria-label="Wizard navigation">
+      <div class="wizard-bar-side">
+        {% if wizard.back_url %}
+        <a class="wizard-back" href="{{ wizard.back_url }}">&larr; Back</a>
+        {% endif %}
+      </div>
+      <div class="wizard-bar-side">
+        {% if wizard.next %}
+        <a class="wizard-next" href="{{ wizard.next.url }}">Next: {{ wizard.next.label }} &rarr;</a>
+        {% else %}
+        <span class="hint">You have reached the end of the wizard.</span>
+        <form class="inline" action="{{ url_for('wizard_reset') }}" method="post">
+          <button type="submit">Start over</button>
+        </form>
+        {% endif %}
+      </div>
+    </nav>
+    {% endif %}
   </main>
 
   <footer class="hint">Data stays local in app/data/divvy.db.</footer>
