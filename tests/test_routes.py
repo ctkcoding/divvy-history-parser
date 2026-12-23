@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta
 
+from app import db
 from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
 from app.routes import (
     MAX_EXAMPLE_STATIONS,
-    PIVOT_DATE,
     alias_endpoint_key,
     canonical_endpoint_pair,
     canonical_pair,
@@ -22,13 +22,19 @@ from app.routes import (
 )
 from tests.helpers import load_fixture
 
+TEST_PIVOT = datetime(2025, 7, 1)
+
+
+def set_test_pivot(conn):
+    db.set_setting(conn, "routes_pivot_date", TEST_PIVOT.strftime("%Y-%m-%d"))
+
 
 def setup_aliases(conn, fixture):
     ingest_html(fixture, load_fixture(fixture), conn=conn)
     home = create_alias(conn, "home")
     work = create_alias(conn, "work")
-    assign_station(conn, home, "Example Ave & Sample St")
-    assign_station(conn, work, "Test Rd & Demo Blvd")
+    assign_station(conn, home, "Halsted St & 63rd St")
+    assign_station(conn, work, "Halsted St & 69th St")
     rebuild_routes(conn)
     return home, work
 
@@ -36,7 +42,7 @@ def setup_aliases(conn, fixture):
 def setup_partial_aliases(conn, fixture):
     ingest_html(fixture, load_fixture(fixture), conn=conn)
     home = create_alias(conn, "home")
-    assign_station(conn, home, "Example Ave & Sample St")
+    assign_station(conn, home, "Halsted St & 63rd St")
     rebuild_routes(conn)
     return home
 
@@ -150,9 +156,9 @@ def test_routes_include_unmapped_station_endpoints(memory_db):
     home_station = routes[0]
     assert home_station["endpoint_a_name"] == "home"
     assert home_station["endpoint_a_kind"] == "alias"
-    assert home_station["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert home_station["endpoint_b_name"] == "Halsted St & 69th St"
     assert home_station["endpoint_b_kind"] == "station"
-    assert home_station["endpoint_b_station_raw"] == "Test Rd & Demo Blvd"
+    assert home_station["endpoint_b_station_raw"] == "Halsted St & 69th St"
     assert home_station["ride_count"] == 2
 
     home_home = routes[1]
@@ -167,12 +173,12 @@ def test_unmapped_station_pair_route_is_canonical(memory_db):
     routes = get_routes(memory_db)
     assert len(routes) == 1
     route = routes[0]
-    assert route["endpoint_a_name"] == "Example Ave & Sample St"
-    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert route["endpoint_a_name"] == "Halsted St & 63rd St"
+    assert route["endpoint_b_name"] == "Halsted St & 69th St"
     assert route["endpoint_a_kind"] == "station"
     assert route["endpoint_b_kind"] == "station"
-    assert route["endpoint_a_key"] == station_endpoint_key("Example Ave & Sample St")
-    assert route["endpoint_b_key"] == station_endpoint_key("Test Rd & Demo Blvd")
+    assert route["endpoint_a_key"] == station_endpoint_key("Halsted St & 63rd St")
+    assert route["endpoint_b_key"] == station_endpoint_key("Halsted St & 69th St")
     assert route["ride_count"] == 1
 
 
@@ -181,23 +187,23 @@ def test_unmapped_self_route(memory_db):
     rebuild_routes(memory_db)
     routes = get_routes(memory_db)
     assert len(routes) == 2
-    assert routes[0]["endpoint_a_name"] == "Example Ave & Sample St"
-    assert routes[0]["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert routes[0]["endpoint_a_name"] == "Halsted St & 63rd St"
+    assert routes[0]["endpoint_b_name"] == "Halsted St & 69th St"
     assert routes[0]["ride_count"] == 2
-    assert routes[1]["endpoint_a_name"] == "Example Ave & Sample St"
-    assert routes[1]["endpoint_b_name"] == "Example Ave & Sample St"
+    assert routes[1]["endpoint_a_name"] == "Halsted St & 63rd St"
+    assert routes[1]["endpoint_b_name"] == "Halsted St & 63rd St"
     assert routes[1]["ride_count"] == 1
 
 
 def test_endpoint_filter_for_unmapped_station(memory_db):
     setup_partial_aliases(memory_db, "routes.html")
-    western_key = station_endpoint_key("Test Rd & Demo Blvd")
+    western_key = station_endpoint_key("Halsted St & 69th St")
 
     both_routes = get_routes(memory_db, endpoint_key=western_key, endpoint="both")
     assert len(both_routes) == 1
     route = both_routes[0]
     assert route["endpoint_a_name"] == "home"
-    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert route["endpoint_b_name"] == "Halsted St & 69th St"
     assert route["ride_count"] == 2
     assert route["start_count"] == 1
     assert route["end_count"] == 1
@@ -213,7 +219,7 @@ def test_endpoint_options_include_aliases_and_unmapped_stations_sorted(memory_db
 
     options = endpoint_options(memory_db)
     labels = [option["label"] for option in options]
-    assert labels == ["home", "Test Rd & Demo Blvd", "beach"]
+    assert labels == ["home", "Halsted St & 69th St", "beach"]
 
     home_option = options[0]
     assert home_option["kind"] == "alias"
@@ -225,7 +231,7 @@ def test_endpoint_options_include_aliases_and_unmapped_stations_sorted(memory_db
 
     western_option = options[1]
     assert western_option["kind"] == "station"
-    assert western_option["key"] == station_endpoint_key("Test Rd & Demo Blvd")
+    assert western_option["key"] == station_endpoint_key("Halsted St & 69th St")
     assert western_option["trip_count"] == 2
     assert western_option["route_count"] == 1
 
@@ -236,17 +242,17 @@ def test_endpoint_options_include_aliases_and_unmapped_stations_sorted(memory_db
 
 
 def test_parse_ride_start_datetime_handles_local_time():
-    assert parse_ride_start_datetime("May 13, 2024", "Started at 10:09 AM") == datetime(
-        2026, 11, 24, 16, 31
+    assert parse_ride_start_datetime("March 3, 2024", "Started at 5:15 PM") == datetime(
+        2024, 3, 3, 17, 15
     )
-    assert parse_ride_start_datetime("May 13, 2024", "Started at 12:05 AM") == datetime(
-        2026, 11, 24, 0, 5
+    assert parse_ride_start_datetime("March 3, 2024", "Started at 12:05 AM") == datetime(
+        2024, 3, 3, 0, 5
     )
-    assert parse_ride_start_datetime("May 13, 2024", "Started at 12:05 PM") == datetime(
-        2026, 11, 24, 12, 5
+    assert parse_ride_start_datetime("March 3, 2024", "Started at 12:05 PM") == datetime(
+        2024, 3, 3, 12, 5
     )
-    assert parse_ride_start_datetime(None, "Started at 10:09 AM") is None
-    assert parse_ride_start_datetime("May 13, 2024", None) is None
+    assert parse_ride_start_datetime(None, "Started at 5:15 PM") is None
+    assert parse_ride_start_datetime("March 3, 2024", None) is None
 
 
 def test_route_first_and_last_seen_metadata(memory_db):
@@ -255,12 +261,12 @@ def test_route_first_and_last_seen_metadata(memory_db):
     home_work = routes[0]
     home_home = routes[1]
 
-    assert home_work["first_seen"] == "2024-05-02 08:00"
-    assert home_work["last_seen"] == "2024-05-13 16:31"
+    assert home_work["first_seen"] == "2024-03-02 08:00"
+    assert home_work["last_seen"] == "2024-03-03 17:15"
     assert home_work["first_seen"] <= home_work["last_seen"]
 
-    assert home_home["first_seen"] == "2024-04-18 09:00"
-    assert home_home["last_seen"] == "2024-04-18 09:00"
+    assert home_home["first_seen"] == "2024-03-01 09:00"
+    assert home_home["last_seen"] == "2024-03-01 09:00"
 
 
 def test_route_metadata_ignores_import_timestamp(memory_db):
@@ -309,24 +315,25 @@ def add_period_ride(
 def setup_period_aliases(conn):
     home = create_alias(conn, "home")
     work = create_alias(conn, "work")
-    assign_station(conn, home, "Example Ave & Sample St")
-    assign_station(conn, work, "Test Rd & Demo Blvd")
+    assign_station(conn, home, "Halsted St & 63rd St")
+    assign_station(conn, work, "Halsted St & 69th St")
     return home, work
 
 
 def test_route_period_stats_normalizes_counts(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db)
     home, work = setup_period_aliases(memory_db)
-    earliest = datetime(2023, 5, 18)
-    latest = datetime(2026, 11, 18)
+    earliest = TEST_PIVOT - timedelta(days=365)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     for index in range(20):
         add_period_ride(
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"home-work-before-{index}",
         )
     for index in range(20):
@@ -334,8 +341,8 @@ def test_route_period_stats_normalizes_counts(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"home-work-after-{index}",
         )
     for index in range(20):
@@ -343,8 +350,8 @@ def test_route_period_stats_normalizes_counts(memory_db):
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Example Ave & Sample St",
+            "Halsted St & 63rd St",
+            "Halsted St & 63rd St",
             f"home-home-before-{index}",
         )
     for index in range(2):
@@ -352,15 +359,15 @@ def test_route_period_stats_normalizes_counts(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Example Ave & Sample St",
+            "Halsted St & 63rd St",
+            "Halsted St & 63rd St",
             f"home-home-after-{index}",
         )
 
     rebuild_routes(memory_db)
     stats = route_period_stats(memory_db)
-    assert stats["before_days"] == 1096
-    assert stats["after_days"] == 184
+    assert stats["before_days"] == 365
+    assert stats["after_days"] == 180
 
     home_work = canonical_endpoint_pair(
         alias_endpoint_key(home), alias_endpoint_key(work)
@@ -377,32 +384,33 @@ def test_route_period_stats_normalizes_counts(memory_db):
     assert stats["routes"][home_home]["rides_after_pivot"] == 2
     assert stats["routes"][home_home]["trend"] == "more before"
 
-    assert stats["routes"][home_work]["before_first_seen"] == "2024-02-03 00:00"
-    assert stats["routes"][home_work]["before_last_seen"] == "2024-02-03 00:00"
-    assert stats["routes"][home_work]["after_first_seen"] == "2024-03-05 00:00"
-    assert stats["routes"][home_work]["after_last_seen"] == "2024-03-05 00:00"
+    assert stats["routes"][home_work]["before_first_seen"] == "2024-07-01 00:00"
+    assert stats["routes"][home_work]["before_last_seen"] == "2024-07-01 00:00"
+    assert stats["routes"][home_work]["after_first_seen"] == "2025-12-28 00:00"
+    assert stats["routes"][home_work]["after_last_seen"] == "2025-12-28 00:00"
 
 
 def test_route_period_stats_marks_even_rates(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-even")
     home, work = setup_period_aliases(memory_db)
-    earliest = PIVOT_DATE - timedelta(days=180)
-    latest = PIVOT_DATE + timedelta(days=180)
+    earliest = TEST_PIVOT - timedelta(days=180)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     add_period_ride(
         memory_db,
         import_id,
         earliest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "home-work-even-before",
     )
     add_period_ride(
         memory_db,
         import_id,
         latest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "home-work-even-after",
     )
 
@@ -420,25 +428,26 @@ def test_route_period_stats_marks_even_rates(memory_db):
 
 
 def test_route_period_stats_ranks_even_routes_by_frequency(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-even-ranks")
     home, work = setup_period_aliases(memory_db)
-    earliest = PIVOT_DATE - timedelta(days=180)
-    latest = PIVOT_DATE + timedelta(days=180)
+    earliest = TEST_PIVOT - timedelta(days=180)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     add_period_ride(
         memory_db,
         import_id,
         earliest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "even-low-before",
     )
     add_period_ride(
         memory_db,
         import_id,
         latest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "even-low-after",
     )
 
@@ -447,16 +456,16 @@ def test_route_period_stats_ranks_even_routes_by_frequency(memory_db):
             memory_db,
             import_id,
             earliest,
-            "Test Rd & Demo Blvd",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 69th St",
+            "Halsted St & 69th St",
             f"even-high-before-{index}",
         )
         add_period_ride(
             memory_db,
             import_id,
             latest,
-            "Test Rd & Demo Blvd",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 69th St",
+            "Halsted St & 69th St",
             f"even-high-after-{index}",
         )
 
@@ -476,19 +485,20 @@ def test_route_period_stats_ranks_even_routes_by_frequency(memory_db):
 
 
 def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-trim")
     home, work = setup_period_aliases(memory_db)
-    earliest = datetime(2023, 5, 18)
+    earliest = TEST_PIVOT - timedelta(days=365)
     before_later = earliest + timedelta(days=30)
-    latest = datetime(2026, 11, 18)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     for index in range(10):
         add_period_ride(
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"trim-home-work-before-early-{index}",
         )
     for index in range(10):
@@ -496,8 +506,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
             memory_db,
             import_id,
             before_later,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"trim-home-work-before-later-{index}",
         )
     for index in range(10):
@@ -505,8 +515,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"trim-home-work-after-{index}",
         )
 
@@ -515,8 +525,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Example Ave & Sample St",
+            "Halsted St & 63rd St",
+            "Halsted St & 63rd St",
             f"trim-home-home-before-{index}",
         )
     for index in range(2):
@@ -524,8 +534,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Example Ave & Sample St",
+            "Halsted St & 63rd St",
+            "Halsted St & 63rd St",
             f"trim-home-home-after-{index}",
         )
 
@@ -534,8 +544,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
             memory_db,
             import_id,
             earliest,
-            "Test Rd & Demo Blvd",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 69th St",
+            "Halsted St & 69th St",
             f"trim-work-work-before-{index}",
         )
 
@@ -561,8 +571,8 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
         and route["endpoint_b_key"] == alias_endpoint_key(work)
     )
     assert home_work["ride_count"] == 10
-    assert home_work["first_seen"] == "2024-03-05 00:00"
-    assert home_work["last_seen"] == "2024-03-05 00:00"
+    assert home_work["first_seen"] == "2025-12-28 00:00"
+    assert home_work["last_seen"] == "2025-12-28 00:00"
     assert home_work["rides_before_pivot"] == 20
     assert home_work["rides_after_pivot"] == 10
 
@@ -579,23 +589,24 @@ def test_trim_routes_for_period_trims_counts_and_dates(memory_db):
         and route["endpoint_b_key"] == alias_endpoint_key(work)
     )
     assert home_work["ride_count"] == 20
-    assert home_work["first_seen"] == "2024-02-03 00:00"
-    assert home_work["last_seen"] == "2024-02-14 00:00"
+    assert home_work["first_seen"] == "2024-07-01 00:00"
+    assert home_work["last_seen"] == "2024-07-31 00:00"
 
 
 def test_endpoint_counts_are_period_aware(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-endpoint")
     home, work = setup_period_aliases(memory_db)
-    earliest = datetime(2023, 5, 18)
-    latest = datetime(2026, 11, 18)
+    earliest = TEST_PIVOT - timedelta(days=365)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     for index in range(2):
         add_period_ride(
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"endpoint-before-{index}",
         )
     for index in range(3):
@@ -603,8 +614,8 @@ def test_endpoint_counts_are_period_aware(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"endpoint-after-{index}",
         )
 
@@ -633,26 +644,27 @@ def test_endpoint_counts_are_period_aware(memory_db):
 
 
 def test_route_period_stats_includes_unmapped_station(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-station")
     home = create_alias(memory_db, "home")
-    assign_station(memory_db, home, "Example Ave & Sample St")
-    earliest = datetime(2023, 5, 18)
-    latest = datetime(2026, 11, 18)
+    assign_station(memory_db, home, "Halsted St & 63rd St")
+    earliest = TEST_PIVOT - timedelta(days=365)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     add_period_ride(
         memory_db,
         import_id,
         earliest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "home-station-before",
     )
     add_period_ride(
         memory_db,
         import_id,
         latest,
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
         "home-station-after",
     )
 
@@ -660,7 +672,7 @@ def test_route_period_stats_includes_unmapped_station(memory_db):
     stats = route_period_stats(memory_db)
     pair = canonical_endpoint_pair(
         alias_endpoint_key(home),
-        station_endpoint_key("Test Rd & Demo Blvd"),
+        station_endpoint_key("Halsted St & 69th St"),
     )
     assert stats["routes"][pair]["rides_before_pivot"] == 1
     assert stats["routes"][pair]["rides_after_pivot"] == 1
@@ -668,18 +680,19 @@ def test_route_period_stats_includes_unmapped_station(memory_db):
 
 
 def test_enrich_route_period_stats_adds_fields(memory_db):
+    set_test_pivot(memory_db)
     import_id = add_period_import(memory_db, "period-enrich")
     home, work = setup_period_aliases(memory_db)
-    earliest = datetime(2023, 5, 18)
-    latest = datetime(2026, 11, 18)
+    earliest = TEST_PIVOT - timedelta(days=365)
+    latest = TEST_PIVOT + timedelta(days=180)
 
     for index in range(10):
         add_period_ride(
             memory_db,
             import_id,
             earliest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"enrich-before-{index}",
         )
     for index in range(3):
@@ -687,8 +700,8 @@ def test_enrich_route_period_stats_adds_fields(memory_db):
             memory_db,
             import_id,
             latest,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"enrich-after-{index}",
         )
 
@@ -735,24 +748,24 @@ def test_alias_route_examples_include_raw_stations_from_both_directions(memory_d
     import_id = add_period_import(memory_db, "route-examples")
     home = create_alias(memory_db, "home")
     work = create_alias(memory_db, "work")
-    assign_station(memory_db, home, "Example Ave & Sample St")
-    assign_station(memory_db, home, "Example Rd & Test St")
-    assign_station(memory_db, home, "Test Ave & Sample Rd")
-    assign_station(memory_db, work, "Test Rd & Demo Blvd")
-    assign_station(memory_db, work, "Demo St & Example Rd")
-    assign_station(memory_db, work, "Sample Blvd & Demo Ave")
-    assign_station(memory_db, work, "Test Blvd & Example Rd")
+    assign_station(memory_db, home, "Halsted St & 63rd St")
+    assign_station(memory_db, home, "Example St & 1 Ave")
+    assign_station(memory_db, home, "Example St & 2 Ave")
+    assign_station(memory_db, work, "Halsted St & 69th St")
+    assign_station(memory_db, work, "Sample St & 3 Ave")
+    assign_station(memory_db, work, "Sample St & 4 Ave")
+    assign_station(memory_db, work, "Sample St & 5 Ave")
 
-    when = datetime(2026, 11, 24)
+    when = datetime(2024, 3, 3)
     rides = [
-        ("Example Ave & Sample St", "Test Rd & Demo Blvd", "ex-1"),
-        ("Example Ave & Sample St", "Test Rd & Demo Blvd", "ex-2"),
-        ("Example Rd & Test St", "Test Rd & Demo Blvd", "ex-3"),
-        ("Test Ave & Sample Rd", "Test Rd & Demo Blvd", "ex-4"),
-        ("Test Rd & Demo Blvd", "Example Ave & Sample St", "ex-5"),
-        ("Example Ave & Sample St", "Demo St & Example Rd", "ex-6"),
-        ("Example Ave & Sample St", "Sample Blvd & Demo Ave", "ex-7"),
-        ("Example Ave & Sample St", "Test Blvd & Example Rd", "ex-8"),
+        ("Halsted St & 63rd St", "Halsted St & 69th St", "ex-1"),
+        ("Halsted St & 63rd St", "Halsted St & 69th St", "ex-2"),
+        ("Example St & 1 Ave", "Halsted St & 69th St", "ex-3"),
+        ("Example St & 2 Ave", "Halsted St & 69th St", "ex-4"),
+        ("Halsted St & 69th St", "Halsted St & 63rd St", "ex-5"),
+        ("Halsted St & 63rd St", "Sample St & 3 Ave", "ex-6"),
+        ("Halsted St & 63rd St", "Sample St & 4 Ave", "ex-7"),
+        ("Halsted St & 63rd St", "Sample St & 5 Ave", "ex-8"),
     ]
     for start_raw, end_raw, dedup_key in rides:
         add_period_ride(memory_db, import_id, when, start_raw, end_raw, dedup_key)
@@ -770,17 +783,17 @@ def test_alias_route_examples_include_raw_stations_from_both_directions(memory_d
     assert route["endpoint_b_name"] == "work"
     assert route["ride_count"] == 8
     assert route["endpoint_a_example_stations"] == [
-        "Example Ave & Sample St",
-        "Example Rd & Test St",
-        "Test Ave & Sample Rd",
+        "Halsted St & 63rd St",
+        "Example St & 1 Ave",
+        "Example St & 2 Ave",
     ]
     assert route["endpoint_b_example_stations"] == [
-        "Test Rd & Demo Blvd",
-        "Sample Blvd & Demo Ave",
-        "Test Blvd & Example Rd",
+        "Halsted St & 69th St",
+        "Sample St & 3 Ave",
+        "Sample St & 4 Ave",
     ]
     assert len(route["endpoint_b_example_stations"]) == MAX_EXAMPLE_STATIONS
-    assert "Demo St & Example Rd" not in route["endpoint_b_example_stations"]
+    assert "Sample St & 5 Ave" not in route["endpoint_b_example_stations"]
 
     filtered = get_routes(
         memory_db,
@@ -804,13 +817,13 @@ def test_unmapped_endpoint_examples_keep_raw_station_names(memory_db):
     home_station = next(
         route
         for route in routes
-        if route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+        if route["endpoint_b_name"] == "Halsted St & 69th St"
     )
     assert home_station["endpoint_a_example_stations"] == [
-        "Example Ave & Sample St"
+        "Halsted St & 63rd St"
     ]
     assert home_station["endpoint_b_example_stations"] == [
-        "Test Rd & Demo Blvd"
+        "Halsted St & 69th St"
     ]
 
     home_home = next(
@@ -819,8 +832,8 @@ def test_unmapped_endpoint_examples_keep_raw_station_names(memory_db):
         if route["endpoint_a_name"] == "home" and route["endpoint_b_name"] == "home"
     )
     assert home_home["endpoint_a_example_stations"] == [
-        "Example Ave & Sample St"
+        "Halsted St & 63rd St"
     ]
     assert home_home["endpoint_b_example_stations"] == [
-        "Example Ave & Sample St"
+        "Halsted St & 63rd St"
     ]

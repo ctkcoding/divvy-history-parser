@@ -4,7 +4,7 @@
 {% block content %}
 <section class="card">
   <h2>Annual future-ride cost</h2>
-  <p class="hint">Rate rules come from <code>pricing.md</code>, with observed 2026 ride data for parking and tax assumptions. Struck routes are excluded from this future-needs/cost view.</p>
+  <p class="hint">Rate rules come from <code>pricing.md</code>; parking and tax assumptions are configurable defaults. Struck routes are excluded from this future-needs/cost view.</p>
 
   <h3>Settings</h3>
   <form class="row cost-settings-form" action="{{ url_for('cost_page') }}" method="post">

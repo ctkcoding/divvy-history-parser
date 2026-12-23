@@ -1,4 +1,4 @@
-"""Divvy pricing model derived from ``pricing.md`` plus observed 2026 rides.
+"""Divvy pricing model derived from ``pricing.md``.
 
 The model keeps the two supported tiers only (non-member single ride and annual
 member). Vehicle identity comes from the parsed bike image type; unknown bike
@@ -21,7 +21,7 @@ CLASSIC_RATE_PER_MINUTE = 0.20
 EBike_NON_MEMBER_RATE_PER_MINUTE = 0.44
 NON_MEMBER_PARKING_FEE = 3.00
 
-# Annual member rates from pricing.md, plus the observed classic free window.
+# Annual member rates from pricing.md, plus the classic free-window default.
 ANNUAL_MEMBER_UNLOCK_FEE = 0.00
 ANNUAL_MEMBER_EBIKE_RATE_PER_MINUTE = 0.20
 ANNUAL_MEMBER_EBIKE_CAP_FEE = 6.00
@@ -29,7 +29,8 @@ ANNUAL_MEMBER_EBIKE_CAP_START_MINUTE = 31
 ANNUAL_MEMBER_EBIKE_CAP_END_MINUTE = 45
 ANNUAL_MEMBER_PARKING_FEE = 2.00
 
-# Observed Chicago transaction tax applies only to e-bike rides.
+# Configurable defaults; each is overridable in the cost settings UI.
+# The Chicago transaction tax applies only to e-bike rides.
 DEFAULT_TAX_RATE_PERCENT = 15.0
 DEFAULT_PARKING_SHARE_PERCENT = 18.75
 DEFAULT_ANNUAL_CLASSIC_FREE_MINUTES = 60.0

@@ -31,15 +31,17 @@ from app.aliases import (
 from app.cost import COST_SETTING_KEYS, cost_context, save_cost_settings
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
 from app.routes import (
-    PIVOT_LABEL,
     alias_endpoint_key,
     endpoint_options,
     enrich_route_period_stats,
+    get_pivot_date,
+    get_pivot_label,
     get_routes,
     parse_endpoint_key,
     parse_ride_start_datetime,
     rebuild_routes,
     route_period_stats,
+    set_pivot_date,
     set_strike,
     station_endpoint_options,
     trim_routes_for_period,
@@ -487,10 +489,29 @@ def routes_page():
             selected_trend=trend_filter,
             selected_period=period_filter,
             page_info=page_info,
-            pivot_label=PIVOT_LABEL,
+            pivot_label=get_pivot_label(conn),
+            pivot_value=get_pivot_date(conn).strftime("%Y-%m-%d"),
         )
     finally:
         conn.close()
+
+
+@app.route("/routes/pivot", methods=["POST"])
+def routes_pivot():
+    """Save the configurable before/after trend pivot date."""
+    conn = db_conn()
+    try:
+        value = (request.form.get("pivot_date") or "").strip()
+        try:
+            set_pivot_date(conn, value)
+        except ValueError:
+            flash("Pivot date must be a valid calendar date (YYYY-MM-DD).", "error")
+        else:
+            conn.commit()
+            flash(f"Trend pivot date set to {get_pivot_label(conn)}.", "message")
+    finally:
+        conn.close()
+    return redirect(url_for("routes_page"))
 
 
 @app.route("/patterns")
@@ -699,7 +720,6 @@ def map_page():
             selected_endpoint_label=selected_label,
             selected_endpoint=endpoint,
             unlocated=geo.unlocated_stations(conn),
-            pivot_label=PIVOT_LABEL,
         )
     finally:
         conn.close()

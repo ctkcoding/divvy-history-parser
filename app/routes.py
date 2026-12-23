@@ -6,14 +6,38 @@ import re
 import sqlite3
 from datetime import datetime
 
-from app.db import connect, init_db
+from app.db import connect, get_setting, init_db, set_setting
 
 TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 
-PIVOT_DATE = datetime(2024, 1, 1)
-PIVOT_LABEL = "January 1, 2024"
+PIVOT_SETTING_KEY = "routes_pivot_date"
+DEFAULT_PIVOT_DATE = datetime(2024, 1, 1)
 
 MAX_EXAMPLE_STATIONS = 3
+
+
+def get_pivot_date(conn: sqlite3.Connection) -> datetime:
+    """Configurable before/after trend pivot; neutral default when unset."""
+    value = get_setting(conn, PIVOT_SETTING_KEY, None)
+    if value:
+        try:
+            return datetime.strptime(value.strip(), "%Y-%m-%d")
+        except ValueError:
+            pass
+    return DEFAULT_PIVOT_DATE
+
+
+def get_pivot_label(conn: sqlite3.Connection) -> str:
+    """Human-readable pivot label such as ``January 1, 2024``."""
+    pivot = get_pivot_date(conn)
+    return f"{pivot.strftime('%B')} {pivot.day}, {pivot.year}"
+
+
+def set_pivot_date(conn: sqlite3.Connection, value: str) -> datetime:
+    """Validate an ISO calendar date and persist it as the trend pivot."""
+    pivot = datetime.strptime((value or "").strip(), "%Y-%m-%d")
+    set_setting(conn, PIVOT_SETTING_KEY, pivot.strftime("%Y-%m-%d"))
+    return pivot
 
 
 def canonical_pair(alias_one: int, alias_two: int) -> tuple[int, int]:
@@ -70,8 +94,8 @@ def canonical_endpoint_pair(
 def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) -> datetime | None:
     """Parse a ride date and start time into a naive local datetime.
 
-    Divvy dates look like ``May 13, 2024`` and times like ``Started at
-    10:09 AM``. No UTC conversion or daylight-saving shift is applied; values
+    Divvy dates look like ``March 3, 2024`` and times like ``Started at
+    5:15 PM``. No UTC conversion or daylight-saving shift is applied; values
     remain Chicago/Central local as shown in the source HTML.
     """
     if not date_raw or not start_time_raw:
@@ -144,6 +168,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
     pivot, and pivot to the latest endpoint ride. Counts include only rides
     whose start timestamp parses, matching first/last-seen metadata.
     """
+    pivot = get_pivot_date(conn)
     alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
@@ -165,7 +190,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
             _endpoint_key_for_station(row["end_station_raw"], alias_map),
         )
         entry = counts.setdefault(pair, [0, 0])
-        before_period = seen_at < PIVOT_DATE
+        before_period = seen_at < pivot
         entry[0 if before_period else 1] += 1
         timestamps.append(seen_at)
 
@@ -189,7 +214,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
 
     if not timestamps:
         return {
-            "pivot_date": PIVOT_DATE,
+            "pivot_date": pivot,
             "before_days": 0,
             "after_days": 0,
             "routes": {},
@@ -197,8 +222,8 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
 
     earliest = min(timestamps)
     latest = max(timestamps)
-    before_days = max((PIVOT_DATE - earliest).days, 0)
-    after_days = max((latest - PIVOT_DATE).days, 0)
+    before_days = max((pivot - earliest).days, 0)
+    after_days = max((latest - pivot).days, 0)
 
     before_active: dict[tuple[str, str], float] = {}
     after_active: dict[tuple[str, str], float] = {}
@@ -250,7 +275,7 @@ def route_period_stats(conn: sqlite3.Connection) -> dict[str, object]:
         route_stats[pair]["trend_class"] = trend_color_class("about even", tier)
 
     return {
-        "pivot_date": PIVOT_DATE,
+        "pivot_date": pivot,
         "before_days": before_days,
         "after_days": after_days,
         "routes": route_stats,
@@ -496,14 +521,15 @@ def endpoint_counts(
     ).fetchall()
 
     counts: dict[tuple[str, str], dict[str, int]] = {}
+    pivot = get_pivot_date(conn) if period in {"before", "after"} else None
     for row in rows:
         if period in {"before", "after"}:
             seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
             if seen_at is None:
                 continue
-            if period == "before" and seen_at >= PIVOT_DATE:
+            if period == "before" and seen_at >= pivot:
                 continue
-            if period == "after" and seen_at < PIVOT_DATE:
+            if period == "after" and seen_at < pivot:
                 continue
         start_key = _endpoint_key_for_station(row["start_station_raw"], alias_map)
         end_key = _endpoint_key_for_station(row["end_station_raw"], alias_map)
@@ -531,6 +557,7 @@ def get_station_routes(
     if period not in {None, "all", "before", "after"}:
         raise ValueError("period must be 'all', 'before', or 'after'")
 
+    pivot = get_pivot_date(conn)
     alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
@@ -570,7 +597,7 @@ def get_station_routes(
             entry["first_seen"] = seen_text
         if entry["last_seen"] is None or seen_text > entry["last_seen"]:
             entry["last_seen"] = seen_text
-        prefix = "before" if seen_at < PIVOT_DATE else "after"
+        prefix = "before" if seen_at < pivot else "after"
         entry[f"rides_{prefix}_pivot"] += 1
         first_key = f"{prefix}_first_seen"
         last_key = f"{prefix}_last_seen"
@@ -603,9 +630,9 @@ def get_station_routes(
                 seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
                 if seen_at is None:
                     continue
-                if period == "before" and seen_at >= PIVOT_DATE:
+                if period == "before" and seen_at >= pivot:
                     continue
-                if period == "after" and seen_at < PIVOT_DATE:
+                if period == "after" and seen_at < pivot:
                     continue
             start_raw = normalize_station_raw(row["start_station_raw"])
             end_raw = normalize_station_raw(row["end_station_raw"])

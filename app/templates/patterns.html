@@ -4,7 +4,7 @@
 {% block content %}
 <section class="card">
   <h2>Route frequency patterns</h2>
-  <p class="hint">Windows are detected statistically from ride start timestamps; they are independent of January 1, 2024.</p>
+  <p class="hint">Windows are detected statistically from ride start timestamps; they are independent of the routes pivot date.</p>
   <p class="hint">Windows compare each route with its long-term baseline rate; sparse routes are skipped. {{ skipped_count }} routes with fewer than 5 rides were skipped.</p>
   <p class="hint">Top windows are merged within each length and ranked by Poisson likelihood; significance is corrected across all candidate windows.</p>
 

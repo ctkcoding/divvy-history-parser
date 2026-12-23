@@ -47,7 +47,7 @@
         <form class="inline" action="{{ url_for('review_strike', route_id=route.id) }}" method="post">
           <input type="hidden" name="page" value="{{ page_info.page }}">
           <label class="visually-hidden" for="reason-{{ route.id }}">Reason</label>
-          <input id="reason-{{ route.id }}" type="text" name="reason" placeholder="e.g. no longer commuting">
+          <input id="reason-{{ route.id }}" type="text" name="reason" placeholder="e.g. no longer needed">
           <button type="submit" class="danger">Strike</button>
         </form>
         {% endif %}

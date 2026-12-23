@@ -49,8 +49,8 @@ def setup_home_work(conn, fixture="routes.html"):
     ingest_html(fixture, load_fixture(fixture), conn=conn)
     home = create_alias(conn, "home")
     work = create_alias(conn, "work")
-    assign_station(conn, home, "Example Ave & Sample St")
-    assign_station(conn, work, "Test Rd & Demo Blvd")
+    assign_station(conn, home, "Halsted St & 63rd St")
+    assign_station(conn, work, "Halsted St & 69th St")
     rebuild_routes(conn)
     conn.commit()
     return home, work
@@ -58,10 +58,10 @@ def setup_home_work(conn, fixture="routes.html"):
 
 def test_divvy_snapshot_loads_verified_coordinates():
     snapshot = geo.load_divvy_snapshot()
-    assert snapshot["Example Ave & Sample St"]["latitude"] == 41.910535
-    assert snapshot["Example Ave & Sample St"]["longitude"] == -87.689556
-    assert snapshot["Test Rd & Demo Blvd"]["latitude"] == 41.91552
-    assert snapshot["Test Rd & Demo Blvd"]["longitude"] == -87.687022
+    assert snapshot["Halsted St & 63rd St"]["latitude"] == 41.7793811423
+    assert snapshot["Halsted St & 63rd St"]["longitude"] == -87.6446208145
+    assert snapshot["Halsted St & 69th St"]["latitude"] == 41.7690617203
+    assert snapshot["Halsted St & 69th St"]["longitude"] == -87.6446135779
     assert snapshot["900 W Harrison St"]["latitude"] == 41.874754
     assert snapshot["900 W Harrison St"]["longitude"] == -87.649807
 
@@ -71,27 +71,27 @@ def test_sync_station_locations_populates_snapshot_and_preserves_manual(memory_d
     updated = geo.sync_station_locations(memory_db)
     assert updated >= 2
 
-    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
-    western = geo.station_location(memory_db, "Test Rd & Demo Blvd")
-    assert campbell["source"] == "divvy_snapshot"
-    assert campbell["confidence"] == "exact"
-    assert campbell["latitude"] == 41.910535
-    assert western["source"] == "divvy_snapshot"
-    assert western["latitude"] == 41.91552
+    st_a = geo.station_location(memory_db, "Halsted St & 63rd St")
+    st_b = geo.station_location(memory_db, "Halsted St & 69th St")
+    assert st_a["source"] == "divvy_snapshot"
+    assert st_a["confidence"] == "exact"
+    assert st_a["latitude"] == 41.7793811423
+    assert st_b["source"] == "divvy_snapshot"
+    assert st_b["latitude"] == 41.7690617203
 
-    geo.manual_override(memory_db, "Example Ave & Sample St", 40.5, -88.5)
+    geo.manual_override(memory_db, "Halsted St & 63rd St", 40.5, -88.5)
     geo.sync_station_locations(memory_db)
-    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
-    assert campbell["source"] == "manual"
-    assert campbell["latitude"] == 40.5
-    assert campbell["longitude"] == -88.5
+    st_a = geo.station_location(memory_db, "Halsted St & 63rd St")
+    assert st_a["source"] == "manual"
+    assert st_a["latitude"] == 40.5
+    assert st_a["longitude"] == -88.5
 
 
 def test_resolve_station_uses_snapshot_before_photon(memory_db):
     photon = FakePhoton(structured=feature(-87.7, 41.9))
-    location = geo.resolve_station(memory_db, "Example Ave & Sample St", photon)
+    location = geo.resolve_station(memory_db, "Halsted St & 63rd St", photon)
     assert location["source"] == "divvy_snapshot"
-    assert location["latitude"] == 41.910535
+    assert location["latitude"] == 41.7793811423
     assert photon.calls == []
 
 
@@ -168,17 +168,17 @@ def test_parse_address_classifies_structured_and_intersections():
     assert structured["street"] == "W Harrison St"
     assert structured["postcode"] == "60607"
 
-    intersection = geo.parse_address("Example Ave & Sample St")
+    intersection = geo.parse_address("Halsted St & 63rd St")
     assert intersection["mode"] == "free_text"
-    assert intersection["query"] == "Example Ave & Sample St"
+    assert intersection["query"] == "Halsted St & 63rd St"
 
 
 def test_route_map_data_direction_counts_and_struck(memory_db):
     ingest_html("one_direction.html", load_fixture("one_direction.html"), conn=memory_db)
     home = create_alias(memory_db, "home")
     work = create_alias(memory_db, "work")
-    assign_station(memory_db, home, "Example Ave & Sample St")
-    assign_station(memory_db, work, "Test Rd & Demo Blvd")
+    assign_station(memory_db, home, "Halsted St & 63rd St")
+    assign_station(memory_db, work, "Halsted St & 69th St")
     rebuild_routes(memory_db)
     memory_db.commit()
 
@@ -220,7 +220,7 @@ def test_route_map_data_includes_located_rides_and_unlocated_entries(memory_db):
         SET end_station_raw = '9999 Unknown Test Ave'
         WHERE id = (
             SELECT id FROM rides
-            WHERE end_station_raw = 'Test Rd & Demo Blvd'
+            WHERE end_station_raw = 'Halsted St & 69th St'
             LIMIT 1
         )
         """
@@ -234,7 +234,7 @@ def test_route_map_data_includes_located_rides_and_unlocated_entries(memory_db):
 
     aliases = {alias["name"]: alias for alias in data["aliases"]}
     assert aliases["home"]["located"] is True
-    assert aliases["home"]["latitude"] == 41.910535
+    assert aliases["home"]["latitude"] == 41.7793811423
     assert aliases["home"]["stations"][0]["source"] == "divvy_snapshot"
 
     stations = {station["station_raw"]: station for station in data["stations"]}
@@ -262,16 +262,16 @@ def test_route_map_data_station_mode_groups_by_raw_stations(memory_db):
         (route["endpoint_a_name"], route["endpoint_b_name"]): route
         for route in data["routes"]
     }
-    pair = routes[("Example Ave & Sample St", "Test Rd & Demo Blvd")]
+    pair = routes[("Halsted St & 63rd St", "Halsted St & 69th St")]
     assert pair["ride_count"] == 2
     assert pair["located"] is True
     assert pair["endpoint_a_location"]["kind"] == "station"
-    assert pair["endpoint_a_location"]["latitude"] == 41.910535
-    assert pair["endpoint_a_location"]["longitude"] == -87.689556
-    assert pair["endpoint_b_location"]["latitude"] == 41.91552
-    assert pair["endpoint_b_location"]["longitude"] == -87.687022
+    assert pair["endpoint_a_location"]["latitude"] == 41.7793811423
+    assert pair["endpoint_a_location"]["longitude"] == -87.6446208145
+    assert pair["endpoint_b_location"]["latitude"] == 41.7690617203
+    assert pair["endpoint_b_location"]["longitude"] == -87.6446135779
 
-    self_route = routes[("Example Ave & Sample St", "Example Ave & Sample St")]
+    self_route = routes[("Halsted St & 63rd St", "Halsted St & 63rd St")]
     assert self_route["ride_count"] == 1
 
     options = data["endpoint_options"]
@@ -285,25 +285,25 @@ def test_route_map_data_station_mode_groups_by_raw_stations(memory_db):
 def test_station_mode_endpoint_filter_uses_raw_station_direction(memory_db):
     ingest_html("one_direction.html", load_fixture("one_direction.html"), conn=memory_db)
     home = create_alias(memory_db, "home")
-    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, home, "Halsted St & 63rd St")
     rebuild_routes(memory_db)
     memory_db.commit()
 
-    campbell_key = station_endpoint_key("Example Ave & Sample St")
+    st_a_key = station_endpoint_key("Halsted St & 63rd St")
     starts = geo.route_map_data(
-        memory_db, route_mode="station", endpoint_key=campbell_key, endpoint="start"
+        memory_db, route_mode="station", endpoint_key=st_a_key, endpoint="start"
     )
     assert starts["routes"] == []
 
     ends = geo.route_map_data(
-        memory_db, route_mode="station", endpoint_key=campbell_key, endpoint="end"
+        memory_db, route_mode="station", endpoint_key=st_a_key, endpoint="end"
     )
     assert len(ends["routes"]) == 1
     route = ends["routes"][0]
     assert route["start_count"] == 0
     assert route["end_count"] == 1
-    assert route["endpoint_a_name"] == "Example Ave & Sample St"
-    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert route["endpoint_a_name"] == "Halsted St & 63rd St"
+    assert route["endpoint_b_name"] == "Halsted St & 69th St"
 
 
 def test_station_mode_strike_propagates_from_alias_route(memory_db):
@@ -322,8 +322,8 @@ def test_station_mode_strike_propagates_from_alias_route(memory_db):
     station_route = next(
         route
         for route in station_data["routes"]
-        if route["endpoint_a_name"] == "Example Ave & Sample St"
-        and route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+        if route["endpoint_a_name"] == "Halsted St & 63rd St"
+        and route["endpoint_b_name"] == "Halsted St & 69th St"
     )
     assert station_route["id"] == alias_route["id"]
     assert station_route["struck"] == 1
@@ -336,16 +336,16 @@ def test_station_endpoint_options_include_mapped_stations(memory_db):
     options = station_endpoint_options(memory_db)
     by_label = {option["label"]: option for option in options}
     assert set(by_label) == {
-        "Example Ave & Sample St",
-        "Test Rd & Demo Blvd",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
     }
-    assert by_label["Example Ave & Sample St"]["mapped"] is True
-    assert by_label["Example Ave & Sample St"]["alias"] == "home"
-    assert by_label["Test Rd & Demo Blvd"]["alias"] == "work"
-    assert by_label["Example Ave & Sample St"]["key"] == (
-        "station:Example Ave & Sample St"
+    assert by_label["Halsted St & 63rd St"]["mapped"] is True
+    assert by_label["Halsted St & 63rd St"]["alias"] == "home"
+    assert by_label["Halsted St & 69th St"]["alias"] == "work"
+    assert by_label["Halsted St & 63rd St"]["key"] == (
+        "station:Halsted St & 63rd St"
     )
-    assert by_label["Example Ave & Sample St"]["route_count"] == 2
+    assert by_label["Halsted St & 63rd St"]["route_count"] == 2
 
 
 def test_route_map_data_rejects_invalid_route_mode(memory_db):
@@ -358,9 +358,9 @@ def test_route_map_data_rejects_invalid_route_mode(memory_db):
 
 
 def test_resolve_station_returns_existing_manual_override(memory_db):
-    geo.manual_override(memory_db, "Example Ave & Sample St", 40.0, -88.0)
+    geo.manual_override(memory_db, "Halsted St & 63rd St", 40.0, -88.0)
     location = geo.resolve_station(
-        memory_db, "Example Ave & Sample St", FakePhoton(structured=feature(-87.7, 41.9))
+        memory_db, "Halsted St & 63rd St", FakePhoton(structured=feature(-87.7, 41.9))
     )
     assert location["source"] == "manual"
     assert location["latitude"] == 40.0
@@ -370,36 +370,36 @@ def test_resolve_station_returns_existing_manual_override(memory_db):
 def test_haversine_and_radius_circle_geometry(memory_db):
     setup_home_work(memory_db)
     geo.sync_station_locations(memory_db)
-    campbell = geo.station_location(memory_db, "Example Ave & Sample St")
-    western = geo.station_location(memory_db, "Test Rd & Demo Blvd")
-    assert campbell["latitude"] == 41.910535
-    assert western["latitude"] == 41.91552
+    st_a = geo.station_location(memory_db, "Halsted St & 63rd St")
+    st_b = geo.station_location(memory_db, "Halsted St & 69th St")
+    assert st_a["latitude"] == 41.7793811423
+    assert st_b["latitude"] == 41.7690617203
 
     distance = geo.haversine_miles(
-        campbell["latitude"], campbell["longitude"],
-        western["latitude"], western["longitude"],
+        st_a["latitude"], st_a["longitude"],
+        st_b["latitude"], st_b["longitude"],
     )
     assert 0 < distance < 1
 
-    circle = geo.radius_circle(campbell["latitude"], campbell["longitude"], 1.0)
+    circle = geo.radius_circle(st_a["latitude"], st_a["longitude"], 1.0)
     ring = circle["geometry"]["coordinates"][0]
     assert ring[0] == ring[-1]
     assert circle["properties"]["radius_miles"] == 1.0
     for longitude, latitude in ring[:-1]:
         assert geo.haversine_miles(
-            campbell["latitude"], campbell["longitude"], latitude, longitude
+            st_a["latitude"], st_a["longitude"], latitude, longitude
         ) == pytest.approx(1.0, abs=0.05)
 
 
 def test_alias_map_focus_station_uses_one_mile_radius(memory_db):
     setup_home_work(memory_db)
-    data = geo.alias_map_focus(memory_db, station_raw="Example Ave & Sample St")
+    data = geo.alias_map_focus(memory_db, station_raw="Halsted St & 63rd St")
     focus = data["focus"]
     assert focus["kind"] == "station"
     assert focus["located"] is True
     assert focus["radius_miles"] == 1.0
-    assert focus["center"]["latitude"] == 41.910535
-    assert focus["center"]["longitude"] == -87.689556
+    assert focus["center"]["latitude"] == 41.7793811423
+    assert focus["center"]["longitude"] == -87.6446208145
     assert "radius_circle" not in focus
     bounds = focus["frame_bounds"]
     assert len(bounds) == 2
@@ -440,8 +440,8 @@ def test_alias_map_focus_cluster_uses_half_mile_centroid(memory_db):
 
 def test_alias_map_focus_spread_uses_quarter_mile_outlier(memory_db):
     home = create_alias(memory_db, "home")
-    assign_station(memory_db, home, "Example Ave & Sample St")
-    assign_station(memory_db, home, "Test Rd & Demo Blvd")
+    assign_station(memory_db, home, "Halsted St & 63rd St")
+    assign_station(memory_db, home, "Halsted St & 69th St")
     assign_station(memory_db, home, "Remote Test Station")
     geo.manual_override(memory_db, "Remote Test Station", 41.95, -87.60)
 
@@ -468,7 +468,7 @@ def test_alias_map_focus_rejects_missing_or_ambiguous_targets(memory_db):
     with pytest.raises(ValueError, match="Provide alias_id or station_raw"):
         geo.alias_map_focus(memory_db)
     with pytest.raises(ValueError, match="not both"):
-        geo.alias_map_focus(memory_db, alias_id=1, station_raw="Example Ave & Sample St")
+        geo.alias_map_focus(memory_db, alias_id=1, station_raw="Halsted St & 63rd St")
     with pytest.raises(ValueError, match="does not exist"):
         geo.alias_map_focus(memory_db, alias_id=999)
 
@@ -495,7 +495,7 @@ def test_route_map_focus_alias_endpoints(memory_db):
 def test_route_map_focus_station_endpoint(memory_db):
     ingest_html("routes.html", load_fixture("routes.html"), conn=memory_db)
     home = create_alias(memory_db, "home")
-    assign_station(memory_db, home, "Example Ave & Sample St")
+    assign_station(memory_db, home, "Halsted St & 63rd St")
     rebuild_routes(memory_db)
     memory_db.commit()
 
@@ -516,14 +516,14 @@ def test_route_map_focus_station_endpoint(memory_db):
 def test_route_map_focus_struck_route_keeps_reason(memory_db):
     setup_home_work(memory_db)
     route = get_routes(memory_db)[0]
-    set_strike(memory_db, route["id"], "no longer commuting")
+    set_strike(memory_db, route["id"], "no longer needed")
 
     focus = geo.route_map_focus(memory_db, route["id"])["focus"]
     assert focus["struck"] is True
-    assert focus["reason"] == "no longer commuting"
+    assert focus["reason"] == "no longer needed"
     assert focus["route_line"]["properties"]["struck"] == 1
     assert "Struck" in focus["caption"]
-    assert "no longer commuting" in focus["caption"]
+    assert "no longer needed" in focus["caption"]
 
 
 def test_route_map_focus_unlocated_endpoint(memory_db):
@@ -534,7 +534,7 @@ def test_route_map_focus_unlocated_endpoint(memory_db):
         SET end_station_raw = '9999 Unknown Test Ave'
         WHERE id = (
             SELECT id FROM rides
-            WHERE end_station_raw = 'Test Rd & Demo Blvd'
+            WHERE end_station_raw = 'Halsted St & 69th St'
             LIMIT 1
         )
         """

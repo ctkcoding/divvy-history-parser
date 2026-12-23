@@ -10,8 +10,8 @@ def setup_routes(conn):
     ingest_html("routes.html", load_fixture("routes.html"), conn=conn)
     home = create_alias(conn, "home")
     work = create_alias(conn, "work")
-    assign_station(conn, home, "Example Ave & Sample St")
-    assign_station(conn, work, "Test Rd & Demo Blvd")
+    assign_station(conn, home, "Halsted St & 63rd St")
+    assign_station(conn, work, "Halsted St & 69th St")
     rebuild_routes(conn)
     routes = get_routes(conn)
     return routes[0], routes[1]
@@ -19,12 +19,12 @@ def setup_routes(conn):
 
 def test_strike_persists_reason_and_excludes_future_routes(memory_db):
     home_work, home_home = setup_routes(memory_db)
-    set_strike(memory_db, home_work["id"], "no longer commuting")
+    set_strike(memory_db, home_work["id"], "no longer needed")
 
     routes = get_routes(memory_db)
     struck = next(route for route in routes if route["id"] == home_work["id"])
     assert struck["struck"] == 1
-    assert struck["reason"] == "no longer commuting"
+    assert struck["reason"] == "no longer needed"
     assert struck["ride_count"] == 2  # historical frequency remains visible
 
     active_ids = {route["id"] for route in get_active_routes(memory_db)}

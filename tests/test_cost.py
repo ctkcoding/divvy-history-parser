@@ -26,16 +26,23 @@ from app.pricing import (
     unlock_fee,
     vehicle_class,
 )
-from app.routes import PIVOT_DATE, get_routes, rebuild_routes, set_strike
+from app.routes import get_routes, rebuild_routes, set_strike
 from tests.helpers import load_fixture
+
+TEST_PIVOT = datetime(2024, 1, 1)
+
+
+def set_test_pivot(conn):
+    db.set_setting(conn, "routes_pivot_date", TEST_PIVOT.strftime("%Y-%m-%d"))
 
 
 def setup_routes(conn):
+    set_test_pivot(conn)
     ingest_html("routes.html", load_fixture("routes.html"), conn=conn)
     home = create_alias(conn, "home")
     work = create_alias(conn, "work")
-    assign_station(conn, home, "Example Ave & Sample St")
-    assign_station(conn, work, "Test Rd & Demo Blvd")
+    assign_station(conn, home, "Halsted St & 63rd St")
+    assign_station(conn, work, "Halsted St & 69th St")
     rebuild_routes(conn)
 
 
@@ -217,9 +224,9 @@ def test_observed_parking_share_from_price_items(memory_db):
             end_station_raw, bike_type, price_items, has_parking_fee,
             details_status, dedup_key
         ) VALUES
-        (?, 'May 13, 2024', 'A', 'Started at 8:00 AM', 'B',
+        (?, 'March 3, 2024', 'A', 'Started at 8:00 AM', 'B',
          'cosmo', ?, 1, 'complete', 'observed-parking'),
-        (?, 'May 2, 2024', 'A', 'Started at 8:00 AM', 'B',
+        (?, 'March 2, 2024', 'A', 'Started at 8:00 AM', 'B',
          'electric_v2', ?, 0, 'complete', 'observed-no-parking')
         """,
         (
@@ -234,6 +241,7 @@ def test_observed_parking_share_from_price_items(memory_db):
 
 
 def test_observed_parking_share_filters_active_pairs_and_basis(memory_db):
+    set_test_pivot(memory_db)
     import_id = memory_db.execute(
         "INSERT INTO imports (filename, html_hash) VALUES ('basis.html', 'basis-hash')"
     ).lastrowid
@@ -252,13 +260,13 @@ def test_observed_parking_share_filters_active_pairs_and_basis(memory_db):
             end_station_raw, bike_type, price_items, has_parking_fee,
             details_status, dedup_key
         ) VALUES
-        (?, 'May 13, 2024', 'A', 'Started at 8:00 AM', 'B',
+        (?, 'March 3, 2024', 'A', 'Started at 8:00 AM', 'B',
          'cosmo', ?, 1, 'complete', 'basis-a-b-after-parking'),
-        (?, 'May 2, 2024', 'A', 'Started at 8:00 AM', 'B',
+        (?, 'March 2, 2024', 'A', 'Started at 8:00 AM', 'B',
          'electric_v2', ?, 0, 'complete', 'basis-a-b-after-no-parking'),
-        (?, 'February 14, 2024', 'A', 'Started at 8:00 AM', 'B',
+        (?, 'June 15, 2023', 'A', 'Started at 8:00 AM', 'B',
          'cosmo', ?, 1, 'complete', 'basis-a-b-before-parking'),
-        (?, 'May 13, 2024', 'C', 'Started at 8:00 AM', 'D',
+        (?, 'March 3, 2024', 'C', 'Started at 8:00 AM', 'D',
          'cosmo', ?, 1, 'complete', 'basis-c-d-after-parking')
         """,
         (
@@ -332,7 +340,7 @@ def test_projection_modes_all_time_vs_after_pivot(memory_db):
     )
     after_pivot = cost_context(memory_db)
     home_work_after = route_by_names(after_pivot["future_routes"], "home", "work")
-    assert home_work_after["projected_rides_per_year"] == pytest.approx(3.84)
+    assert home_work_after["projected_rides_per_year"] == pytest.approx(11.77)
     assert home_work_after["projection_note"] is None
 
     save_cost_settings(
@@ -344,26 +352,26 @@ def test_projection_modes_all_time_vs_after_pivot(memory_db):
     )
     doubled = cost_context(memory_db)
     home_work_doubled = route_by_names(doubled["future_routes"], "home", "work")
-    assert home_work_doubled["projected_rides_per_year"] == pytest.approx(7.68)
+    assert home_work_doubled["projected_rides_per_year"] == pytest.approx(23.54)
 
 
 def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
     setup_routes(memory_db)
-    create_alias(memory_db, "old-home")
-    create_alias(memory_db, "old-work")
-    old_home = memory_db.execute(
-        "SELECT id FROM station_aliases WHERE name = 'old-home'"
+    create_alias(memory_db, "alpha")
+    create_alias(memory_db, "beta")
+    alpha_id = memory_db.execute(
+        "SELECT id FROM station_aliases WHERE name = 'alpha'"
     ).fetchone()[0]
-    old_work = memory_db.execute(
-        "SELECT id FROM station_aliases WHERE name = 'old-work'"
+    beta_id = memory_db.execute(
+        "SELECT id FROM station_aliases WHERE name = 'beta'"
     ).fetchone()[0]
-    assign_station(memory_db, old_home, "Old Start Station")
-    assign_station(memory_db, old_work, "Old End Station")
+    assign_station(memory_db, alpha_id, "Alpha Station")
+    assign_station(memory_db, beta_id, "Beta Station")
 
     import_id = memory_db.execute(
         "INSERT INTO imports (filename, html_hash) VALUES ('old.html', 'old-hash')"
     ).lastrowid
-    when = datetime(2023, 5, 20, 8, 0)
+    when = datetime(2023, 6, 10, 8, 0)
     memory_db.execute(
         """
         INSERT INTO rides (
@@ -375,9 +383,9 @@ def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
         (
             import_id,
             when.strftime("%B %d, %Y"),
-            "Old Start Station",
+            "Alpha Station",
             "Started at 8:00 AM",
-            "Old End Station",
+            "Beta Station",
         ),
     )
     memory_db.commit()
@@ -385,7 +393,7 @@ def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
 
     save_cost_settings(memory_db, {"cost_projection_basis": "after_pivot"})
     context = cost_context(memory_db)
-    old_route = route_by_names(context["future_routes"], "old-home", "old-work")
+    old_route = route_by_names(context["future_routes"], "alpha", "beta")
     assert old_route["projected_rides_per_year"] == 0.0
     assert "No rides on/after January 1, 2024" in old_route["projection_note"]
     assert old_route["annual_cost"] == 0.0
@@ -400,8 +408,8 @@ def test_bike_mix_and_duration_follow_projection_basis(memory_db):
             import_id, date_raw, start_station_raw, start_time_raw,
             end_station_raw, duration_minutes, bike_type,
             details_status, dedup_key
-        ) VALUES (?, 'February 14, 2024', 'Example Ave & Sample St',
-                  'Started at 8:00 AM', 'Test Rd & Demo Blvd',
+        ) VALUES (?, 'June 15, 2023', 'Halsted St & 63rd St',
+                  'Started at 8:00 AM', 'Halsted St & 69th St',
                   10.0, 'classic_v2', 'complete', 'pre-pivot-home-work')
         """,
         (import_id,),

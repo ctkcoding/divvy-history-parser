@@ -14,8 +14,8 @@ from app.routes import (
     station_endpoint_key,
 )
 
-ARCHIVE_START = datetime(2021, 8, 1)
-ARCHIVE_END = datetime(2026, 11, 24)
+ARCHIVE_START = datetime(2022, 3, 1)
+ARCHIVE_END = datetime(2026, 9, 30)
 SUMMER_START = datetime(2025, 6, 1)
 SUMMER_END = datetime(2025, 8, 31)
 
@@ -48,10 +48,10 @@ def add_ride(conn, import_id, when, start_station_raw, end_station_raw, dedup_ke
 
 def setup_aliases(conn, assign_work=True):
     home = create_alias(conn, "home")
-    assign_station(conn, home, "Example Ave & Sample St")
+    assign_station(conn, home, "Halsted St & 63rd St")
     if assign_work:
         work = create_alias(conn, "work")
-        assign_station(conn, work, "Test Rd & Demo Blvd")
+        assign_station(conn, work, "Halsted St & 69th St")
         return home, work
     return home, None
 
@@ -90,8 +90,8 @@ def test_uniform_route_has_no_significant_windows(memory_db):
             memory_db,
             import_id,
             when,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"uniform-{index}",
         )
 
@@ -112,8 +112,8 @@ def test_seasonal_route_detects_window(memory_db):
             memory_db,
             import_id,
             when,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"seasonal-{index}",
         )
 
@@ -139,8 +139,8 @@ def test_sparse_route_is_skipped(memory_db):
             memory_db,
             import_id,
             SUMMER_START + timedelta(days=index * 7),
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"sparse-{index}",
         )
 
@@ -161,8 +161,8 @@ def test_global_windows_detect_seasonal_cluster(memory_db):
             memory_db,
             import_id,
             when,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"global-{index}",
         )
 
@@ -180,15 +180,15 @@ def test_station_endpoint_route_windows(memory_db):
             memory_db,
             import_id,
             when,
-            "Example Ave & Sample St",
-            "Test Rd & Demo Blvd",
+            "Halsted St & 63rd St",
+            "Halsted St & 69th St",
             f"station-{index}",
         )
 
     rebuild_routes(memory_db)
     pair = canonical_endpoint_pair(
         alias_endpoint_key(home),
-        station_endpoint_key("Test Rd & Demo Blvd"),
+        station_endpoint_key("Halsted St & 69th St"),
     )
     route = next(
         result for result in detect_route_windows(memory_db) if result["endpoint_a_key"] == pair[0] and result["endpoint_b_key"] == pair[1]

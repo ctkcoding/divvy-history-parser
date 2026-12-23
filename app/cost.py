@@ -9,13 +9,13 @@ import sqlite3
 from app import db
 from app import pricing
 from app.routes import (
-    PIVOT_DATE,
-    PIVOT_LABEL,
     _alias_station_map,
     _endpoint_key_for_station,
     canonical_endpoint_pair,
     enrich_route_period_stats,
     get_active_routes,
+    get_pivot_date,
+    get_pivot_label,
     parse_ride_start_datetime,
     route_period_stats,
 )
@@ -77,10 +77,12 @@ PARKING_SOURCE_OPTIONS = [
     {"value": "observed", "label": "Observed active-route parking rate"},
 ]
 
-PROJECTION_BASIS_OPTIONS = [
-    {"value": "all_time", "label": "All non-struck rides (all-time)"},
-    {"value": "after_pivot", "label": f"Rides on/after {PIVOT_LABEL}"},
-]
+def projection_basis_options(pivot_label: str) -> list[dict[str, str]]:
+    """Projection basis choices; the post-pivot label follows the saved pivot."""
+    return [
+        {"value": "all_time", "label": "All non-struck rides (all-time)"},
+        {"value": "after_pivot", "label": f"Rides on/after {pivot_label}"},
+    ]
 
 
 def _parse_number(
@@ -241,9 +243,10 @@ def _route_ride_stats(
     """Per-route vehicle counts and duration sums for active routes and basis.
 
     ``basis`` is ``all_time`` or ``after_pivot``. Post-pivot stats include only
-    rides whose start timestamp parses and falls on/after ``PIVOT_DATE``. Struck
-    routes are excluded because only active route pairs are aggregated.
+    rides whose start timestamp parses and falls on/after the configured pivot.
+    Struck routes are excluded because only active route pairs are aggregated.
     """
+    pivot = get_pivot_date(conn)
     alias_map = _alias_station_map(conn)
     rows = conn.execute(
         """
@@ -264,7 +267,7 @@ def _route_ride_stats(
             continue
         if basis == "after_pivot":
             seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
-            if seen_at is None or seen_at < PIVOT_DATE:
+            if seen_at is None or seen_at < pivot:
                 continue
         entry = stats.setdefault(
             pair,
@@ -329,6 +332,7 @@ def _projected_rides_per_year(
     settings: dict[str, object],
     period_stats: dict[str, object],
     archive_days: int,
+    pivot_label: str,
 ) -> tuple[float, str | None]:
     """Annualized projected rides/year for the selected projection basis."""
     multiplier = settings["projection_multiplier"]
@@ -342,7 +346,7 @@ def _projected_rides_per_year(
     projected = round(rate * multiplier, 2)
     note = None
     if route["rides_after_pivot"] == 0:
-        note = f"No rides on/after {PIVOT_LABEL}; projected rides/year is 0."
+        note = f"No rides on/after {pivot_label}; projected rides/year is 0."
     elif period_stats["after_days"] <= 0:
         note = "No post-pivot archive span; projected rides/year is 0."
     return projected, note
@@ -377,9 +381,10 @@ def _modeled_route(
     settings: dict[str, object],
     period_stats: dict[str, object],
     archive_days: int,
+    pivot_label: str,
 ) -> dict[str, object]:
     projected, projection_note = _projected_rides_per_year(
-        route, settings, period_stats, archive_days
+        route, settings, period_stats, archive_days, pivot_label
     )
 
     classic_share, ebike_share, assumed_label = _assumption_shares(stats, settings)
@@ -467,6 +472,7 @@ def observed_parking_share(
     ``after_pivot``. Returns ``None`` when no eligible price-item rows exist.
     """
     alias_map = _alias_station_map(conn) if active_pairs is not None else None
+    pivot = get_pivot_date(conn)
     rows = conn.execute(
         """
         SELECT start_station_raw, end_station_raw, bike_type, price_items,
@@ -489,7 +495,7 @@ def observed_parking_share(
                 continue
         if basis == "after_pivot":
             seen_at = parse_ride_start_datetime(row["date_raw"], row["start_time_raw"])
-            if seen_at is None or seen_at < PIVOT_DATE:
+            if seen_at is None or seen_at < pivot:
                 continue
 
         eligible += 1
@@ -521,6 +527,7 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
     Routes are ranked by modeled annual cost descending before pagination.
     """
     settings = load_cost_settings(conn)
+    pivot_label = get_pivot_label(conn)
     period_stats = route_period_stats(conn)
     archive_days = _archive_span_days(conn)
     routes = enrich_route_period_stats(get_active_routes(conn), period_stats)
@@ -531,7 +538,7 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
     basis_label = (
         "all-time active routes"
         if basis == "all_time"
-        else f"active routes on/after {PIVOT_LABEL}"
+        else f"active routes on/after {pivot_label}"
     )
     ride_stats = _route_ride_stats(conn, active_pairs, basis)
     observed_parking = observed_parking_share(conn, active_pairs, basis)
@@ -563,7 +570,9 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
             "ebike_duration_count": 0.0,
         }
         modeled_routes.append(
-            _modeled_route(route, stats, effective_settings, period_stats, archive_days)
+            _modeled_route(
+                route, stats, effective_settings, period_stats, archive_days, pivot_label
+            )
         )
 
     modeled_routes.sort(
@@ -599,7 +608,7 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
         "tier_options": TIER_OPTIONS,
         "bike_assumption_options": BIKE_ASSUMPTION_OPTIONS,
         "duration_mode_options": DURATION_MODE_OPTIONS,
-        "projection_basis_options": PROJECTION_BASIS_OPTIONS,
+        "projection_basis_options": projection_basis_options(pivot_label),
         "parking_source_options": PARKING_SOURCE_OPTIONS,
         "future_routes": modeled_routes,
         "totals": totals,
@@ -609,5 +618,5 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
         "observed_parking_label": basis_label,
         "effective_parking_share": effective_settings["parking_share"],
         "parking_source_note": parking_source_note,
-        "pivot_label": PIVOT_LABEL,
+        "pivot_label": pivot_label,
     }

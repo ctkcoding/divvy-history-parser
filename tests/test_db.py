@@ -18,7 +18,7 @@ def test_station_locations_and_settings_schema(memory_db):
         """
         INSERT INTO station_locations (
             station_raw, latitude, longitude, source, confidence
-        ) VALUES ('Example Ave & Sample St', 41.910535, -87.689556, 'divvy_snapshot', 'exact')
+        ) VALUES ('Example Ave & Sample St', 41.9, -87.6, 'divvy_snapshot', 'exact')
         """
     )
     memory_db.commit()
@@ -89,11 +89,11 @@ def test_rides_table_joins_aliases_and_filters_import(memory_db):
         """,
         (
             import_a,
-            "May 13, 2024",
+            "March 3, 2024",
             "Example Ave & Sample St",
-            "Started at 10:09 AM",
+            "Started at 9:15 AM",
             "Test Rd & Demo Blvd",
-            "Ended at 10:13 AM",
+            "Ended at 9:20 AM",
             "5 min",
             5.0,
             "$0.00",
@@ -112,11 +112,11 @@ def test_rides_table_joins_aliases_and_filters_import(memory_db):
         """,
         (
             import_b,
-            "May 2, 2024",
+            "March 2, 2024",
             "Test Rd & Demo Blvd",
-            "Started at 10:00 AM",
+            "Started at 8:00 AM",
             "Example Ave & Sample St",
-            "Ended at 10:04 AM",
+            "Ended at 8:22 AM",
             "db-b-1",
         ),
     )
@@ -146,14 +146,14 @@ def test_ride_issues_shows_pending_and_discarded_only(memory_db):
     ).lastrowid
     preview = json.dumps(
         {
-            "date_raw": "March 5, 2024",
+            "date_raw": "July 20, 2024",
             "start_station_raw": None,
-            "start_time_raw": "Started at 10:44 AM",
+            "start_time_raw": "Started at 10:05 AM",
             "duration_raw": "11 min",
             "duration_minutes": 11.0,
             "price_total_raw": "$0.00",
             "price_total": 0.0,
-            "bike_id": "605-6337",
+            "bike_id": "T1009",
             "bike_type": "classic_v2",
         },
         sort_keys=True,
@@ -254,13 +254,13 @@ def test_init_db_migrates_legacy_routes_and_preserves_decisions():
     conn.execute(
         """
         INSERT INTO routes (id, alias_a_id, alias_b_id, ride_count, first_seen, last_seen)
-        VALUES (7, 1, 2, 5, '2024-03-16 08:00', '2024-05-13 16:31')
+        VALUES (7, 1, 2, 5, '2024-01-05 08:00', '2024-02-05 17:15')
         """
     )
     conn.execute(
         """
         INSERT INTO route_decisions (id, route_id, struck, reason)
-        VALUES (3, 7, 1, 'no longer commuting')
+        VALUES (3, 7, 1, 'no longer needed')
         """
     )
     conn.commit()
@@ -285,7 +285,7 @@ def test_init_db_migrates_legacy_routes_and_preserves_decisions():
     decision = conn.execute("SELECT * FROM route_decisions WHERE route_id = 7").fetchone()
     assert decision["id"] == 3
     assert decision["struck"] == 1
-    assert decision["reason"] == "no longer commuting"
+    assert decision["reason"] == "no longer needed"
 
     init_db(conn)
     assert conn.execute("SELECT COUNT(*) FROM routes").fetchone()[0] == 1

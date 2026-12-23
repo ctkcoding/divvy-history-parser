@@ -10,6 +10,12 @@
   <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
   <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. More before uses red shades, more after uses green shades, and about even uses grey/black. Higher-ranked frequency gets darker, more intense red or green.</p>
   <p class="hint">Date filter trims each route to strictly before {{ pivot_label }} or on/after {{ pivot_label }}. The Rides column and Seen dates show only the selected period; trend counts remain the full before/after comparison.</p>
+  <form class="row" action="{{ url_for('routes_pivot') }}" method="post">
+    <label for="routes-pivot-date">Trend pivot date</label>
+    <input id="routes-pivot-date" type="date" name="pivot_date" value="{{ pivot_value }}" required>
+    <button type="submit">Save pivot</button>
+    <span class="hint">Trends and the date filter split rides at this configurable date.</span>
+  </form>
 
   <form class="row alias-filter-form" action="{{ url_for('routes_page') }}" method="get">
     {{ endpoint_picker.endpoint_picker("route-endpoint-key", endpoint_options, "All routes — type to filter locations", empty_means_all=True, selected_key=selected_endpoint_key, selected_label=selected_endpoint_label) }}

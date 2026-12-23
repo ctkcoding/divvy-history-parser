@@ -71,7 +71,7 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     assert b"home" in routes_response.data
     assert b"work" in routes_response.data
     assert b"1" in routes_response.data
-    assert b"May 13, 2024 10:09 AM" in routes_response.data
+    assert b"March 3, 2024 9:15 AM" in routes_response.data
 
     conn = db.connect(server.DB_PATH)
     imported_at = conn.execute("SELECT imported_at FROM imports").fetchone()[0]
@@ -212,12 +212,12 @@ def test_alias_reassign_and_unassign_via_server(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -227,7 +227,7 @@ def test_alias_reassign_and_unassign_via_server(server_client):
 
     reassign_response = server_client.post(
         "/aliases/reassign",
-        data={"alias_id": home_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
     assert b"Reassigned" in reassign_response.data
@@ -235,14 +235,14 @@ def test_alias_reassign_and_unassign_via_server(server_client):
     conn = db.connect(server.DB_PATH)
     alias_id = conn.execute(
         "SELECT alias_id FROM alias_stations WHERE station_raw = ?",
-        ("Test Rd & Demo Blvd",),
+        ("Halsted St & 69th St",),
     ).fetchone()[0]
     conn.close()
     assert alias_id == home_id
 
     unassign_response = server_client.post(
         "/aliases/unassign",
-        data={"station_raw": "Test Rd & Demo Blvd"},
+        data={"station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
     assert b"Unmapped" in unassign_response.data
@@ -250,13 +250,13 @@ def test_alias_reassign_and_unassign_via_server(server_client):
     conn = db.connect(server.DB_PATH)
     mapped = conn.execute(
         "SELECT COUNT(*) FROM alias_stations WHERE station_raw = ?",
-        ("Test Rd & Demo Blvd",),
+        ("Halsted St & 69th St",),
     ).fetchone()[0]
     conn.close()
     assert mapped == 0
 
     aliases_response = server_client.get("/aliases")
-    assert b"Test Rd &amp; Demo Blvd" in aliases_response.data
+    assert b"Halsted St &amp; 69th St" in aliases_response.data
 
 
 def test_alias_pickers_are_filterable_comboboxes(server_client):
@@ -298,7 +298,7 @@ def test_alias_assign_without_alias_id_is_rejected(server_client):
     upload(server_client, "routes.html")
     response = server_client.post(
         "/aliases/assign",
-        data={"station_raw": "Example Ave & Sample St"},
+        data={"station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     assert b"Choose an alias before submitting." in response.data
@@ -306,7 +306,7 @@ def test_alias_assign_without_alias_id_is_rejected(server_client):
     conn = db.connect(server.DB_PATH)
     mapped = conn.execute(
         "SELECT COUNT(*) FROM alias_stations WHERE station_raw = ?",
-        ("Example Ave & Sample St",),
+        ("Halsted St & 63rd St",),
     ).fetchone()[0]
     conn.close()
     assert mapped == 0
@@ -371,26 +371,26 @@ def test_routes_endpoint_picker_includes_unmapped_stations_and_filters(server_cl
     conn.close()
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
 
     routes_response = server_client.get("/routes")
     assert routes_response.status_code == 200
-    assert b'data-endpoint-key="station:Test Rd &amp; Demo Blvd"' in routes_response.data
-    assert b'data-label="Test Rd &amp; Demo Blvd"' in routes_response.data
+    assert b'data-endpoint-key="station:Halsted St &amp; 69th St"' in routes_response.data
+    assert b'data-label="Halsted St &amp; 69th St"' in routes_response.data
     assert b"unmapped" in routes_response.data
     assert b"trips" in routes_response.data
     assert b"routes" in routes_response.data
 
-    station_key = "station:Test Rd & Demo Blvd"
+    station_key = "station:Halsted St & 69th St"
     filtered_response = server_client.get(
         "/routes?endpoint_key=%s&endpoint=both" % quote(station_key, safe="")
     )
     assert filtered_response.status_code == 200
     assert b"Endpoint rides" in filtered_response.data
     assert b"home" in filtered_response.data
-    assert b"Test Rd &amp; Demo Blvd" in filtered_response.data
+    assert b"Halsted St &amp; 69th St" in filtered_response.data
     assert b"1 starts" in filtered_response.data
     assert b"1 ends" in filtered_response.data
 
@@ -407,12 +407,12 @@ def test_routes_page_combines_seen_and_shows_trend(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -443,12 +443,12 @@ def test_routes_page_filters_by_frequency_trend(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -482,12 +482,12 @@ def test_routes_page_filters_by_date_period(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -498,8 +498,8 @@ def test_routes_page_filters_by_date_period(server_client):
     assert b"<th>All-time rides</th>" not in after_response.data
     assert b"more after" in after_response.data
     assert b"0 before / 2 after" in after_response.data
-    assert b"April 18, 2024" in after_response.data
-    assert b"May 13, 2024" in after_response.data
+    assert b"March 1, 2024" in after_response.data
+    assert b"March 3, 2024" in after_response.data
 
     before_response = server_client.get("/routes?period=before")
     assert before_response.status_code == 200
@@ -527,12 +527,12 @@ def test_patterns_page_shows_statistical_windows(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -548,8 +548,8 @@ def test_patterns_page_shows_statistical_windows(server_client):
             (
                 import_id,
                 when.strftime("%B %d, %Y"),
-                "Example Ave & Sample St",
-                "Test Rd & Demo Blvd",
+                "Halsted St & 63rd St",
+                "Halsted St & 69th St",
                 f"server-seasonal-{index}",
             ),
         )
@@ -577,7 +577,7 @@ def test_alias_mapping_confirmation_migrates_strike(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
 
@@ -586,32 +586,32 @@ def test_alias_mapping_confirmation_migrates_strike(server_client):
         """
         SELECT id FROM routes
         WHERE endpoint_a_key = 'alias:%d'
-          AND endpoint_b_key = 'station:Test Rd & Demo Blvd'
+          AND endpoint_b_key = 'station:Halsted St & 69th St'
         """ % home_id
     ).fetchone()[0]
     conn.close()
 
     server_client.post(
         "/review/%d/strike" % route_id,
-        data={"reason": "no longer commuting"},
+        data={"reason": "no longer needed"},
         follow_redirects=True,
     )
 
     assign_response = server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
     assert b"Confirm mapping" in assign_response.data
     assert b"Migrate strikes to the new route(s)" in assign_response.data
-    assert b"no longer commuting" in assign_response.data
+    assert b"no longer needed" in assign_response.data
 
     confirm_response = server_client.post(
         "/aliases/mapping/confirm",
         data={
             "mode": "assign",
             "alias_id": work_id,
-            "station_raw": "Test Rd & Demo Blvd",
+            "station_raw": "Halsted St & 69th St",
             "strike_migration": "migrate",
         },
         follow_redirects=True,
@@ -631,12 +631,12 @@ def test_alias_mapping_confirmation_migrates_strike(server_client):
     old_route = conn.execute(
         """
         SELECT COUNT(*) FROM routes
-        WHERE endpoint_b_key = 'station:Test Rd & Demo Blvd'
+        WHERE endpoint_b_key = 'station:Halsted St & 69th St'
         """
     ).fetchone()[0]
     conn.close()
     assert migrated["struck"] == 1
-    assert migrated["reason"] == "no longer commuting"
+    assert migrated["reason"] == "no longer needed"
     assert old_route == 0
 
 
@@ -652,12 +652,12 @@ def test_unassign_confirmation_migrates_strike(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -679,7 +679,7 @@ def test_unassign_confirmation_migrates_strike(server_client):
 
     unassign_response = server_client.post(
         "/aliases/unassign",
-        data={"station_raw": "Test Rd & Demo Blvd"},
+        data={"station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
     assert b"Confirm unmapping" in unassign_response.data
@@ -689,7 +689,7 @@ def test_unassign_confirmation_migrates_strike(server_client):
         "/aliases/mapping/confirm",
         data={
             "mode": "unassign",
-            "station_raw": "Test Rd & Demo Blvd",
+            "station_raw": "Halsted St & 69th St",
             "strike_migration": "migrate",
         },
         follow_redirects=True,
@@ -703,7 +703,7 @@ def test_unassign_confirmation_migrates_strike(server_client):
         FROM routes rt
         JOIN route_decisions d ON d.route_id = rt.id
         WHERE rt.endpoint_a_key = 'alias:%d'
-          AND rt.endpoint_b_key = 'station:Test Rd & Demo Blvd'
+          AND rt.endpoint_b_key = 'station:Halsted St & 69th St'
         """ % home_id
     ).fetchone()
     conn.close()
@@ -724,12 +724,12 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 
@@ -740,8 +740,8 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
     assert b"Non-normalized cards" in response.data
     assert b'<span class="badge ok">3 rides</span>' in response.data
     assert b'<span class="badge warn">1 quarantined cards</span>' in response.data
-    assert b"Example Ave &amp; Sample St" in response.data
-    assert b"Test Rd &amp; Demo Blvd" in response.data
+    assert b"Halsted St &amp; 63rd St" in response.data
+    assert b"Halsted St &amp; 69th St" in response.data
     assert b'<span class="badge">home</span>' in response.data
     assert b'<span class="badge">work</span>' in response.data
     assert b"Something went wrong" in response.data
@@ -761,7 +761,7 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
     assert b'<span class="badge ok">0 rides</span>' in filtered_response.data
     assert b'<span class="badge warn">1 quarantined cards</span>' in filtered_response.data
     assert b"Showing: error.html" in filtered_response.data
-    assert b"Example Ave &amp; Sample St" not in filtered_response.data
+    assert b"Halsted St &amp; 63rd St" not in filtered_response.data
 
 
 def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
@@ -794,16 +794,16 @@ def test_rides_page_paginates_each_section_independently(server_client):
     upload(server_client, "routes.html")
     conn = db.connect(server.DB_PATH)
     import_id = conn.execute("SELECT id FROM imports ORDER BY id DESC LIMIT 1").fetchone()[0]
-    preview = json.dumps({"date_raw": "March 5, 2024"}, sort_keys=True)
+    preview = json.dumps({"date_raw": "January 15, 2025"}, sort_keys=True)
     for index in range(202):
         conn.execute(
             """
             INSERT INTO rides (
                 import_id, date_raw, start_station_raw, start_time_raw,
                 end_station_raw, end_time_raw, details_status, dedup_key
-            ) VALUES (?, 'May 13, 2024', 'Example Ave & Sample St',
-                      'Started at 10:09 AM', 'Test Rd & Demo Blvd',
-                      'Ended at 10:13 AM', 'complete', ?)
+            ) VALUES (?, 'March 3, 2024', 'Halsted St & 63rd St',
+                      'Started at 5:15 PM', 'Halsted St & 69th St',
+                      'Ended at 5:20 PM', 'complete', ?)
             """,
             (import_id, f"rides-page-synthetic-{index}"),
         )
@@ -837,12 +837,12 @@ def test_review_strike_and_undo_preserve_page_and_anchor(server_client):
 
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     server_client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
 

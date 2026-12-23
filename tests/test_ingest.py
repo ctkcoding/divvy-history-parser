@@ -26,7 +26,7 @@ def test_complete_import_inserts_ride(memory_db):
     ride = memory_db.execute("SELECT * FROM rides").fetchone()
     assert ride["cleaned"] == 0
     assert ride["details_status"] == "complete"
-    assert ride["date_raw"] == "May 13, 2024"
+    assert ride["date_raw"] == "March 3, 2024"
 
 
 def test_error_import_is_quarantined(memory_db):
@@ -39,7 +39,7 @@ def test_error_import_is_quarantined(memory_db):
     assert issue["status"] == "pending"
     assert "Something went wrong" in issue["error_reason"]
     preview = json.loads(issue["parsed_preview"])
-    assert preview["date_raw"] == "March 5, 2024"
+    assert preview["date_raw"] == "July 20, 2024"
     assert "Components__Wrapper" in issue["raw_html"]
 
 
@@ -139,7 +139,7 @@ def test_clean_missing_start_issue(memory_db):
     result = clean_issue(issue_id, conn=memory_db)
     ride = memory_db.execute("SELECT * FROM rides WHERE id = ?", (result["ride_id"],)).fetchone()
     assert ride["cleaned"] == 1
-    assert ride["end_station_raw"] == "Sample Ave & Demo St"
+    assert ride["end_station_raw"] == "Test Rd & Demo Blvd"
 
 
 def test_discard_issue_retains_record(memory_db):

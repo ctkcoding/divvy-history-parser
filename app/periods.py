@@ -3,7 +3,7 @@
 The scanner uses a Poisson scan statistic over daily windows. Windows are
 compared with each route's long-term baseline rate, and significance is
 controlled across all candidate windows and routes. Results are independent of
-the January 1, 2024 move date.
+the configurable routes pivot date.
 """
 
 from __future__ import annotations

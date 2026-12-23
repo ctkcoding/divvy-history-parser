@@ -10,9 +10,9 @@
 - `README.md` — current usage and commands.
 - `parser/ride_parser.py` — reusable parser module (legacy `parser/divvy.py` CLI/CSV retired).
 - `web-extension/manifest.json`, `background.js`, `content.js`, `popup.html`, `popup.js`, `offscreen.html`, `offscreen.js`, `README.md`.
-- `data/2026/Ride history _ Divvy-1735000000000.html` — current valid, up-to-date full-page capture from the extension after Rip All Rides (gitignored).
-- `data/2026/divvy_rip_20240115.html` — point-in-time snapshot of the Divvy page when the extension was built: first two rides expanded, remaining collapsed, Show More button present (gitignored).
-- `data/2025/single.html`, `data/2025/double.html`, `data/2025/24_hist.html` — older local sample captures (gitignored).
+- The latest full-page capture from the extension after Rip All Rides (gitignored).
+- A point-in-time snapshot of the Divvy page when the extension was built: first rides expanded, remaining collapsed, Show More button present (gitignored).
+- Older local single-card, double-card, and multi-card sample captures (gitignored).
 - `.gitignore`, `parser/venv/pyvenv.cfg`.
 
 ## What exists today
@@ -34,24 +34,24 @@
 - `README.md` describes the web app workflow and commands; legacy CLI/CSV instructions are removed.
 
 ### Sample data (local, gitignored)
-- `data/2026/Ride history _ Divvy-1735000000000.html`: current valid, up-to-date full-page capture from the extension after Rip All Rides; use as the primary current input. Parses complete cards (one missing end station quarantined).
-- `data/2026/divvy_rip_20240115.html`: point-in-time snapshot of the Divvy page when the extension was built; first two rides expanded, remaining collapsed, Show More button present. Parses complete and collapsed.
-- `data/2025/single.html`: one complete, expanded ride.
-- `data/2025/double.html`: two complete, expanded rides.
-- `data/2025/24_hist.html`: 930 ride cards, of which:
-  - 901 have complete expanded details (`DATA_TESTID_RIDE_DETAILS_INFO`).
-  - 20 show `DATA_TESTID_RIDE_DETAILS_ERROR` ("Something went wrong, please try again later.").
-  - 9 have no details container (collapsed / not expanded).
+- Latest full-page capture from the extension after Rip All Rides: the primary current input. Parses its complete cards (one missing end station quarantined).
+- Point-in-time snapshot of the Divvy page when the extension was built; first rides expanded, remaining collapsed, Show More button present. Mostly collapsed cards.
+- Single-card sample: one complete, expanded ride.
+- Double-card sample: two complete, expanded rides.
+- Larger historical sample with a mix of card states:
+  - Complete cards with expanded details (`DATA_TESTID_RIDE_DETAILS_INFO`).
+  - Cards showing `DATA_TESTID_RIDE_DETAILS_ERROR` ("Something went wrong, please try again later.").
+  - Cards with no details container (collapsed / not expanded).
 - Parsed fields include:
   - Price summary (`Price: $0.00`) and price breakdown line items/total.
   - Duration (`Duration: 7 min`).
-  - Bike ID (`75520`, `463-6007`) and bike type from image `src` (`divvy_bike_classic_v2`, `divvy_bike_cosmo`).
+  - Bike ID and bike type from image `src` (`divvy_bike_classic_v2`, `divvy_bike_cosmo`).
   - `DATA_TESTID_RIDE_DETAILS_ERROR` and collapsed state (`aria-label="Expand for more details"` / chevron-right).
 - `data/2025/double.json` is exploratory `html-to-json` output; it is not consumed by the parser.
 
 ### Environment
 - `parser/venv` exists; dependencies are listed in `requirements.txt` and installed with `parser/venv/bin/python -m pip install -r requirements.txt`.
-- `parser/venv/bin/pip` is broken (shebang and `pyvenv.cfg` point to `/Users/example/...`); `parser/venv/bin/python` works, and `parser/venv/bin/python -m pip` can install packages.
+- The venv's `pip` wrapper is broken (shebang and `pyvenv.cfg` point at a stale absolute path); `parser/venv/bin/python` works, and `parser/venv/bin/python -m pip` can install packages.
 - `tests/` contains pytest tests and committed fixtures; no CI or lint config exists.
 - `data/`, `output.csv`, `parser/venv/`, `/web-extension/web-ext-artifacts/*`, `app/data/divvy.db`, `app/data/chicago.pmtiles`, `photon_data/`, and `build/` are gitignored.
 
@@ -64,7 +64,7 @@
    - Define custom names for start/stop locations (home, work, beach, etc.).
    - Each custom name may contain multiple stations near one real-world landmark.
    - Auto-collect routes into a list by shared start and/or end point using custom names or unmapped raw locations, ordered by frequency.
-   - Provide a review page to strike routes from future needs, with reasons such as no longer commuting or preferring to walk.
+   - Provide a review page to strike routes from future needs, with reasons such as no longer needed or preferring to walk.
    - Provide an annual future-ride cost calculation; `pricing.md` supplies the rate rules.
 
 ## Differences and specs overrides
@@ -99,8 +99,8 @@ All previously open questions are resolved; no unresolved questions remain.
 8. **Cost calculation**: `pricing.md` supplies the rate rules; the Cost tab supports the non-member single ride and annual member tiers, configurable membership fee, bike/duration assumptions, e-bike parking/tax assumptions, manual or observed parking source (`cost_parking_source`), projection basis/multiplier, and annual totals rendered directly after Settings. Active routes are ranked by modeled annual cost and bike mix/duration follow the selected basis; struck routes remain excluded.
 9. **Duplicates**: flag duplicates and place them in `import_issues`; they do not become rides or inflate route frequency.
 10. **Date/time storage**: store raw strings; assume Chicago/Central US time; no other timezone or daylight-saving handling.
-11. **Route trends/period filters**: routes compare normalized before/after frequency trends against the January 1, 2024 pivot: rates are rides/year over archive-span period lengths, tiers are ranked over distinct active frequency levels, and trend classes use red shades for more before, green for more after, and grey/black for about even. `/routes` supports `period` (`all`, `before`, `after` trimming rides/seen dates while trend counts stay full), `trend` filtering, and endpoint filters; pagination preserves filters. `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
-12. **Patterns tab**: `/patterns` (`app/periods.py`) detects unusually frequent windows via a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days, baseline per-route long-term rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, and selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood; it also computes global all-ride windows. Routes with fewer than 5 rides are skipped and counted; eligible routes paginate at 200 rows; patterns are independent of the January 1, 2024 pivot.
+11. **Route trends/period filters**: routes compare normalized before/after frequency trends against a configurable pivot date (stored in `app_settings` as `routes_pivot_date`, neutral default January 1, 2024, saved via `POST /routes/pivot`): rates are rides/year over archive-span period lengths, tiers are ranked over distinct active frequency levels, and trend classes use red shades for more before, green for more after, and grey/black for about even. `/routes` supports `period` (`all`, `before`, `after` trimming rides/seen dates while trend counts stay full), `trend` filtering, and endpoint filters; pagination preserves filters. `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
+12. **Patterns tab**: `/patterns` (`app/periods.py`) detects unusually frequent windows via a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days, baseline per-route long-term rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, and selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood; it also computes global all-ride windows. Routes with fewer than 5 rides are skipped and counted; eligible routes paginate at 200 rows; patterns are independent of the routes pivot date.
 13. **Auth/multi-user**: personal computer only; no authentication; local single-user app.
 14. **CSV/legacy CLI**: drop CSV import and legacy CLI once the web UI exists.
 15. **Parser selector versioning**: no ongoing version registry for a one-time load; data-testid-first with class fallbacks; validate once against uploaded HTML; quarantine parse failures with structured errors; optional markup signature diagnostics.
@@ -166,7 +166,7 @@ SQLite tables (names illustrative):
 - `rides`: normalized rides — import_id, raw date text, raw start station/time, raw end station/time, duration_minutes, price_total, price-breakdown line items (`price_items` JSON), `has_parking_fee`, `free_ebike_program`, bike_id, bike_type, details_status, cleaned flag, deduplication key. Date/time remain raw strings; no ISO/timezone conversion.
 - `station_aliases`: custom name (home, work, beach, etc.).
 - `alias_stations`: alias_id + raw station string; unique station mapping (one alias per station); supports multiple stations per alias.
-- `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency. Route rows expose `endpoint_a_example_stations`/`endpoint_b_example_stations` (raw station counts per endpoint across both directions, sorted frequency descending then name ascending, capped at 3 via `MAX_EXAMPLE_STATIONS`; unmapped endpoints keep their raw station name). Trend/period views are computed in `app/routes.py` against the January 1, 2024 pivot without adding tables; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
+- `routes`: canonical unordered endpoint pair (`endpoint_a_key`, `endpoint_b_key`); an endpoint is either an alias (`alias:<alias_id>`) or an unmapped raw station (`station:<station_raw>`). Ride count is all-time; first/last seen metadata derives from ride start times as ISO local timestamps; recomputed after imports/alias changes. Legacy alias-pair routes migrate in place preserving route IDs so strike decisions survive. Endpoint filters are query-based views (`start`, `end`, or `both` as the union touching the alias or unmapped station at either endpoint) with direction-specific ride counts alongside the combined frequency. Route rows expose `endpoint_a_example_stations`/`endpoint_b_example_stations` (raw station counts per endpoint across both directions, sorted frequency descending then name ascending, capped at 3 via `MAX_EXAMPLE_STATIONS`; unmapped endpoints keep their raw station name). Trend/period views are computed in `app/routes.py` against the configurable routes pivot date without adding tables; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count.
 - `route_decisions`: route_id, struck flag, reason, decided_at; undoable; struck routes excluded from future-needs/cost views but retain historical frequency.
 - `import_issues`: import_id, raw card HTML snippet, parsed preview before failure, error reason, status (`pending`, `cleaned`, `discarded`), cleaned ride link; used for error/collapsed/missing/duplicate cards.
 - `station_locations`: `station_raw` primary key, nullable `latitude`/`longitude`, `source` (`divvy_snapshot`, `photon`, `manual`, `unlocated`; CHECK constraint), `confidence`, `geocode_error`, `geocoded_at`, `updated_at`; manual overrides are never overwritten by snapshot sync or geocoding.
@@ -184,7 +184,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Extension output remains HTML. The app handles all extraction, validation, normalization, quarantine, and DB import after the file is ripped.
 - Chrome MV3 reconciliation is complete: the manifest declares both background keys (`scripts` for Firefox 121+, `service_worker` for Chrome 121+). Chrome downloads HTML through an offscreen document because MV3 service workers cannot create blob URLs; Firefox keeps its tested background-page blob download.
 - Keep injected-function browser API usage consistent when editing `background.js`.
-- Use `data/2026/divvy_rip_20240115.html` as the point-in-time snapshot reference: first two rides expanded, remaining rides collapsed, Show More button present. It will exercise app-side quarantine handling. For current valid data, use `data/2026/Ride history _ Divvy-1735000000000.html`.
+- Use the point-in-time snapshot as the collapsed-card reference: first rides expanded, remaining rides collapsed, Show More button present. It will exercise app-side quarantine handling. For current valid data, use the latest full-page capture.
 
 **Verification**: Capture a Divvy history page in Firefox and Chrome; confirm Rip All Rides runs Load All Rides → Ride Details → Rip Page automatically, expandable cards are expanded before download, and the manual buttons still work. In Chrome confirm the offscreen document creates the blob URL and the download starts; in Firefox confirm the background-page blob download still works. Upload the resulting HTML into the app and confirm app-side handling of complete/error/collapsed cards.
 
@@ -213,11 +213,11 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Missing expected structures produce a structured parse error, not a crash.
 
 **Verification**:
-- `data/2026/Ride history _ Divvy-1735000000000.html` → current valid, up-to-date full-page capture; validate parser selectors and normalized fields against this markup.
-- `data/2025/single.html` → 1 complete ride.
-- `data/2025/double.html` → 2 complete rides.
-- `data/2025/24_hist.html` → cards: complete, error, and collapsed/no-details.
-- `data/2026/divvy_rip_20240115.html` → point-in-time snapshot with the first two rides expanded and the rest collapsed; confirm collapsed cards are classified/quarantined rather than parsed as complete rides.
+- Latest full-page capture → current valid, up-to-date full-page capture; validate parser selectors and normalized fields against this markup.
+- Single-card sample → 1 complete ride.
+- Double-card sample → 2 complete rides.
+- Larger historical sample → a mix of complete, error, and collapsed/no-details cards.
+- Point-in-time snapshot with the first rides expanded and the rest collapsed; confirm collapsed cards are classified/quarantined rather than parsed as complete rides.
 - Confirm the legacy CLI/CSV path is retired and parser tests target the module.
 
 ### Phase 4 — Completed: cleaning, normalization, and quarantine workflow
@@ -243,7 +243,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 - Store raw station strings separately from alias assignments so aliases can change later without corrupting source data.
 - Do not implement CSV export; DB is canonical storage.
 
-**Verification**: Upload `data/2026/Ride history _ Divvy-1735000000000.html`, `data/2025/24_hist.html`, and `data/2026/divvy_rip_20240115.html` through the app; confirm complete rides imported, error/collapsed cards recorded as issues, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
+**Verification**: Upload the latest full-page capture, the larger historical sample, and the point-in-time snapshot through the app; confirm complete rides imported, error/collapsed cards recorded as issues, duplicates flagged in `import_issues`, and duplicate re-import is rejected/no-op.
 
 ### Phase 6 — Completed: station alias management
 - Build alias CRUD UI: create/edit custom names.
@@ -269,7 +269,7 @@ All open questions were resolved during planning (see Confirmed decisions). This
 
 **Example raw stations completion**: `app/routes.py` collects raw station counts per endpoint key across both directions of the canonical route, sorts frequency descending then name ascending, caps at 3 (`MAX_EXAMPLE_STATIONS`), and exposes `endpoint_a_example_stations`/`endpoint_b_example_stations`; unmapped endpoints contain their raw station name. `app/templates/routes.html` renders representative raw station names under alias names with `.example-stations` styling in `app/static/style.css`. `tests/test_routes.py` covers multiple member stations, deterministic ordering/capping, unmapped endpoints, and no regression to frequency/canonicalization/endpoint filters/duplicates. Detailed notes: `plans/phase_7.md`.
 
-**Trend/period/Patterns extensions**: `/routes` adds normalized before/after frequency trends against the January 1, 2024 pivot (rates as rides/year over archive-span period lengths, tiers ranked over distinct active frequency levels, red shades for more before, green for more after, grey/black for about even), plus `period` (`all`/`before`/`after` trimming rides and seen dates while trend counts stay full), `trend`, and endpoint filters with pagination preserving filters; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count. The **Patterns** tab (`/patterns`, `app/periods.py`, `app/templates/patterns.html`) runs a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days with per-route long-term baseline rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood, plus global all-ride windows; routes with fewer than 5 rides are skipped and counted, eligible routes paginate at 200 rows, and patterns are independent of the pivot. Tests: `tests/test_routes.py` and `tests/test_periods.py`.
+**Trend/period/Patterns extensions**: `/routes` adds normalized before/after frequency trends against the configurable routes pivot date (rates as rides/year over archive-span period lengths, tiers ranked over distinct active frequency levels, red shades for more before, green for more after, grey/black for about even), plus `period` (`all`/`before`/`after` trimming rides and seen dates while trend counts stay full), `trend`, and endpoint filters with pagination preserving filters; `trim_routes_for_period` drops routes with no rides in the selected period and re-sorts by trimmed count. The **Patterns** tab (`/patterns`, `app/periods.py`, `app/templates/patterns.html`) runs a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days with per-route long-term baseline rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05 across all candidates, merging adjacent significant windows of the same length, selecting up to 3 non-overlapping windows ranked by Poisson log-likelihood, plus global all-ride windows; routes with fewer than 5 rides are skipped and counted, eligible routes paginate at 200 rows, and patterns are independent of the pivot. Tests: `tests/test_routes.py` and `tests/test_periods.py`.
 
 ### Phase 8 — Completed: review and strike routes
 - Build a review page listing routes with strike controls and reason text.
@@ -351,7 +351,7 @@ parser/venv/bin/python app/server.py   # local web UI
 - Verify PMTiles/Photon sizes, offline map behavior, range serving, container startup, and full pytest suite.
 - Measured sizes (Phase 14; PMTiles later superseded by Phase 16): PMTiles 72 MB (bounds `-87.95,41.60`–`-87.50,42.15`, maxzoom 15); filtered Chicago JSONL 1.6 GB (685,679 records, 685,844 places); Photon DB 198 MB (685,677 documents); container image 457 MB; vendored map assets 1.5 MB. Current PMTiles after Phase 16: 75 MB (bounds `-87.95,41.60`–`-87.30,42.15`).
 - Added `compose.yaml` and verified with `podman compose -f compose.yaml up --build -d`: `/` and `/map` returned 200, PMTiles range returned `206`, `chicago.pmtiles` was read-only inside the container while `divvy.db` and Photon logs were writable, map toggle started healthy Photon, geocoding cached a Photon coordinate, toggle disable stopped Photon, and `podman compose down` removed the container/network.
-- Photon serve verified on `127.0.0.1:2322` (`/status` healthy); `/structured` resolved `900 W Harrison St` and `/api` resolved `Example Ave & Sample St`; container-mounted Photon resolved `1234 N Clark St` as `photon`, failures became `unlocated`, and toggle enable/disable started/stopped the backend.
+- Photon serve verified on `127.0.0.1:2322` (`/status` healthy); `/structured` resolved an address-style snapshot row and `/api` resolved an intersection-style station; container-mounted Photon resolved `1234 N Clark St` as `photon`, failures became `unlocated`, and toggle enable/disable started/stopped the backend.
 
 **Verification**:
 ```bash
@@ -455,7 +455,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 ## Risks and gotchas
 
 - **Divvy markup drift**: data arrives in a one-time load, so no ongoing version registry is needed. Selectors still must match the uploaded HTML; prefer `data-testid` anchors with class fallbacks and quarantine structured parse failures.
-- **Incomplete captures**: `24_hist.html` contains 20 error cards and 9 collapsed/no-details cards. A raw Rip Page without Ride Details leaves collapsed cards unusable; the app quarantines and exposes them for review.
+- **Incomplete captures**: the larger historical sample contains error cards and collapsed/no-details cards. A raw Rip Page without Ride Details leaves collapsed cards unusable; the app quarantines and exposes them for review.
 - **Chrome MV3 download path**: Chrome MV3 service workers cannot use `URL.createObjectURL`, so Chrome downloads via an offscreen document (`offscreen.html`/`offscreen.js`) with the `offscreen` permission. Firefox ignores that permission (warning) and downloads from its background page. Chrome 121+ and Firefox 121+ are required for the dual background keys.
 - **Broken venv pip script**: use `parser/venv/bin/python -m pip`.
 - **Raw date/time strings**: Chicago/Central US assumption only; no other timezone or daylight-saving handling.
@@ -464,7 +464,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - **Extension vs app responsibilities**: the extension only expands cards and rips full HTML; all parsing/normalization/DB logic lives in the app. Do not add extraction logic to the extension.
 - **Cost assumptions**: `pricing.md` supplies tier rates, but parking/tax are observed approximations (18.75% e-bike parking occurrence, 15% Chicago transaction tax on e-bikes). Keep them configurable and do not apply them to classic rides. Parking source can be `manual` (configured share) or `observed` (basis-aware active-route e-bike prevalence with manual fallback); bike mix/duration stats also follow the selected projection basis and exclude struck routes.
 - **Map archive bounds vs geocoder bbox**: current PMTiles archive bounds are `(-87.95, 41.60)`–`(-87.30, 42.15)` (75 MB, `20261216.pmtiles`); geocoder `CHICAGO_BBOX` in `app/geo.py` and `scripts/filter_photon_dump.py` remains `-87.95,41.60,-87.50,42.15` and tests assert that geocoder bbox. Open-lake tile `z10/263/380` legitimately renders water/earth without roads/landuse; south-lakefront `z10/263/381` and downtown `z10/262/380` include roads/landuse. Route paint scales opacity/width by zoom and the style background is beige `#e2dfda`.
-- **Pivot vs Patterns**: route trends and period filters use the January 1, 2024 pivot, while the Patterns Poisson scan is independent of that pivot and uses per-route long-term baseline rates.
+- **Pivot vs Patterns**: route trends and period filters use the configurable routes pivot date, while the Patterns Poisson scan is independent of that pivot and uses per-route long-term baseline rates.
 
 ## Acceptance criteria
 
@@ -474,7 +474,7 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - Complete rides are normalized into SQLite; error/collapsed/missing/duplicate cards are quarantined in `import_issues` rather than becoming blank rides.
 - The UI supports reviewing quarantined issues against raw card HTML, cleaning them into rides with a `cleaned` flag, or discarding them while retaining the issue record.
 - Custom aliases support multiple stations per name; each station belongs to exactly one alias.
-- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost. Route rows show frequency, first/last-seen metadata, and example raw station names for alias and unmapped endpoints (representative raw stations sorted frequency descending then name ascending, capped at 3). Routes compare before/after frequency trends against the January 1, 2024 pivot and support `period` (`all`/`before`/`after` trimming rides/seen dates while trend counts stay full) and `trend` filters with pagination preserving filters.
+- Routes are unordered endpoint pairs (alias or unmapped station) regardless of direction, sorted by all-time frequency, with endpoint-filter views for either endpoint type, pagination at 200 rows, and unmapped routes included in Review/Cost. Route rows show frequency, first/last-seen metadata, and example raw station names for alias and unmapped endpoints (representative raw stations sorted frequency descending then name ascending, capped at 3). Routes compare before/after frequency trends against the configurable routes pivot date and support `period` (`all`/`before`/`after` trimming rides/seen dates while trend counts stay full) and `trend` filters with pagination preserving filters.
 - The Patterns tab detects unusually frequent windows per route and globally via a Poisson scan over daily windows of 3/7/14/30/60/90/180/365 days with per-route long-term baseline rates, minimum 5 rides per window, minimum 1.5× effect ratio, Benjamini-Hochberg FDR at alpha 0.05, adjacent-window merging, up to 3 non-overlapping windows ranked by Poisson log-likelihood, skipped routes with fewer than 5 rides counted, eligible routes paginated at 200 rows, and independence from the pivot.
 - Review page persists strike decisions/reasons, supports undo, and excludes struck routes from future-needs/cost views while retaining historical frequency.
 - Cost page implements the `pricing.md` two-tier model with configurable membership fee, bike/duration assumptions, parking source (manual or observed basis-aware prevalence), tax assumptions, projection basis/multiplier, and annual totals; Annual totals render after Settings, active routes are ranked by modeled annual cost, struck routes are excluded, and price-breakdown line items feed historical parking-rate derivation plus free-program flags.

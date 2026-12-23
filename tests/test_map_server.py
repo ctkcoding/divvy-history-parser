@@ -94,7 +94,7 @@ def setup_one_direction(client):
 
     client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     return home_id
@@ -116,12 +116,12 @@ def setup_home_work(client):
 
     client.post(
         "/aliases/assign",
-        data={"alias_id": home_id, "station_raw": "Example Ave & Sample St"},
+        data={"alias_id": home_id, "station_raw": "Halsted St & 63rd St"},
         follow_redirects=True,
     )
     client.post(
         "/aliases/assign",
-        data={"alias_id": work_id, "station_raw": "Test Rd & Demo Blvd"},
+        data={"alias_id": work_id, "station_raw": "Halsted St & 69th St"},
         follow_redirects=True,
     )
     return home_id, work_id
@@ -280,8 +280,8 @@ def test_map_page_station_mode_lists_raw_station_options(map_client):
     assert response.status_code == 200
     assert b"Actual station routes" in response.data
     assert b'data-route-mode="station"' in response.data
-    assert b"Example Ave &amp; Sample St" in response.data
-    assert b"Test Rd &amp; Demo Blvd" in response.data
+    assert b"Halsted St &amp; 63rd St" in response.data
+    assert b"Halsted St &amp; 69th St" in response.data
     assert b"home" in response.data
     assert b"work" in response.data
 
@@ -325,7 +325,7 @@ def test_map_data_station_mode_groups_raw_stations(map_client):
 def test_map_data_station_mode_endpoint_filter(map_client):
     client, _ = map_client
     setup_one_direction(client)
-    station_key = quote("station:Example Ave & Sample St", safe="")
+    station_key = quote("station:Halsted St & 63rd St", safe="")
 
     starts = client.get(
         f"/map/data.json?route_mode=station&endpoint_key={station_key}&endpoint=start"
@@ -340,8 +340,8 @@ def test_map_data_station_mode_endpoint_filter(map_client):
     payload = ends.get_json()
     assert len(payload["routes"]) == 1
     route = payload["routes"][0]
-    assert route["endpoint_a_name"] == "Example Ave & Sample St"
-    assert route["endpoint_b_name"] == "Test Rd & Demo Blvd"
+    assert route["endpoint_a_name"] == "Halsted St & 63rd St"
+    assert route["endpoint_b_name"] == "Halsted St & 69th St"
     assert route["start_count"] == 0
     assert route["end_count"] == 1
 
@@ -638,7 +638,7 @@ def test_aliases_map_json_station_and_alias_focus(map_client):
 
     station_payload = client.get(
         "/aliases/map.json?station_raw={}".format(
-            quote("Example Ave & Sample St", safe="")
+            quote("Halsted St & 63rd St", safe="")
         )
     ).get_json()
     station_focus = station_payload["focus"]
@@ -662,7 +662,7 @@ def test_aliases_map_json_station_and_alias_focus(map_client):
     assert len(alias_focus["frame_bounds"]) == 2
     assert alias_focus["frame_bounds"][0][1] <= alias_focus["centroid"]["latitude"]
     assert alias_focus["centroid"]["latitude"] <= alias_focus["frame_bounds"][1][1]
-    assert alias_focus["stations"][0]["station_raw"] == "Example Ave & Sample St"
+    assert alias_focus["stations"][0]["station_raw"] == "Halsted St & 63rd St"
     assert alias_payload["attribution"] == "Protomaps © OpenStreetMap contributors"
 
 
@@ -724,7 +724,7 @@ def test_aliases_map_json_validation(map_client):
     assert missing.status_code == 400
     assert "Provide alias_id or station_raw" in missing.get_json()["error"]
 
-    both = client.get("/aliases/map.json?alias_id=1&station_raw=Campbell")
+    both = client.get("/aliases/map.json?alias_id=1&station_raw=Halsted")
     assert both.status_code == 400
     assert "not both" in both.get_json()["error"]
 
