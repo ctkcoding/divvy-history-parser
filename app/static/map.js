@@ -625,6 +625,12 @@
       currentMap.on("error", function (event) {
         if (event && event.error) setStatus("Map error: " + event.error.message);
       });
+      // Log the new zoom level whenever a zoom change completes (scroll, pinch,
+      // double-click, +/- buttons, or programmatic setZoom/fitBounds/flyTo).
+      // Filter the browser console on "[zoom]" to watch it.
+      currentMap.on("zoomend", function () {
+        console.log("[zoom] " + currentMap.getZoom());
+      });
     })
     .catch(function (error) {
       setStatus(error.message);
