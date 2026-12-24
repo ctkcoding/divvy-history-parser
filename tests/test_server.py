@@ -1044,4 +1044,4 @@ def test_explore_page_intro_paragraph_and_subtabs(server_client):
     assert b'class="subtab active" href="/explore?view=routes"' in routes_response.data
 
     aliases_response = server_client.get("/explore?view=aliases")
-    assert b"group them into an alias" in aliases_response.data
+    assert b"interchangeable" in aliases_response.data

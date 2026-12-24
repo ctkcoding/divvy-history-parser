@@ -44,6 +44,8 @@ The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the l
 - **Map** — an offline Chicago map of alias stations, unmapped stations, routes, and ride-level start/end markers. It defaults to actual raw-station routes, with alias-centroid grouping selectable; endpoint filters use actual ride direction (`start`, `end`, `both`) and show direction-specific counts alongside combined frequency. Struck routes render grey/dashed. A Full screen control expands the canvas to fill the screen. Unlocated raw strings are listed with per-row Photon lookup and manual latitude/longitude override forms; a successful Photon lookup commits the coordinate immediately, removes the row, and refreshes the map in place without reloading the page.
 - **Alias mapping confirmation** — when mapping, reassigning, or unmapping a station would change struck routes, a confirmation dialog asks whether to migrate or discard those strike decisions before committing.
 
+Patterns, Review, and the trend pivot date are hidden from the navigation for now — enabling and streamlining them is TBD. `/patterns` and `/review` stay reachable by direct URL.
+
 Date/time values are stored as raw strings under the Chicago/Central US assumption; no timezone conversion or daylight-saving handling is performed. The app is local/single-user with no authentication.
 
 ## Offline map
