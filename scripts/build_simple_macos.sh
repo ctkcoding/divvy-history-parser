@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-"$PYTHON" -m pip install -r requirements.txt -r build-requirements.txt
+"$PYTHON" -m pip install -r requirements.txt -r build-requirements.txt -r simple-requirements.txt
 
 if [ "$SKIP_TESTS" -eq 0 ]; then
   "$PYTHON" -m pytest tests

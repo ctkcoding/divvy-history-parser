@@ -1,10 +1,12 @@
-"""Generate the placeholder app icon (assets/divvy-icon.icns).
+"""Generate the placeholder app icons (assets/divvy-icon.icns + .ico).
 
 PyInstaller's built-in default icons are missing from some installations, and
-the simple app bundle needs an explicit icon. This script writes simple
-solid-color PNGs (stdlib only) into an iconset under build/tmp/ and converts
-them with the macOS ``iconutil`` tool. The design is a teal disc with a white
-ring — a stand-in; replace with real branding when available.
+the simple app bundle needs explicit icons (the macOS .app takes the .icns,
+the Windows exe takes the .ico). This script writes simple solid-color PNGs
+(stdlib only) into an iconset under build/tmp/, converts them with the macOS
+``iconutil`` tool, and assembles a PNG-in-ICO container for Windows. The
+design is a teal disc with a white ring — a stand-in; replace with real
+branding when available.
 
 Usage: parser/venv/bin/python scripts/make_app_icon.py
 """
@@ -18,7 +20,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ICONSET = REPO_ROOT / "build" / "tmp" / "divvy-icon.iconset"
-OUTPUT = REPO_ROOT / "assets" / "divvy-icon.icns"
+OUTPUT_ICNS = REPO_ROOT / "assets" / "divvy-icon.icns"
+OUTPUT_ICO = REPO_ROOT / "assets" / "divvy-icon.ico"
 
 # Standard iconset slot sizes (pixels).
 SIZES = {
@@ -34,6 +37,9 @@ SIZES = {
     "icon_512x512@2x.png": 1024,
 }
 
+# Sizes embedded in the Windows .ico (PNG-compressed entries, Vista+).
+ICO_SIZES = (16, 32, 48, 256)
+
 BACKGROUND = (46, 125, 107)  # teal
 RING = (255, 255, 255)
 
@@ -47,8 +53,8 @@ def _chunk(tag: bytes, data: bytes) -> bytes:
     )
 
 
-def write_png(path: Path, size: int) -> None:
-    """Write an RGB PNG: teal disc, white ring, transparent corners."""
+def png_bytes(size: int) -> bytes:
+    """Render an RGBA PNG: teal disc, white ring, transparent corners."""
     rows = bytearray()
     center = (size - 1) / 2
     radius = size / 2 - size * 0.04
@@ -66,25 +72,47 @@ def write_png(path: Path, size: int) -> None:
                 rows += bytes(BACKGROUND) + b"\xff"
     # RGBA PNG (color type 6) so corners are transparent.
     header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
-    png = (
+    return (
         b"\x89PNG\r\n\x1a\n"
         + _chunk(b"IHDR", header)
         + _chunk(b"IDAT", zlib.compress(bytes(rows), 9))
         + _chunk(b"IEND", b"")
     )
-    path.write_bytes(png)
+
+
+def ico_bytes(entries: dict[int, bytes]) -> bytes:
+    """Assemble a PNG-in-ICO container (one PNG image per size)."""
+    header = struct.pack("<HHH", 0, 1, len(entries))
+    directory = b""
+    images = b""
+    offset = len(header) + 16 * len(entries)
+    for size, png in entries.items():
+        # 0 means 256 in the one-byte width/height fields.
+        width = height = 0 if size >= 256 else size
+        directory += struct.pack(
+            "<BBBBHHII", width, height, 0, 0, 1, 32, len(png), offset
+        )
+        images += png
+        offset += len(png)
+    return header + directory + images
 
 
 def main() -> None:
     ICONSET.mkdir(parents=True, exist_ok=True)
     for name, size in SIZES.items():
-        write_png(ICONSET / name, size)
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+        (ICONSET / name).write_bytes(png_bytes(size))
+
+    OUTPUT_ICNS.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        ["iconutil", "-c", "icns", str(ICONSET), "-o", str(OUTPUT)],
+        ["iconutil", "-c", "icns", str(ICONSET), "-o", str(OUTPUT_ICNS)],
         check=True,
     )
-    print(f"Wrote {OUTPUT}")
+    print(f"Wrote {OUTPUT_ICNS}")
+
+    OUTPUT_ICO.write_bytes(
+        ico_bytes({size: png_bytes(size) for size in ICO_SIZES})
+    )
+    print(f"Wrote {OUTPUT_ICO}")
 
 
 if __name__ == "__main__":

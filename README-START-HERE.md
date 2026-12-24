@@ -38,8 +38,8 @@ whole unzipped folder somewhere permanent (for example
 2. The first time, macOS may say the app can't be checked for malware. That
    is expected for unsigned apps: **right-click (or Control-click) the app →
    Open → Open** again. You only do this once.
-3. A browser tab opens with the app. To stop the app, click **Quit** at the
-   bottom of any page in the app.
+3. Divvy History opens in its own window (no browser needed). To stop the
+   app, close that window — or click **Quit** at the bottom of any page.
 
 **Windows**
 
@@ -48,9 +48,9 @@ whole unzipped folder somewhere permanent (for example
 2. Windows may show a blue "Windows protected your PC" box. That is
    expected for unsigned apps: click **More info → Run anyway**. You only do
    this once.
-3. A black window opens showing the address the app is running at, and a
-   browser tab opens with the app. **Closing that black window quits the
-   app.**
+3. Divvy History opens in its own window (no browser needed). **Closing
+   that window quits the app** — or click **Quit** at the bottom of any
+   page.
 
 The app only talks to your own computer (and to one free online lookup
 service, explained in step 5). Your ride data never leaves your machine.
@@ -84,7 +84,7 @@ restart — Chrome is easier for everyday use)
 
 ## 4. Upload your ride history
 
-1. In the app's browser tab, make sure you're on the **Upload** step.
+1. In the app window, make sure you're on the **Upload** step.
 2. Click **Choose HTML file** and pick the file from your Downloads folder.
 3. Click **Upload**. Rides that parsed cleanly become your ride history.
    Anything the app couldn't read shows up under **Data Cleanup** — the app
@@ -126,8 +126,8 @@ file. The **Upload** page has an **Open my data folder** button that takes
 you straight there.
 
 - **Start over** clears the wizard's steps but keeps your data.
-- **Quit** (bottom of any page) stops the app; on Windows, closing the black
-  window also quits it.
+- **Quit** (bottom of any page) stops the app; closing the app window also
+  quits it.
 
 ### Troubleshooting
 

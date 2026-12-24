@@ -1,0 +1,5 @@
+# Runtime dependencies for the packaged simple app only (native window via
+# the system webview). Kept out of requirements.txt so the containerized app
+# and the test environment stay lean; pywebview pulls platform webviews
+# (pyobjc on macOS, WebView2/pythonnet on Windows) automatically.
+pywebview==6.2.1

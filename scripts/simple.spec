@@ -4,9 +4,9 @@
 #
 # - onedir (folder, then zipped by the build scripts) for faster startup and
 #   fewer antivirus false positives.
-# - macOS additionally produces a double-clickable .app (windowed: no console
-#   window; the app quits via the in-app Quit button). Windows keeps the
-#   console window so "close the window to quit" works there.
+# - macOS additionally produces a double-clickable .app. Both platforms run
+#   windowed: the app opens its own native window (pywebview) and closing
+#   that window quits the app.
 # - The shrunk PMTiles archive (v1.1) is included when present at
 #   app/data/simple/chicago_simple.pmtiles; set DIVVY_WITH_MAP=0 to exclude
 #   it from an otherwise map-capable build.
@@ -15,6 +15,8 @@
 
 import os
 import sys
+
+from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
 
@@ -29,6 +31,10 @@ datas = [
         "app/data",
     ),
 ]
+
+# pywebview injects JS bridge assets at runtime; the contrib hook only
+# collects webview/lib (Windows DLLs), so gather the js/ payload here.
+datas += collect_data_files("webview", subdir="js")
 
 with_map = os.environ.get("DIVVY_WITH_MAP", "1") != "0"
 tiles = os.path.join(REPO_ROOT, "app", "data", "simple", "chicago_simple.pmtiles")
@@ -54,6 +60,7 @@ hiddenimports = [
     "app.wizard",
     "parser",
     "parser.ride_parser",
+    "webview",
 ]
 
 a = Analysis(
@@ -82,9 +89,15 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    # Windowed on macOS (double-clickable .app, in-app Quit button); the
-    # console window is the quit mechanism on Windows.
-    console=sys.platform != "darwin",
+    # Windowed on every platform: the native window (pywebview) is the UI and
+    # closing it quits the app, so no console window is needed anywhere.
+    console=False,
+    # Windows wants an .ico; macOS takes the bundle icon from BUNDLE below.
+    icon=(
+        os.path.join(REPO_ROOT, "assets", "divvy-icon.ico")
+        if sys.platform == "win32"
+        else None
+    ),
 )
 
 coll = COLLECT(

@@ -2,8 +2,11 @@
 
 Runs the same Flask wizard as the containerized app but with the public
 Photon geocoder, a user-writable data folder, and no Java/Photon backend.
-Designed to run frozen under PyInstaller (double-clickable bundle) or
-directly from the repository for development.
+The app opens in its own native window (system webview via pywebview:
+WKWebView on macOS, WebView2 on Windows); ``DIVVY_HEADLESS=1`` falls back
+to serving loopback-only HTTP and opening the default browser, which is
+what the CI smoke test uses. Designed to run frozen under PyInstaller
+(double-clickable bundle) or directly from the repository for development.
 """
 
 from __future__ import annotations
@@ -15,13 +18,15 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
 
 APP_MARKER = "divvy-history"
 DEFAULT_PORT = 8765
+WINDOW_TITLE = "Divvy History"
+WINDOW_SIZE = (1180, 820)
+WINDOW_MIN_SIZE = (900, 600)
 
 # Running from source: make the repository root importable (frozen bundles
 # already carry their resource root on sys.path, and this is a no-op then).
@@ -101,9 +106,28 @@ def _pick_port(preferred: int) -> int:
     raise RuntimeError("No free port found on 127.0.0.1.")
 
 
+def _headless() -> bool:
+    """True when the native window is disabled (CI smoke test / debugging)."""
+    return os.environ.get("DIVVY_HEADLESS") == "1"
+
+
 def _browser_enabled() -> bool:
     """False when the smoke test / CI disables browser launching."""
     return os.environ.get("DIVVY_NO_BROWSER") != "1"
+
+
+def _wait_for_server(url: str, timeout: float = 30.0) -> bool:
+    """Poll ``/version`` until the local server answers."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/version", timeout=0.5) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            if data.get("app") == APP_MARKER:
+                return True
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            time.sleep(0.25)
+    return False
 
 
 def _open_browser_when_ready(url: str, timeout: float = 15.0) -> None:
@@ -134,8 +158,19 @@ def _seed(server, tiles: Path | None) -> None:
         conn.close()
 
 
+def _run_server(server, port: int) -> None:
+    """Run the Flask app (blocking; meant for a worker thread)."""
+    server.app.run(
+        host="127.0.0.1",
+        port=port,
+        debug=False,
+        threaded=True,
+        use_reloader=False,
+    )
+
+
 def _announce(url: str, server) -> None:
-    """Banner in dev console runs; frozen windowed bundles have no console."""
+    """Banner in console runs; frozen windowed bundles have no console."""
     if sys.stdout is None:
         return
     print("=" * 62)
@@ -146,7 +181,39 @@ def _announce(url: str, server) -> None:
     print("=" * 62)
 
 
+def _run_browser_mode(server, port: int, url: str) -> None:
+    """Serve on the main thread and open the browser (headless/CI mode)."""
+    threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+    _announce(url, server)
+    try:
+        _run_server(server, port)
+    except KeyboardInterrupt:
+        pass
+
+
+def _run_windowed(url: str) -> None:
+    """Open the native window; returns when the window is closed."""
+    import webview
+
+    webview.create_window(
+        WINDOW_TITLE,
+        url,
+        width=WINDOW_SIZE[0],
+        height=WINDOW_SIZE[1],
+        min_size=WINDOW_MIN_SIZE,
+    )
+    webview.start()
+
+
+def _null_streams() -> None:
+    """Windowed frozen bundles have no stdout/stderr; give them devnull."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w"))
+
+
 def main() -> None:
+    _null_streams()
     tiles = _configure()
 
     import app.server as server  # env must be set before this import
@@ -157,27 +224,49 @@ def main() -> None:
 
     preferred = int(os.environ.get("DIVVY_PORT", str(DEFAULT_PORT)))
     if _probe_existing(preferred):
-        url = f"http://127.0.0.1:{preferred}"
+        # Another instance owns the port; its window (or browser tab) is
+        # already up, so there is nothing else to do.
         if sys.stdout is not None:
-            print(f"Divvy History is already running at {url} — opening your browser.")
-        if _browser_enabled():
-            webbrowser.open(url)
+            print(f"Divvy History is already running at http://127.0.0.1:{preferred}.")
+        if _headless() and _browser_enabled():
+            webbrowser.open(f"http://127.0.0.1:{preferred}")
         return
 
     port = _pick_port(preferred)
     url = f"http://127.0.0.1:{port}"
-    threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
-    _announce(url, server)
+
+    if _headless():
+        _run_browser_mode(server, port, url)
+        return
+
+    # Windowed mode: serve on a daemon thread, wait until it answers, then
+    # open the native window on the main thread (required by the GUI libs).
+    threading.Thread(target=_run_server, args=(server, port), daemon=True).start()
+    if not _wait_for_server(url):
+        if sys.stderr is not None:
+            print("Divvy History failed to start its local server.", file=sys.stderr)
+        raise SystemExit(1)
+
     try:
-        server.app.run(
-            host="127.0.0.1",
-            port=port,
-            debug=False,
-            threaded=True,
-            use_reloader=False,
-        )
-    except KeyboardInterrupt:
-        pass
+        _run_windowed(url)
+    except Exception as exc:  # noqa: BLE001 - degrade to browser mode
+        if sys.stderr is not None:
+            print(
+                f"Native window unavailable ({exc}); falling back to your browser.",
+                file=sys.stderr,
+            )
+        threading.Thread(
+            target=_open_browser_when_ready, args=(url,), daemon=True
+        ).start()
+        # The server thread is already running; just keep the process alive.
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+        return
+
+    # Window closed: stop hard (the Flask server runs on a daemon thread).
+    os._exit(0)
 
 
 if __name__ == "__main__":

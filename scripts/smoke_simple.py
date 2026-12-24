@@ -134,6 +134,8 @@ def main() -> int:
     env["DIVVY_DB_PATH"] = str(db_path)
     env["DIVVY_PORT"] = str(args.port)
     env["DIVVY_SIMPLE_MODE"] = "1"
+    # CI/headless: serve loopback HTTP only; no native window, no browser.
+    env["DIVVY_HEADLESS"] = "1"
     if args.no_browser:
         env["DIVVY_NO_BROWSER"] = "1"
 

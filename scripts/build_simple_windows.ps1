@@ -4,7 +4,7 @@
 #   scripts/build_simple_windows.ps1 [-SkipTests] [-Version 1.2.3]
 #
 # Steps: install deps -> pytest (unless -SkipTests) -> stamp version ->
-# PyInstaller onedir .exe (console window) -> artifact smoke test ->
+# PyInstaller onedir .exe (windowed; native app window) -> artifact smoke test ->
 # dist-zips\DivvyHistory-<version>-Windows.zip (app + README + extension).
 
 param(
@@ -23,7 +23,7 @@ if (-not $Version) {
   $Version = "0.0.0-dev+$sha"
 }
 
-& $Python -m pip install -r requirements.txt -r build-requirements.txt
+& $Python -m pip install -r requirements.txt -r build-requirements.txt -r simple-requirements.txt
 
 if (-not $SkipTests) {
   & $Python -m pytest tests
