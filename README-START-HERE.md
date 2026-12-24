@@ -57,7 +57,8 @@ service, explained in step 5). Your ride data never leaves your machine.
 
 ## 3. Install the browser extension and capture your rides
 
-You need to be logged in to divvy.com with your Divvy account.
+You need a Divvy account and to be signed in to it. Your ride history lives in
+the Divvy account portal (the link in the Capture steps below opens it).
 
 **Chrome (recommended)**
 
@@ -75,11 +76,13 @@ restart — Chrome is easier for everyday use)
 
 **Capture**
 
-1. Go to divvy.com and open your ride history page.
+1. Open your Divvy ride history page:
+   <https://account.divvybikes.com/ride-history> (sign in if prompted). The
+   extension's **Open Divvy ride history** button opens it for you.
 2. Click the **Rip All Rides** button the extension added. It expands
    everything and downloads one HTML file.
 3. The file lands in your **Downloads** folder, named after the page, like
-   `Divvy-ride-history-2024-01-01T00.00.00.html`. You'll upload that file
+   `Ride history _ Divvy-1735000000000.html`. You'll upload that file
    next.
 
 ## 4. Upload your ride history

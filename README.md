@@ -10,12 +10,26 @@ Parse, normalize, and review my Divvy ride history locally.
 
 ## Extension workflow
 
-Load the unpacked extension from `web-extension/`:
+The `web-extension/` extension expands Divvy ride cards and downloads the full
+ride-history HTML for the parser. Full instructions live in
+[`web-extension/README.md`](web-extension/README.md).
 
-- Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick a file in `web-extension/`.
-- Chrome: `chrome://extensions` → Developer mode → Load unpacked → `web-extension/`. Chrome 121+ and Firefox 121+ are required; the MV3 manifest declares both `background.service_worker` (Chrome) and `background.scripts` (Firefox).
+Install in developer mode (Chrome 121+ / Firefox 121+ required — the MV3 manifest
+declares both `background.service_worker` for Chrome and `background.scripts` for
+Firefox):
 
-Use **Rip All Rides** to run Load All Rides → Ride Details → Rip Page automatically. Manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain available. Downloads are named `<sanitized page title>-<timestamp>.html`.
+- **Chrome:** `chrome://extensions` → enable **Developer mode** → **Load unpacked**
+  → select the `web-extension/` folder (the folder, not a file inside it).
+- **Firefox:** `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…**
+  → pick any file in `web-extension/` (e.g. `manifest.json`). Temporary add-ons are
+  removed when the browser restarts, so re-add after each restart.
+
+To rip your data: sign in and open your ride history at
+<https://account.divvybikes.com/ride-history>, click the extension's toolbar icon,
+and press **Rip All Rides** (Load All Rides → Ride Details → Rip Page, automatically).
+The manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain
+available, and the popup has an **Open Divvy ride history** button. Downloads are
+named `<sanitized page title>-<timestamp>.html` and land in your Downloads folder.
 
 ## App usage
 

@@ -1,6 +1,19 @@
 // popup.js – popup logic
 const api = (typeof browser !== 'undefined') ? browser : chrome;
 
+// Divvy ride-history page (account portal). Opening it here spares users from
+// hunting for the URL; the rip buttons below then act on this tab once active.
+const RIDE_HISTORY_URL = 'https://account.divvybikes.com/ride-history';
+
+document.getElementById('openDivvyBtn').addEventListener('click', () => {
+  try {
+    const result = api.tabs.create({ url: RIDE_HISTORY_URL });
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch (e) {
+    // Tab creation can fail only in exotic contexts; ignore so the popup stays usable.
+  }
+});
+
 function updateProgress(count) {
   const bar = document.getElementById('progressBarFill');
   const text = document.getElementById('progressText');
