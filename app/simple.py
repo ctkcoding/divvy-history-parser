@@ -205,6 +205,30 @@ def _run_windowed(url: str) -> None:
     webview.start()
 
 
+def _handle_existing_instance(preferred: int) -> None:
+    """Deal with an app that already answers on the preferred port.
+
+    Headless runs point the browser at the running instance. Windowed runs
+    open a window on it instead of exiting silently: the user double-clicked
+    the app and expects to see something, and this also recovers the case
+    where an earlier browser-mode instance is still running without a UI
+    (its stdout banner is invisible in a frozen windowed bundle). No server
+    is started here, so returning after the window closes exits cleanly.
+    """
+    url = f"http://127.0.0.1:{preferred}"
+    if _headless():
+        if sys.stdout is not None:
+            print(f"Divvy History is already running at {url}.")
+        if _browser_enabled():
+            webbrowser.open(url)
+        return
+    try:
+        _run_windowed(url)
+    except Exception:  # noqa: BLE001 - degrade to browser mode
+        if _browser_enabled():
+            webbrowser.open(url)
+
+
 def _null_streams() -> None:
     """Windowed frozen bundles have no stdout/stderr; give them devnull."""
     for name in ("stdout", "stderr"):
@@ -224,12 +248,9 @@ def main() -> None:
 
     preferred = int(os.environ.get("DIVVY_PORT", str(DEFAULT_PORT)))
     if _probe_existing(preferred):
-        # Another instance owns the port; its window (or browser tab) is
-        # already up, so there is nothing else to do.
-        if sys.stdout is not None:
-            print(f"Divvy History is already running at http://127.0.0.1:{preferred}.")
-        if _headless() and _browser_enabled():
-            webbrowser.open(f"http://127.0.0.1:{preferred}")
+        # Another instance owns the port; show it rather than exiting
+        # silently (a frozen windowed app has no console to print to).
+        _handle_existing_instance(preferred)
         return
 
     port = _pick_port(preferred)
