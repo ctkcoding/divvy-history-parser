@@ -1,0 +1,115 @@
+# PyInstaller spec for the simple Divvy History app (macOS + Windows).
+#
+# Run from the repo root:  pyinstaller --clean --noconfirm scripts/simple.spec
+#
+# - onedir (folder, then zipped by the build scripts) for faster startup and
+#   fewer antivirus false positives.
+# - macOS additionally produces a double-clickable .app (windowed: no console
+#   window; the app quits via the in-app Quit button). Windows keeps the
+#   console window so "close the window to quit" works there.
+# - The shrunk PMTiles archive (v1.1) is included when present at
+#   app/data/simple/chicago_simple.pmtiles; set DIVVY_WITH_MAP=0 to exclude
+#   it from an otherwise map-capable build.
+# - The version is stamped into app/version.py by the build scripts before
+#   this runs.
+
+import os
+import sys
+
+block_cipher = None
+
+# SPECPATH is the directory of this spec file (scripts/); the repo root is its parent.
+REPO_ROOT = os.path.dirname(os.path.abspath(SPECPATH))
+
+datas = [
+    (os.path.join(REPO_ROOT, "app", "templates"), "app/templates"),
+    (os.path.join(REPO_ROOT, "app", "static"), "app/static"),
+    (
+        os.path.join(REPO_ROOT, "app", "data", "divvy_stations.csv"),
+        "app/data",
+    ),
+]
+
+with_map = os.environ.get("DIVVY_WITH_MAP", "1") != "0"
+tiles = os.path.join(REPO_ROOT, "app", "data", "simple", "chicago_simple.pmtiles")
+if with_map and os.path.isfile(tiles):
+    datas.append((tiles, "app/data/simple"))
+
+hiddenimports = [
+    "app",
+    "app.aliases",
+    "app.cost",
+    "app.db",
+    "app.export",
+    "app.geocoder",
+    "app.geo",
+    "app.ingest",
+    "app.pricing",
+    "app.periods",
+    "app.photon",
+    "app.routes",
+    "app.server",
+    "app.simple",
+    "app.version",
+    "app.wizard",
+    "parser",
+    "parser.ride_parser",
+]
+
+a = Analysis(
+    [os.path.join(REPO_ROOT, "app", "simple.py")],
+    pathex=[REPO_ROOT],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["pytest"],
+    noarchive=False,
+    cipher=block_cipher,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="DivvyHistory",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    # Windowed on macOS (double-clickable .app, in-app Quit button); the
+    # console window is the quit mechanism on Windows.
+    console=sys.platform != "darwin",
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="DivvyHistory",
+)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="DivvyHistory.app",
+        # Explicit icon: some PyInstaller installs ship without the default
+        # bundled icons, and a windowed BUNDLE requires one. Regenerate with
+        # scripts/make_app_icon.py if missing.
+        icon=os.path.join(REPO_ROOT, "assets", "divvy-icon.icns"),
+        bundle_identifier="org.divvyhistory.simple",
+        info_plist={
+            "CFBundleName": "DivvyHistory",
+            "CFBundleDisplayName": "Divvy History",
+            "NSHighResolutionCapable": True,
+        },
+    )

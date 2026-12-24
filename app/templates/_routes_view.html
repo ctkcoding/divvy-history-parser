@@ -4,7 +4,13 @@
 <section class="card">
   <h2>Routes</h2>
   <p class="hint">Routes are unordered location pairs; all-time frequency combines both directions.</p>
-  <p class="hint">Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.</p>
+  <p class="hint">
+    {% if simple_mode %}
+    Endpoint filters work for station groups or single stations. “Both endpoints” shows routes where the location is at either start or end.
+    {% else %}
+    Endpoint filters work for aliases or unmapped stations. “Both endpoints” shows routes where the location is at either start or end.
+    {% endif %}
+  </p>
   <p class="hint">Locations are ranked by trip count in the dropdown; first/last seen come from ride start times in Chicago local time.</p>
   <p class="hint">Frequency trend compares normalized rides/year before vs after {{ pivot_label }}. More before uses red shades, more after uses green shades, and about even uses grey/black. Higher-ranked frequency gets darker, more intense red or green.</p>
   <p class="hint">Date filter trims each route to strictly before {{ pivot_label }} or on/after {{ pivot_label }}. The Rides column and Seen dates show only the selected period; trend counts remain the full before/after comparison.</p>
@@ -50,7 +56,7 @@
       </td>
       <td>
         {% if route.struck %}
-        <span class="badge">Struck</span>
+        <span class="badge">{% if simple_mode %}Ignored{% else %}Struck{% endif %}</span>
         {% else %}
         <span class="badge ok">Active</span>
         {% endif %}
@@ -60,6 +66,6 @@
   </table>
   {{ pagination.pagination('explore_page', routes_page_info, view='routes', endpoint_key=selected_endpoint_key, endpoint=selected_endpoint, trend=selected_trend, period=selected_period) }}
   {% else %}
-  <p class="hint">No routes match the current filters. Import rides and map stations to aliases if needed.</p>
+  <p class="hint">{% if simple_mode %}No routes match the current filters. Upload rides and create station groups if needed.{% else %}No routes match the current filters. Import rides and map stations to aliases if needed.{% endif %}</p>
   {% endif %}
 </section>

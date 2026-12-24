@@ -10,7 +10,14 @@
 <body>
   <header>
     <h1>Divvy History</h1>
-    <p class="sub">Local ride-history archive: import rides, map stations to aliases, and review routes.</p>
+    <p class="sub">
+      {% if simple_mode %}
+      Your local ride-history viewer: upload captures, explore rides and
+      routes, group stations, and estimate your yearly riding cost.
+      {% else %}
+      Local ride-history archive: import rides, map stations to aliases, and review routes.
+      {% endif %}
+    </p>
     <nav class="stepper" aria-label="Wizard steps">
       {% if wizard.back_url %}
       <a class="wizard-back wizard-back-top" href="{{ wizard.back_url }}">&larr; Back</a>
@@ -67,7 +74,16 @@
     {% endif %}
   </main>
 
-  <footer class="hint">Data stays local in app/data/divvy.db.</footer>
+  <footer class="hint">
+    {% if simple_mode %}
+    Your data is one file (divvy.db) inside your DivvyHistory folder at home.
+    <form class="inline" action="{{ url_for('quit_app') }}" method="post">
+      <button type="submit">Quit</button>
+    </form>
+    {% else %}
+    Data stays local in app/data/divvy.db.
+    {% endif %}
+  </footer>
 
   {% block scripts %}{% endblock %}
 </body>

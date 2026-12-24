@@ -52,9 +52,9 @@
 </section>
 
 <section class="card">
-  <h2>Non-normalized cards</h2>
-  <p><span class="badge warn">{{ issues_page_info.total }} quarantined cards</span></p>
-  <p class="hint">Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge. Repair or discard pending cards on the Upload step's Data Cleanup section.</p>
+  <h2>{% if simple_mode %}Cards that need fixing{% else %}Non-normalized cards{% endif %}</h2>
+  <p><span class="badge warn">{{ issues_page_info.total }} {% if simple_mode %}cards need fixing{% else %}quarantined cards{% endif %}</span></p>
+  <p class="hint">{% if simple_mode %}Cards the app could not read cleanly are listed here. Fix or discard them in the Data Cleanup section on the Upload step.{% else %}Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge. Repair or discard pending cards on the Upload step's Data Cleanup section.{% endif %}</p>
 
   {% if issues %}
   <table>
@@ -85,8 +85,8 @@
     </tr>
     {% endfor %}
   </table>
-  {{ pagination.pagination('explore_page', issues_page_info, view='rides', import_id=selected_import_id, label='quarantined cards', page_param='issue_page') }}
+  {{ pagination.pagination('explore_page', issues_page_info, view='rides', import_id=selected_import_id, label=('cards that need fixing' if simple_mode else 'quarantined cards'), page_param='issue_page') }}
   {% else %}
-  <p class="hint">No pending or discarded quarantine records match the current filter.</p>
+  <p class="hint">{% if simple_mode %}No cards needing fixes match the current filter.{% else %}No pending or discarded quarantine records match the current filter.{% endif %}</p>
   {% endif %}
 </section>

@@ -1,9 +1,16 @@
 {# Explore-step map card. Filter controls live in the unified filter row
    (explore.html); the canvas data-attribute contract for map.js is unchanged. #}
 <h2>Map</h2>
-<p class="hint">Offline Chicago map using local Protomaps PMTiles and a self-hosted Photon geocoder. No external map or geocoder requests are made.</p>
+<p class="hint">
+  {% if simple_mode %}
+  Chicago map built into the app. Station locations resolve offline from the bundled Divvy station list; stray names use a free online lookup service (photon.komoot.io).
+  {% else %}
+  Offline Chicago map using local Protomaps PMTiles and a self-hosted Photon geocoder. No external map or geocoder requests are made.
+  {% endif %}
+</p>
 <p class="attribution">Protomaps © OpenStreetMap contributors</p>
 
+{% if not simple_mode %}
 <form class="row" action="{{ url_for('map_toggle') }}" method="post">
   <label>
     <input type="checkbox" name="map_enabled" value="1" {% if map_enabled %}checked{% endif %}>
@@ -22,9 +29,16 @@
   {% endif %}
   {% if backend_status.error %}<span class="badge warn">{{ backend_status.error }}</span>{% endif %}
 </p>
+{% endif %}
 
 {% if map_enabled %}
-<p class="hint">Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.</p>
+<p class="hint">
+  {% if simple_mode %}
+  Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Station-group routes aggregate by custom groups and draw average-to-average lines. Filtered routes show direction-specific counts alongside combined frequency. Ignored routes are greyed and dashed; ride-level markers always show actual start/end addresses.
+  {% else %}
+  Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.
+  {% endif %}
+</p>
 
 <div class="map-toolbar row">
   <button type="button" id="map-fullscreen" aria-pressed="false">Full screen</button>
@@ -40,12 +54,18 @@
 <p class="hint">Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.</p>
 {% endif %}
 
-<h3>Unlocated locations</h3>
+<h3>{% if simple_mode %}Locations that need fixing{% else %}Unlocated locations{% endif %}</h3>
 {% if unlocated %}
-<p class="hint">These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.</p>
+<p class="hint">
+  {% if simple_mode %}
+  These station names still need a location. Use “Look up location” (needs internet) or enter coordinates by hand; either saves the location for every view.
+  {% else %}
+  These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.
+  {% endif %}
+</p>
 <div id="unlocated-status" class="hint"></div>
 <table id="unlocated-table">
-  <tr><th>Raw location</th><th>Rides</th><th>Error</th><th>Photon lookup</th><th>Manual override</th></tr>
+  <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Error</th><th>{% if simple_mode %}Location lookup{% else %}Photon lookup{% endif %}</th><th>Manual override</th></tr>
   {% for item in unlocated %}
   <tr>
     <td>{{ item.station_raw }}</td>
@@ -53,7 +73,7 @@
     <td>{{ item.geocode_error }}</td>
     <td>
       <form class="inline photon-lookup-form" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
-        <button type="submit">Look up with Photon</button>
+        <button type="submit">{% if simple_mode %}Look up location{% else %}Look up with Photon{% endif %}</button>
       </form>
     </td>
     <td>

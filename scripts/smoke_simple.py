@@ -1,0 +1,208 @@
+"""Artifact smoke test for the simple Divvy History app.
+
+Launches a built binary (macOS: ``.app/Contents/MacOS/DivvyHistory``,
+Windows: ``.exe``) — or ``app/simple.py`` directly with ``--exe`` omitted —
+and verifies the packaged artifact end to end: version endpoint, wizard
+pages, a committed fixture upload, the KML/GeoJSON exports, and that
+Patterns/Review are absent in simple mode. Cross-platform, stdlib only.
+
+Used by the per-OS build scripts and the GitHub Actions pipeline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PORT = 8971
+DEFAULT_TIMEOUT = 60.0
+
+
+def _get(url: str, timeout: float = 10.0) -> tuple[int, bytes]:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        return response.status, response.read()
+
+
+def _wait_for_version(base: str, expected_version: str | None, timeout: float) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            _, payload = _get(f"{base}/version", timeout=2)
+            data = json.loads(payload.decode("utf-8"))
+            if data.get("app") == "divvy-history" and data.get("mode") == "simple":
+                if expected_version is None or data.get("version") == expected_version:
+                    return data
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+            pass
+        time.sleep(0.5)
+    raise RuntimeError(f"Version endpoint never matched {expected_version!r} at {base}")
+
+
+def _post(url: str, body: bytes, content_type: str, timeout: float = 10.0) -> tuple[int, bytes]:
+    request = urllib.request.Request(
+        url, data=body, headers={"Content-Type": content_type}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.status, response.read()
+
+
+def _post_multipart(url: str, field: str, filename: str, data: bytes) -> tuple[int, bytes]:
+    boundary = f"----divvy-smoke-{uuid.uuid4().hex}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+        "Content-Type: text/html\r\n\r\n"
+    ).encode("utf-8") + data + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    return _post(url, body, f"multipart/form-data; boundary={boundary}")
+
+
+def _expect_status(url: str, expected: int) -> None:
+    try:
+        status, _ = _get(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code == expected:
+            return
+        raise RuntimeError(f"{url} returned {exc.code}, expected {expected}") from exc
+    if status != expected:
+        raise RuntimeError(f"{url} returned {status}, expected {expected}")
+
+
+def _wait_for_exit(base: str, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            _get(base, timeout=1)
+        except (urllib.error.URLError, OSError, TimeoutError):
+            return
+        time.sleep(0.5)
+    raise RuntimeError("App did not stop after /quit")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Smoke test a built simple app.")
+    parser.add_argument(
+        "--exe",
+        help="Built binary to launch (omit to run app/simple.py with this Python)",
+    )
+    parser.add_argument("--version", default=None, help="Expected version from /version")
+    parser.add_argument(
+        "--fixture", default=str(REPO_ROOT / "tests" / "fixtures" / "complete.html")
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument(
+        "--data-dir", default=str(REPO_ROOT / "build" / "tmp" / "ci-smoke")
+    )
+    parser.add_argument(
+        "--no-browser", action="store_true", help="Do not auto-open a browser"
+    )
+    args = parser.parse_args()
+
+    base = f"http://127.0.0.1:{args.port}"
+    data_dir = Path(args.data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_path = data_dir / "divvy.db"
+    if db_path.exists():
+        db_path.unlink()
+
+    # Fail fast when a Divvy History app already holds the port.
+    try:
+        _, payload = _get(f"{base}/version", timeout=1)
+        if json.loads(payload.decode("utf-8")).get("app") == "divvy-history":
+            raise RuntimeError(f"Port {args.port} is already used by a Divvy History app.")
+    except urllib.error.URLError:
+        pass
+    except ValueError:
+        pass
+
+    command = (
+        [args.exe]
+        if args.exe
+        else [sys.executable, str(REPO_ROOT / "app" / "simple.py")]
+    )
+    env = os.environ.copy()
+    env["DIVVY_DATA_DIR"] = str(data_dir)
+    env["DIVVY_DB_PATH"] = str(db_path)
+    env["DIVVY_PORT"] = str(args.port)
+    env["DIVVY_SIMPLE_MODE"] = "1"
+    if args.no_browser:
+        env["DIVVY_NO_BROWSER"] = "1"
+
+    process = subprocess.Popen(
+        command,
+        cwd=str(REPO_ROOT),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        _wait_for_version(base, args.version, DEFAULT_TIMEOUT)
+        print(f"[smoke] app up at {base}")
+
+        status, body = _get(base)
+        assert status == 200, f"GET / returned {status}"
+        assert b"Divvy History" in body, "Upload page missing app title"
+        print("[smoke] wizard pages respond")
+
+        fixture_path = Path(args.fixture)
+        status, body = _post_multipart(
+            f"{base}/upload", "file", fixture_path.name, fixture_path.read_bytes()
+        )
+        assert status == 200 and b"Imported" in body, "Fixture upload did not import"
+        print("[smoke] fixture upload imported")
+
+        # Fixture stations are synthetic names absent from the Divvy
+        # snapshot; seed coordinates so the exports have something to place.
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO station_locations "
+                "(station_raw, latitude, longitude, source) "
+                "VALUES ('Example Ave & Sample St', 41.9, -87.6, 'manual')"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO station_locations "
+                "(station_raw, latitude, longitude, source) "
+                "VALUES ('Test Rd & Demo Blvd', 41.8, -87.7, 'manual')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        status, kml = _get(f"{base}/export.kml")
+        assert status == 200 and b"<kml" in kml and b"Placemark" in kml, "KML export missing placemarks"
+        status, geojson = _get(f"{base}/export.geojson")
+        assert status == 200, "GeoJSON export failed"
+        features = json.loads(geojson.decode("utf-8"))["features"]
+        assert features, "GeoJSON export has no features"
+        print("[smoke] KML/GeoJSON exports look good")
+
+        _expect_status(f"{base}/patterns", 404)
+        _expect_status(f"{base}/review", 404)
+        print("[smoke] Patterns/Review absent in simple mode")
+
+        _post(f"{base}/quit", b"", "text/plain")
+        _wait_for_exit(base)
+        print("[smoke] quit endpoint stopped the app")
+        print("SMOKE PASS")
+        return 0
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

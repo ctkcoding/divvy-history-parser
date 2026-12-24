@@ -6,8 +6,8 @@
   <div class="intro-card" role="document">
     <h2 id="intro-title">Welcome to Divvy History</h2>
     <ol class="intro-steps">
-      <li><strong>Upload</strong> — Choose the HTML file the Page-HTML-Ripper extension downloaded. Cards that don't parse cleanly are held in the Data Cleanup section below, where you can repair them into your ride history or discard them.</li>
-      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations on the map, or as grouped station aliases like “home” and “beach.”</li>
+      <li><strong>Upload</strong> — Choose the HTML file the Page-HTML-Ripper extension downloaded. {% if simple_mode %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can fix them into your ride history or discard them.{% else %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can repair them into your ride history or discard them.{% endif %}</li>
+      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations, {% if simple_mode %}or as station groups like “home” and “beach.”{% else %}or as grouped station aliases like “home” and “beach.”{% endif %}</li>
       <li><strong>Cost</strong> — See projected annual riding cost with adjustable assumptions.</li>
     </ol>
     <form method="post" action="{{ url_for('wizard_intro_dismiss') }}">
@@ -15,6 +15,17 @@
     </form>
   </div>
 </dialog>
+{% endif %}
+
+{% if simple_mode and not has_imports %}
+<section class="card">
+  <h2>Start here</h2>
+  <ol class="intro-steps">
+    <li><strong>Capture your rides</strong> — Install the included browser extension (in the <code>browser-extension</code> folder of this download; the README has the exact steps), open divvy.com, sign in, and click <strong>Rip All Rides</strong>. The file downloads to your Downloads folder as an HTML file named after the page.</li>
+    <li><strong>Upload it</strong> — Choose that HTML file in the upload form below.</li>
+    <li><strong>Explore and export</strong> — Follow the wizard to browse rides, group stations, ignore routes you no longer need, and download your map for Google Earth.</li>
+  </ol>
+</section>
 {% endif %}
 
 <section class="card">
@@ -25,15 +36,24 @@
     <button type="submit">Upload</button>
   </form>
   <p class="hint">Uploads are capped at 20 MB and validated for HTML containing Divvy ride cards.</p>
+  {% if simple_mode %}
+  <p class="hint">
+    Your data lives in one folder (one database file).
+    <form class="inline" action="{{ url_for('open_data_folder') }}" method="post">
+      <button type="submit">Open my data folder</button>
+    </form>
+  </p>
+  {% endif %}
 </section>
 
 <section class="card">
-  <h2>Recent imports</h2>
+  <h2>{% if simple_mode %}Your uploads{% else %}Recent imports{% endif %}</h2>
   {% if imports %}
   <table>
     <tr>
       <th>Filename</th><th>Imported at</th><th>Complete</th><th>Error</th>
-      <th>Collapsed</th><th>Duplicates</th><th>Markup signature</th>
+      <th>Collapsed</th><th>Duplicates</th>
+      {% if not simple_mode %}<th>Markup signature</th>{% endif %}
     </tr>
     {% for import in imports %}
     <tr>
@@ -43,7 +63,7 @@
       <td><span class="badge {% if import.error_count %}bad{% endif %}">{{ import.error_count }}</span></td>
       <td><span class="badge {% if import.collapsed_count %}warn{% endif %}">{{ import.collapsed_count }}</span></td>
       <td><span class="badge {% if import.duplicate_count %}warn{% endif %}">{{ import.duplicate_count }}</span></td>
-      <td>{{ import.markup_signature or '' }}</td>
+      {% if not simple_mode %}<td>{{ import.markup_signature or '' }}</td>{% endif %}
     </tr>
     {% endfor %}
   </table>
@@ -53,7 +73,8 @@
 
   <p class="hint">
     <span class="badge {% if pending_issues %}warn{% endif %}">{{ pending_issues|length }} pending</span>
-    quarantined issues. <a href="#data-cleanup">Review issues</a>
+    {% if simple_mode %}ride cards that need fixing. <a href="#data-cleanup">Review them</a>
+    {% else %}quarantined issues. <a href="#data-cleanup">Review issues</a>{% endif %}
   </p>
 </section>
 
@@ -66,7 +87,13 @@
   <div class="report">
     <h3>{{ issue.filename }} — {{ issue.error_reason }}</h3>
     <p>
-      <span class="badge warn">Status: {{ issue.status }}</span>
+      <span class="badge warn">
+        {% if simple_mode %}
+          {% if issue.status == 'pending' %}Waiting to be fixed{% else %}{{ issue.status }}{% endif %}
+        {% else %}
+          Status: {{ issue.status }}
+        {% endif %}
+      </span>
     </p>
 
     <table class="preview">
@@ -87,7 +114,7 @@
 
     <div class="actions">
       <form class="inline" action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
-        <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>Clean into ride</button>
+        <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>{% if simple_mode %}Fix into my ride history{% else %}Clean into ride{% endif %}</button>
       </form>
       <form class="inline" action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
         <button type="submit" class="danger">Discard</button>

@@ -31,6 +31,7 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!scripts/simple.spec
 
 # Installer logs
 pip-log.txt
@@ -219,6 +220,9 @@ photon_data/
 
 # Test scratch database
 tests/tmp/
+
+# Simple app build output
+dist-zips/
 
 /web-extension/web-ext-artifacts/*
 

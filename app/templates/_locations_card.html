@@ -1,0 +1,37 @@
+{# Simple-mode v1 locations card: the unlocated-stations lookup and manual
+   override UI without the map canvas. When bundled tiles ship (v1.1) the
+   full map card replaces this; the form endpoints and row structure are
+   identical so no JS contract changes. #}
+<h2>Stations and locations</h2>
+<p class="hint">Every ride's station gets a location. Most resolve automatically offline from the bundled Divvy station list.</p>
+
+{% if unlocated %}
+<p class="hint">These station names still need a location. Use “Look up location” (needs internet) or enter coordinates by hand; either saves the location for every view.</p>
+<div id="unlocated-status" class="hint"></div>
+<table id="unlocated-table">
+  <tr><th>Station name</th><th>Rides</th><th>Error</th><th>Location lookup</th><th>Manual override</th></tr>
+  {% for item in unlocated %}
+  <tr>
+    <td>{{ item.station_raw }}</td>
+    <td><span class="badge">{{ item.ride_count }}</span></td>
+    <td>{{ item.geocode_error }}</td>
+    <td>
+      <form class="inline photon-lookup-form" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
+        <button type="submit">Look up location</button>
+      </form>
+    </td>
+    <td>
+      <form class="row" action="{{ url_for('station_location_override', station_raw=item.station_raw) }}" method="post">
+        <label class="visually-hidden" for="lat-{{ loop.index }}">Latitude</label>
+        <input id="lat-{{ loop.index }}" name="latitude" type="number" step="any" placeholder="Latitude" required>
+        <label class="visually-hidden" for="lon-{{ loop.index }}">Longitude</label>
+        <input id="lon-{{ loop.index }}" name="longitude" type="number" step="any" placeholder="Longitude" required>
+        <button type="submit">Save override</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="hint">All station names currently have coordinates — nothing needs fixing.</p>
+{% endif %}

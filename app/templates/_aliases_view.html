@@ -1,17 +1,21 @@
 {# Explore-step Aliases sub-view. #}
 {% import "_alias_picker.html" as alias_picker %}
 <section class="card">
-  <h2>Station aliases</h2>
+  <h2>{% if simple_mode %}Station groups{% else %}Station aliases{% endif %}</h2>
+  {% if simple_mode %}
+  <p>A station group collects the Divvy stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
+  {% else %}
   <p>An alias groups the Divvy stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
+  {% endif %}
 </section>
 
 <section class="card">
-  <h2>Create alias</h2>
-  <p class="hint">Each raw station belongs to exactly one alias. An alias may contain multiple stations.</p>
+  <h2>{% if simple_mode %}Create a station group{% else %}Create alias{% endif %}</h2>
+  <p class="hint">{% if simple_mode %}Each station belongs to exactly one group. A group may contain multiple stations.{% else %}Each raw station belongs to exactly one alias. An alias may contain multiple stations.{% endif %}</p>
   <form class="row" action="{{ url_for('aliases_create') }}" method="post">
-    <label class="visually-hidden" for="alias-name">Alias name</label>
+    <label class="visually-hidden" for="alias-name">{% if simple_mode %}Group name{% else %}Alias name{% endif %}</label>
     <input id="alias-name" class="input-wide" type="text" name="name" placeholder="home, work, beach...">
-    <button type="submit">Create alias</button>
+    <button type="submit">{% if simple_mode %}Create group{% else %}Create alias{% endif %}</button>
   </form>
 </section>
 
@@ -20,7 +24,7 @@
   {% set mapped.total = mapped.total + alias.stations|length %}
 {% endfor %}
 <details class="collapsible">
-  <summary>Existing aliases ({{ aliases|length }}){% if aliases %} <span class="meta">· {{ mapped.total }} stations mapped</span>{% endif %}</summary>
+  <summary>{% if simple_mode %}Existing station groups{% else %}Existing aliases{% endif %} ({{ aliases|length }}){% if aliases %} <span class="meta">· {{ mapped.total }} stations mapped</span>{% endif %}</summary>
   {% if aliases %}
   <table>
     <tr><th>Name</th><th>Stations</th><th>Actions</th></tr>

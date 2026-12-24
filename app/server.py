@@ -5,7 +5,10 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import subprocess
 import sys
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -13,9 +16,20 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import (
+    Flask,
+    Response,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
 
-from app import db, geo, photon, wizard
+from app import db, export, geo, photon, version, wizard
 from app.aliases import (
     assign_station,
     create_alias,
@@ -53,16 +67,79 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 app.secret_key = "local-single-user-divvy-app"
 
+# Simple (packaged) mode switches the geocoder to the public Photon service,
+# moves data to the user's DivvyHistory folder, and narrows the route surface.
+SIMPLE_MODE = os.environ.get("DIVVY_SIMPLE_MODE", "0") == "1"
+
 DB_PATH = os.environ.get("DIVVY_DB_PATH", str(db.DEFAULT_DB_PATH))
 
 PMTILES_PATH = os.environ.get(
     "PMTILES_PATH", str(Path(PROJECT_ROOT) / "app" / "data" / "chicago.pmtiles")
 )
 MAP_ENABLED_KEY = "map_enabled"
-PHOTON_MANAGER = photon.PhotonManager()
-atexit.register(PHOTON_MANAGER.stop)
+
+# Active geocoder. The full app lazily builds the self-hosted PhotonManager;
+# the simple app installs a RemoteGeocoder via set_geocoder(). Tests may also
+# assign PHOTON_MANAGER directly.
+PHOTON_MANAGER: photon.PhotonManager | None = None
+
+
+def get_geocoder():
+    """Return the active geocoder, building the default Photon manager lazily."""
+    global PHOTON_MANAGER
+    if PHOTON_MANAGER is None:
+        PHOTON_MANAGER = photon.PhotonManager()
+        atexit.register(PHOTON_MANAGER.cleanup)
+    return PHOTON_MANAGER
+
+
+def set_geocoder(geocoder) -> None:
+    """Install a geocoder implementation (the simple app uses RemoteGeocoder)."""
+    global PHOTON_MANAGER
+    PHOTON_MANAGER = geocoder
+
+
+def map_tiles_available() -> bool:
+    """True when a PMTiles archive is present at the configured path."""
+    return Path(PMTILES_PATH).exists()
+
+
+def full_app_route(rule: str, **options):
+    """Register a route only in the full (containerized) app."""
+
+    def wrap(func):
+        if not SIMPLE_MODE:
+            app.route(rule, **options)(func)
+        return func
+
+    return wrap
+
+
+def simple_only_route(rule: str, **options):
+    """Register a route only in the simple (packaged) app."""
+
+    def wrap(func):
+        if SIMPLE_MODE:
+            app.route(rule, **options)(func)
+        return func
+
+    return wrap
+
+
+def _delayed_exit() -> None:
+    """Stop the simple app shortly after the Quit response is delivered."""
+    time.sleep(0.7)
+    os._exit(0)
+
+
+if SIMPLE_MODE:
+    import logging
+
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 wizard.register(app)
+app.jinja_env.globals["simple_mode"] = SIMPLE_MODE
+app.jinja_env.globals["app_version"] = version.get_version()
 
 
 def format_local_datetime(value: str | None) -> str:
@@ -153,6 +230,7 @@ def index():
             imports=imports,
             pending_issues=pending_issues,
             show_intro=not wizard.intro_seen(),
+            has_imports=bool(imports),
         )
     finally:
         conn.close()
@@ -196,10 +274,13 @@ def explore_page():
         conn.commit()
 
         enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
-        if enabled:
-            backend_status = PHOTON_MANAGER.start()
+        if SIMPLE_MODE:
+            # No local Photon backend to start or stop in the simple app.
+            backend_status = None
+        elif enabled:
+            backend_status = get_geocoder().start()
         else:
-            backend_status = PHOTON_MANAGER.stop()
+            backend_status = get_geocoder().stop()
 
         route_mode = request.args.get("route_mode", "station")
         if route_mode not in {"alias", "station"}:
@@ -340,6 +421,7 @@ def explore_page():
             aliases=aliases,
             unmapped=unmapped,
             map_enabled=enabled,
+            map_available=map_tiles_available(),
             backend_status=backend_status,
             unlocated=geo.unlocated_stations(conn),
             pivot_label=get_pivot_label(conn),
@@ -590,7 +672,7 @@ def routes_pivot():
     return redirect(url_for("explore_page", view="routes"))
 
 
-@app.route("/patterns")
+@full_app_route("/patterns")
 def patterns_page():
     conn = db_conn()
     try:
@@ -613,7 +695,7 @@ def patterns_page():
         conn.close()
 
 
-@app.route("/review")
+@full_app_route("/review")
 def review_page():
     conn = db_conn()
     try:
@@ -633,7 +715,7 @@ def review_page():
         conn.close()
 
 
-@app.route("/review/map.json")
+@full_app_route("/review/map.json")
 def review_map_data():
     conn = db_conn()
     try:
@@ -650,7 +732,7 @@ def review_map_data():
         conn.close()
 
 
-@app.route("/review/<int:route_id>/strike", methods=["POST"])
+@full_app_route("/review/<int:route_id>/strike", methods=["POST"])
 def review_strike(route_id):
     conn = db_conn()
     try:
@@ -670,7 +752,7 @@ def review_strike(route_id):
     return redirect(url_for("review_page", _anchor=anchor))
 
 
-@app.route("/review/<int:route_id>/undo", methods=["POST"])
+@full_app_route("/review/<int:route_id>/undo", methods=["POST"])
 def review_undo(route_id):
     conn = db_conn()
     try:
@@ -720,16 +802,19 @@ def map_page():
 
 @app.route("/map/toggle", methods=["POST"])
 def map_toggle():
+    if SIMPLE_MODE:
+        # The simple app has no map backend to start or stop.
+        return redirect(url_for("explore_page", _anchor="map-card"))
     conn = db_conn()
     try:
         enabled = request.form.get("map_enabled") == "1"
         db.set_setting(conn, MAP_ENABLED_KEY, "1" if enabled else "0")
         conn.commit()
         if enabled:
-            status = PHOTON_MANAGER.start()
+            status = get_geocoder().start()
             message = "Map backend enabled."
         else:
-            status = PHOTON_MANAGER.stop()
+            status = get_geocoder().stop()
             message = "Map backend disabled."
         if status.get("error"):
             message += f" {status['error']}"
@@ -741,17 +826,21 @@ def map_toggle():
 
 @app.route("/map/backend/start", methods=["POST"])
 def map_backend_start():
-    return jsonify(PHOTON_MANAGER.start())
+    if SIMPLE_MODE:
+        return jsonify(get_geocoder().status())
+    return jsonify(get_geocoder().start())
 
 
 @app.route("/map/backend/stop", methods=["POST"])
 def map_backend_stop():
-    return jsonify(PHOTON_MANAGER.stop())
+    if SIMPLE_MODE:
+        return jsonify(get_geocoder().status())
+    return jsonify(get_geocoder().stop())
 
 
 @app.route("/map/backend/status")
 def map_backend_status():
-    return jsonify(PHOTON_MANAGER.status())
+    return jsonify(get_geocoder().status())
 
 
 def _request_value(name: str, default: str | None = None) -> str | None:
@@ -762,15 +851,17 @@ def _request_value(name: str, default: str | None = None) -> str | None:
 def map_geocode():
     conn = db_conn()
     try:
-        # Start Photon lazily on the first geocode lookup, even if the map toggle
-        # is disabled; startup failures surface through the proxy/unlocated path.
-        if not PHOTON_MANAGER.status().get("running"):
-            PHOTON_MANAGER.start()
+        # Start the geocoder lazily on the first lookup, even if the map
+        # toggle is disabled; failures surface through the proxy/unlocated
+        # path. A RemoteGeocoder in simple mode reports itself running.
+        geocoder = get_geocoder()
+        if not geocoder.status().get("running"):
+            geocoder.start()
 
         station_raw = _request_value("station_raw")
         if station_raw:
             try:
-                location = geo.resolve_station(conn, station_raw, PHOTON_MANAGER)
+                location = geo.resolve_station(conn, station_raw, geocoder)
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
             conn.commit()
@@ -836,7 +927,7 @@ def map_geocode():
             return jsonify({"error": f"Unsupported geocode endpoint '{endpoint}'."}), 400
 
         try:
-            result = PHOTON_MANAGER.proxy(endpoint, params)
+            result = geocoder.proxy(endpoint, params)
         except photon.PhotonError as exc:
             return jsonify({"error": str(exc)}), 503
         return jsonify(result)
@@ -941,12 +1032,13 @@ def station_location_lookup(station_raw):
     ajax = request.form.get("ajax") == "1"
     conn = db_conn()
     try:
-        # Start Photon lazily, even if the map toggle is disabled; startup failures
-        # surface through the proxy/unlocated path just like /map/geocode.
-        if not PHOTON_MANAGER.status().get("running"):
-            PHOTON_MANAGER.start()
+        # Start the geocoder lazily, even if the map toggle is disabled;
+        # failures surface through the proxy/unlocated path like /map/geocode.
+        geocoder = get_geocoder()
+        if not geocoder.status().get("running"):
+            geocoder.start()
         try:
-            location = geo.resolve_station(conn, station_raw, PHOTON_MANAGER)
+            location = geo.resolve_station(conn, station_raw, geocoder)
         except ValueError as exc:
             if ajax:
                 return jsonify({"error": str(exc)}), 400
@@ -959,12 +1051,12 @@ def station_location_lookup(station_raw):
             ok = latitude is not None and longitude is not None
             if ok:
                 message = (
-                    f"Saved Photon lookup for '{station}': "
+                    f"Saved {'location' if SIMPLE_MODE else 'Photon lookup'} for '{station}': "
                     f"{latitude:.5f}, {longitude:.5f} ({location.get('source')})."
                 )
             else:
                 message = (
-                    f"Photon lookup failed for '{station}': "
+                    f"{'Location' if SIMPLE_MODE else 'Photon'} lookup failed for '{station}': "
                     f"{location.get('geocode_error') or 'No coordinates found'}."
                 )
             if ajax:
@@ -980,6 +1072,85 @@ def station_location_lookup(station_raw):
     finally:
         conn.close()
     return redirect(url_for("explore_page", _anchor="map-card"))
+
+
+@app.route("/version")
+def version_info():
+    """Version + mode marker; the simple app's single-instance probe uses it."""
+    return jsonify(
+        {
+            "app": "divvy-history",
+            "mode": "simple" if SIMPLE_MODE else "full",
+            "version": version.get_version(),
+        }
+    )
+
+
+@app.route("/export.kml")
+def export_kml():
+    """Download stations and routes as a KML document (Google Earth/My Maps)."""
+    conn = db_conn()
+    try:
+        rebuild_routes(conn)
+        conn.commit()
+        payload = export.build_kml(conn).encode("utf-8")
+        return Response(
+            payload,
+            mimetype="application/vnd.google-earth.kml+xml",
+            headers={"Content-Disposition": 'attachment; filename="divvy-history.kml"'},
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/export.geojson")
+def export_geojson():
+    """Download stations and routes as a GeoJSON FeatureCollection."""
+    conn = db_conn()
+    try:
+        rebuild_routes(conn)
+        conn.commit()
+        payload = json.dumps(export.build_geojson(conn)).encode("utf-8")
+        return Response(
+            payload,
+            mimetype="application/geo+json",
+            headers={"Content-Disposition": 'attachment; filename="divvy-history.geojson"'},
+        )
+    finally:
+        conn.close()
+
+
+@simple_only_route("/data/open", methods=["POST"])
+def open_data_folder():
+    """Open the user's DivvyHistory data folder (Finder / Explorer)."""
+    folder = Path(DB_PATH).parent
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(folder)])
+        elif os.name == "nt":
+            os.startfile(str(folder))  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", str(folder)])
+    except OSError as exc:
+        flash(f"Could not open the data folder ({folder}): {exc}", "error")
+        return redirect(url_for("index"))
+    flash(f"Opened your data folder: {folder}", "message")
+    return redirect(url_for("index"))
+
+
+@simple_only_route("/quit", methods=["POST"])
+def quit_app():
+    """Stop the simple app; the frozen bundle has no console window to close."""
+    threading.Thread(target=_delayed_exit, daemon=True).start()
+    return Response(
+        "<!DOCTYPE html><html><head><title>Divvy History</title></head>"
+        "<body style='font-family:sans-serif;padding:2rem'>"
+        "<h2>Divvy History has stopped.</h2>"
+        "<p>You can close this tab. Open the app again whenever you need it.</p>"
+        "</body></html>",
+        mimetype="text/html",
+    )
 
 
 @app.route("/cost", methods=["GET", "POST"])

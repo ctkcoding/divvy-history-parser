@@ -1,0 +1,4 @@
+# Build-time dependencies for the simple (packaged) app. Kept separate from
+# requirements.txt so runtime/test installs stay lean. Versions are pinned so
+# CI and local builds are reproducible.
+pyinstaller==6.11.0
