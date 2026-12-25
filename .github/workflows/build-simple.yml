@@ -122,15 +122,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-version.outputs.commit_sha }}
+          ref: ${{ needs.resolve-version.outputs.commit_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
+      - name: Resolve build version
+        id: build_version
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve-version.outputs.version }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$RESOLVED_VERSION" ]; then
+            echo "version=$RESOLVED_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            # "Re-run failed jobs" does not replay already-succeeded jobs and can
+            # drop their outputs; rebuild the version from tag state instead of
+            # stamping the build with an empty version.
+            echo "::warning::resolve-version outputs are missing on this replayed run; recovering the version from tag state"
+            bash scripts/ci_build_version.sh "${{ github.event_name }}" "${{ github.ref }}" "$INPUT_VERSION"
+          fi
       - name: Build, smoke test, and zip
         env:
           DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
-        run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ needs.resolve-version.outputs.version }}"
+        run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: DivvyHistory-macOS
@@ -143,16 +159,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-version.outputs.commit_sha }}
+          ref: ${{ needs.resolve-version.outputs.commit_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
+      - name: Resolve build version
+        id: build_version
+        shell: bash
+        env:
+          RESOLVED_VERSION: ${{ needs.resolve-version.outputs.version }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$RESOLVED_VERSION" ]; then
+            echo "version=$RESOLVED_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            # "Re-run failed jobs" does not replay already-succeeded jobs and can
+            # drop their outputs; without this the script would silently fall back
+            # to a dev stamp on what should be a release build.
+            echo "::warning::resolve-version outputs are missing on this replayed run; recovering the version from tag state"
+            bash scripts/ci_build_version.sh "${{ github.event_name }}" "${{ github.ref }}" "$INPUT_VERSION"
+          fi
       - name: Build, smoke test, and zip
         shell: pwsh
         env:
           DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
-        run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ needs.resolve-version.outputs.version }}"
+        run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: DivvyHistory-Windows
@@ -161,22 +194,47 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [resolve-version, build-macos, build-windows]
-    if: needs.resolve-version.outputs.publish == 'true'
+    # A push-to-main run whose publish output is empty may have lost outputs on a
+    # partial re-run; run the job and let the decision step recover (a genuine
+    # no-op release still exits with publish=false).
+    if: >
+      needs.resolve-version.result == 'success'
+      && needs.build-macos.result == 'success'
+      && needs.build-windows.result == 'success'
+      && (needs.resolve-version.outputs.publish == 'true'
+          || (github.event_name == 'push' && github.ref == 'refs/heads/main'
+              && needs.resolve-version.outputs.publish == ''))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-version.outputs.commit_sha }}
+          ref: ${{ needs.resolve-version.outputs.commit_sha || github.sha }}
+      - name: Resolve publish decision
+        id: decision
+        env:
+          PUBLISH: ${{ needs.resolve-version.outputs.publish }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PUBLISH" ]; then
+            echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::resolve-version outputs are missing on this replayed run; recovering the release decision from tag state"
+            bash scripts/ci_build_version.sh "${{ github.event_name }}" "${{ github.ref }}" "$INPUT_VERSION"
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: dist-zips
           merge-multiple: true
       - name: Create or update release with both zips
+        if: steps.decision.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.resolve-version.outputs.tag }}
+          TAG: ${{ steps.decision.outputs.tag }}
           NOTES: "Divvy History simple app — double-clickable build for macOS and Windows. See README-START-HERE.md inside each zip for setup steps."
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
