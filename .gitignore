@@ -221,6 +221,9 @@ photon_data/
 # Test scratch database
 tests/tmp/
 
+# Local planning notes (personal; not committed)
+plans/
+
 # Simple app build output
 dist-zips/
 
