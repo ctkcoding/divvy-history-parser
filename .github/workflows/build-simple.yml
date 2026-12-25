@@ -2,18 +2,21 @@ name: Build simple app
 
 # Builds the double-clickable simple app for macOS and Windows from the same
 # commit as the containerized app. Public repo: GitHub-hosted runners (macOS
-# included) are free, so full builds run on every PR and push to main; tags
-# publish a GitHub Release with both zips.
+# included) are free, so full builds run on every PR and push to main. The
+# canonical semver lives in the repo-root VERSION file: pushing a merge to
+# main bumps the patch over the latest tag (or ships a manually raised x.y
+# from VERSION unchanged), commits the bump, annotated-tags the release
+# commit vX.Y.Z, and publishes a GitHub Release with both zips. workflow_dispatch
+# is build-only: it never tags or publishes, and tags do not trigger the workflow.
 
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version stamp (e.g. 1.0.0). Defaults to 0.0.0-dev+<sha>."
+        description: "Version stamp for this build-only run (e.g. 1.2.3). Defaults to 0.0.0-dev+<sha>."
         required: false
         type: string
       with_map:
@@ -44,32 +47,90 @@ jobs:
       - name: Run test suite
         run: python -m pytest tests
 
+  resolve-version:
+    name: Resolve release version
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          IS_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          BASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ "$IS_MAIN_PUSH" = "true" ]; then
+            latest_tag="$(git tag -l 'v[0-9]*' --sort=-v:refname | head -n1)"
+            head_tag="$(git tag -l 'v[0-9]*' --points-at HEAD --sort=-v:refname | head -n1)"
+            covered_flag=""
+            if [ -n "$latest_tag" ] && [ "$latest_tag" != "$head_tag" ] \
+              && git merge-base --is-ancestor HEAD "$latest_tag^{commit}"; then
+              covered_flag="--covered"
+            fi
+            decision="$(python scripts/next_version.py \
+              --code "$(cat VERSION)" --latest-tag "$latest_tag" --head-tag "$head_tag" $covered_flag)"
+            echo "Decision: $decision"
+            action="$(jq -r .action <<< "$decision")"
+            version="$(jq -r .version <<< "$decision")"
+            tag="$(jq -r .tag <<< "$decision")"
+            needs_commit="$(jq -r .needs_commit <<< "$decision")"
+            if [ "$action" = "publish" ] || [ "$action" = "reuse" ]; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+            if [ "$action" = "publish" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+              if [ "$needs_commit" = "true" ]; then
+                printf '%s\n' "$version" > VERSION
+                git add VERSION
+                git commit -m "chore(release): ${tag} [skip ci]"
+                attempt=0
+                until git push origin "HEAD:${BASE_BRANCH}"; do
+                  attempt=$((attempt + 1))
+                  if [ "$attempt" -ge 3 ]; then
+                    echo "::error::could not push the ${tag} release commit after ${attempt} attempts"
+                    exit 1
+                  fi
+                  git fetch origin "$BASE_BRANCH"
+                  git rebase "origin/${BASE_BRANCH}"
+                done
+              fi
+              git tag -a "$tag" -m "Release ${tag}"
+              git push origin "refs/tags/${tag}"
+            fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            # Build-only runs (PRs, manual dispatch): dev stamp, no tags, no publish.
+            echo "version=${INPUT_VERSION:-0.0.0-dev+$(git rev-parse --short HEAD)}" >> "$GITHUB_OUTPUT"
+            echo "commit_sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+
   build-macos:
     name: Build macOS zip
-    needs: test
+    needs: resolve-version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.commit_sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
-      - name: Resolve version
-        id: vars
-        env:
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if [ -n "$INPUT_VERSION" ]; then
-            echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=0.0.0-dev+$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          fi
       - name: Build, smoke test, and zip
         env:
           DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
-        run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ steps.vars.outputs.version }}"
+        run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ needs.resolve-version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: DivvyHistory-macOS
@@ -77,34 +138,21 @@ jobs:
 
   build-windows:
     name: Build Windows zip
-    needs: test
+    needs: resolve-version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.commit_sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
-      - name: Resolve version
-        id: vars
-        shell: pwsh
-        env:
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if ($env:INPUT_VERSION) {
-            $version = $env:INPUT_VERSION
-          } elseif ($env:GITHUB_REF -like 'refs/tags/v*') {
-            $version = $env:GITHUB_REF -replace 'refs/tags/v', ''
-          } else {
-            $sha = git rev-parse --short HEAD
-            $version = "0.0.0-dev+$sha"
-          }
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - name: Build, smoke test, and zip
         shell: pwsh
         env:
           DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
-        run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ steps.vars.outputs.version }}"
+        run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ needs.resolve-version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
           name: DivvyHistory-Windows
@@ -112,26 +160,28 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-macos, build-windows]
+    needs: [resolve-version, build-macos, build-windows]
+    if: needs.resolve-version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.commit_sha }}
       - uses: actions/download-artifact@v4
         with:
           path: dist-zips
           merge-multiple: true
-      - name: Create release with both zips
+      - name: Create or update release with both zips
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          NOTES: "Divvy History simple app — double-clickable build for macOS and Windows. See README-START-HERE.md inside each zip for setup steps."
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            dist-zips/*.zip \
-            README-START-HERE.md \
-            --title "${GITHUB_REF_NAME}" \
-            --notes-file /dev/stdin <<'NOTES'
-          Divvy History simple app — double-clickable build for macOS and
-          Windows. See README-START-HERE.md inside each zip for setup steps.
-          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-zips/*.zip README-START-HERE.md --clobber
+          else
+            gh release create "$TAG" dist-zips/*.zip README-START-HERE.md \
+              --title "$TAG" --notes "$NOTES"
+          fi

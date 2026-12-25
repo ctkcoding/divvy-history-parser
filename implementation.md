@@ -105,6 +105,7 @@ All previously open questions are resolved; no unresolved questions remain.
 14. **CSV/legacy CLI**: drop CSV import and legacy CLI once the web UI exists.
 15. **Parser selector versioning**: no ongoing version registry for a one-time load; data-testid-first with class fallbacks; validate once against uploaded HTML; quarantine parse failures with structured errors; optional markup signature diagnostics.
 16. **Upload limits/validation**: cap uploads around 10–20 MB and add a basic HTML sanity check with clear errors.
+17. **Release versioning**: the repo-root `VERSION` file (plain `x.y.z`, seeded `0.0.1`) is the canonical semver. A `resolve-version` CI job (after pytest, before the OS builds) cuts a release on pushes to `main`: no tag history → release the committed `VERSION`; otherwise patch + 1 over the latest `v*` tag with the bump committed (`chore(release): vX.Y.Z [skip ci]`) and an annotated tag on the release commit; a `VERSION` above the latest tag ships as-is (major/minor are raised only by manual edits); HEAD already tagged → reuse; a newer tag already covering HEAD → no-op. Builds and the GitHub Release use the release commit. PRs and `workflow_dispatch` are build-only (`0.0.0-dev+<sha>` or the dispatch input; no tag, no publish), and tags no longer trigger the workflow. `scripts/next_version.py` holds the decision logic (tested in `tests/test_versioning.py`); `app/version.py` reads `VERSION` when unstamped.
 
 ## Confirmed target architecture
 
