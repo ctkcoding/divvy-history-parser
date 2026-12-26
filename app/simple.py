@@ -57,7 +57,7 @@ def _data_dir() -> Path:
 
 
 def _bundle_tiles(resource_root: Path) -> Path | None:
-    """Bundled shrunk PMTiles archive when one ships (v1.1); else None."""
+    """Bundled shrunk PMTiles archive (zoom 11-13) when one ships; else None."""
     override = os.environ.get("PMTILES_PATH")
     if override:
         path = Path(override).expanduser()
@@ -144,7 +144,7 @@ def _open_browser_when_ready(url: str, timeout: float = 15.0) -> None:
 
 
 def _seed(server, tiles: Path | None) -> None:
-    """Seed ``map_enabled=1`` on first init when tiles ship (v1.1)."""
+    """Seed ``map_enabled=1`` on first init when tiles ship."""
     if tiles is None:
         return
     from app import db

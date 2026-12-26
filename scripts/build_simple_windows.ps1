@@ -60,7 +60,20 @@ path.write_text(
 $Exe = Join-Path $Root "dist/DivvyHistory/DivvyHistory.exe"
 if (-not (Test-Path $Exe)) { throw "expected binary at $Exe" }
 
-& $Python scripts/smoke_simple.py --exe $Exe --version $Version --no-browser
+# The committed zoom 11-13 tile archive should ride along in the bundle;
+# DIVVY_WITH_MAP=0 (or a missing artifact) ships without the offline map.
+$SmokeArgs = @("--exe", $Exe, "--version", $Version, "--no-browser")
+$WithMap = if ($env:DIVVY_WITH_MAP) { $env:DIVVY_WITH_MAP } else { "1" }
+if ($WithMap -eq "0") {
+  Write-Host "DIVVY_WITH_MAP=0: building without bundled map tiles."
+  $SmokeArgs += "--no-tiles"
+}
+elseif (-not (Test-Path (Join-Path $Root "app/data/simple/chicago_simple.pmtiles"))) {
+  Write-Warning "app/data/simple/chicago_simple.pmtiles is missing; rebuild it with scripts/build_simple_pmtiles.sh. This zip ships without the offline map."
+  $SmokeArgs += "--no-tiles"
+}
+
+& $Python scripts/smoke_simple.py $SmokeArgs
 if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 
 $Stage = Join-Path $Root "build/tmp/package-windows"

@@ -63,10 +63,19 @@ fi
 # Ad-hoc sign so Gatekeeper right-click-to-open behavior is deterministic.
 codesign --force --sign - "$APP" || true
 
-"$PYTHON" scripts/smoke_simple.py \
-  --exe "$APP/Contents/MacOS/DivvyHistory" \
-  --version "$VERSION" \
-  --no-browser
+# The committed zoom 11-13 tile archive should ride along in the bundle;
+# DIVVY_WITH_MAP=0 (or a missing artifact) ships without the offline map.
+SMOKE_ARGS=(--exe "$APP/Contents/MacOS/DivvyHistory" --version "$VERSION" --no-browser)
+if [ "${DIVVY_WITH_MAP:-1}" = "0" ]; then
+  echo "DIVVY_WITH_MAP=0: building without bundled map tiles."
+  SMOKE_ARGS+=(--no-tiles)
+elif [ ! -f "$ROOT/app/data/simple/chicago_simple.pmtiles" ]; then
+  echo "WARNING: app/data/simple/chicago_simple.pmtiles is missing; rebuild it" \
+    "with scripts/build_simple_pmtiles.sh. This zip ships without the offline map." >&2
+  SMOKE_ARGS+=(--no-tiles)
+fi
+
+"$PYTHON" scripts/smoke_simple.py "${SMOKE_ARGS[@]}"
 
 STAGE="$ROOT/build/tmp/package-macos"
 rm -rf "$STAGE"
