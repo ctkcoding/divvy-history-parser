@@ -19,11 +19,6 @@ on:
         description: "Version stamp for this build-only run (e.g. 1.2.3). Defaults to 0.0.0-dev+<sha>."
         required: false
         type: string
-      with_map:
-        description: "Include the bundled map tiles when present (v1.1)."
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -144,8 +139,6 @@ jobs:
             bash scripts/ci_build_version.sh "${{ github.event_name }}" "${{ github.ref }}" "$INPUT_VERSION"
           fi
       - name: Build, smoke test, and zip
-        env:
-          DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
         run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
@@ -183,8 +176,6 @@ jobs:
           fi
       - name: Build, smoke test, and zip
         shell: pwsh
-        env:
-          DIVVY_WITH_MAP: ${{ github.event.inputs.with_map == 'true' && '1' || '0' }}
         run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:

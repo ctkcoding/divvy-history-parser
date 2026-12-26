@@ -1024,10 +1024,12 @@ def test_explore_page_intro_paragraph_and_subtabs(server_client):
         b"Your data is uploaded and cleaned! Take a look at it by individual rides, "
         b"repeated routes from specific stations, or more"
     ) in response.data
-    # Rides is the default sub-view; all three sub-tabs render.
+    # Rides is the default sub-view; all four sub-tabs render.
     assert b'class="subtab active" href="/explore?view=rides"' in response.data
     assert b'href="/explore?view=routes"' in response.data
     assert b'href="/explore?view=aliases"' in response.data
+    assert b'href="/explore?view=stations"' in response.data
+    assert b"Stations to map" in response.data
     # The unified filter row carries the familiar controls with a hidden view.
     assert b'name="view" value="rides"' in response.data
     assert b'name="route_mode"' in response.data
@@ -1045,3 +1047,12 @@ def test_explore_page_intro_paragraph_and_subtabs(server_client):
 
     aliases_response = server_client.get("/explore?view=aliases")
     assert b"interchangeable" in aliases_response.data
+
+
+def test_scroll_restore_script_renders_on_every_page(server_client):
+    # Scroll percentage preservation is wired into base.html, so every page
+    # (wizard steps, explore views, hidden pages) loads the script.
+    for url in ("/", "/explore", "/explore?view=stations", "/cost"):
+        response = server_client.get(url)
+        assert response.status_code == 200
+        assert b"scroll-restore.js" in response.data

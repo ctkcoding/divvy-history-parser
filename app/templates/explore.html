@@ -15,8 +15,9 @@
 </section>
 
 {% if simple_mode and not map_available %}
-<section class="card" id="locations-card">
-  {% include "_locations_card.html" %}
+<section class="card">
+  <h2>Map</h2>
+  <p class="hint">This build doesn't include the bundled map tiles, so the map is unavailable. Station locations still work from the <a href="{{ url_for('explore_page', view='stations') }}">Stations to map</a> tab below.</p>
 </section>
 {% else %}
 <section class="card" id="map-card">
@@ -79,12 +80,15 @@
   <a class="subtab {% if view == 'rides' %}active{% endif %}" href="{{ url_for('explore_page', view='rides') }}">Rides</a>
   <a class="subtab {% if view == 'routes' %}active{% endif %}" href="{{ url_for('explore_page', view='routes') }}">Routes</a>
   <a class="subtab {% if view == 'aliases' %}active{% endif %}" href="{{ url_for('explore_page', view='aliases') }}">{% if simple_mode %}Station groups{% else %}Aliases{% endif %}</a>
+  <a class="subtab {% if view == 'stations' %}active{% endif %}" href="{{ url_for('explore_page', view='stations') }}">Stations to map</a>
 </nav>
 
 {% if view == 'rides' %}
 {% include "_rides_view.html" %}
 {% elif view == 'routes' %}
 {% include "_routes_view.html" %}
+{% elif view == 'stations' %}
+{% include "_stations_view.html" %}
 {% else %}
 {% include "_aliases_view.html" %}
 {% endif %}

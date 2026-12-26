@@ -650,7 +650,7 @@ def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     fake_manager.proxy_result = {"features": []}
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
     client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
-    response = client.get("/explore")
+    response = client.get("/explore?view=stations")
     assert response.status_code == 200
     assert b"1234 N Clark St" in response.data
     assert b"Manual override" in response.data
@@ -660,6 +660,51 @@ def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     assert b'id="unlocated-table"' in response.data
     assert b'id="unlocated-status"' in response.data
     assert b"Address lookup" not in response.data
+
+
+def test_explore_stations_tab_houses_unlocated_ui(map_client):
+    client, fake_manager = map_client
+    setup_one_direction(client)
+
+    conn = db.connect(server.DB_PATH)
+    conn.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = '1234 N Clark St'
+        WHERE id = (
+            SELECT id FROM rides
+            WHERE end_station_raw IS NOT NULL
+            LIMIT 1
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+
+    # The Stations to map tab is offered on every sub-view.
+    for view in ("rides", "routes", "aliases", "stations"):
+        page = client.get(f"/explore?view={view}").data
+        assert b'href="/explore?view=stations"' in page
+        assert b"Stations to map" in page
+
+    # The unlocated table and its forms live only on the stations view.
+    stations_page = client.get("/explore?view=stations").data
+    assert b'id="unlocated-table"' in stations_page
+    assert b'id="unlocated-status"' in stations_page
+    assert b"1234 N Clark St" in stations_page
+    assert b"photon-lookup-form" in stations_page
+
+    rides_page = client.get("/explore").data
+    assert b'id="unlocated-table"' not in rides_page
+    assert b'id="unlocated-status"' not in rides_page
+    assert b"Unlocated locations" not in rides_page
+    assert b"Locations that need fixing" not in rides_page
+
+    # The map card points at the tab instead of duplicating the table.
+    assert b"unlocated raw location" in rides_page
+    assert b'Stations to map</a> tab below' in rides_page
 
 
 def test_aliases_map_json_station_and_alias_focus(map_client):

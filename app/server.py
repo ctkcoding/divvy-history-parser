@@ -307,7 +307,7 @@ def explore_page():
     conn = db_conn()
     try:
         view = request.args.get("view")
-        if view not in {"rides", "routes", "aliases"}:
+        if view not in {"rides", "routes", "aliases", "stations"}:
             view = "rides"
 
         rebuild_routes(conn)

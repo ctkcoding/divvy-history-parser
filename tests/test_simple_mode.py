@@ -142,6 +142,17 @@ def test_data_open_uses_launcher(monkeypatch, simple_server):
     assert len(calls) == 1
 
 
+def test_explore_without_tiles_shows_hint_card(simple_server, simple_client, tmp_path):
+    # A build without the bundled tile archive swaps the map card for a short
+    # hint; the Stations to map tab owns the location UI in that case.
+    simple_server.PMTILES_PATH = str(tmp_path / "missing.pmtiles")
+    page = simple_client.get("/explore").data
+    assert b"include the bundled map tiles" in page
+    assert b'id="map-card"' not in page
+    assert b'href="/explore?view=stations"' in page
+    assert b"Stations to map" in page
+
+
 def test_full_mode_keeps_patterns_and_review():
     # After the fixture restores full mode, the hidden pages stay reachable.
     assert "patterns_page" in server_module.app.view_functions
