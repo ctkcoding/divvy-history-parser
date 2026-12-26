@@ -140,6 +140,121 @@ def test_resolve_station_without_manager_marks_unlocated(memory_db):
     assert location["geocode_error"] == "Photon backend unavailable"
 
 
+def test_canonicalize_station_name_variants():
+    assert geo.canonicalize_station_name("Morgan St & Lake St*") == "morgan street & lake street"
+    assert (
+        geo.canonicalize_station_name("Franklin St & Adams St (Temp)")
+        == "franklin street & adams street"
+    )
+    assert geo.canonicalize_station_name("Streeter Dr/Grand Ave") == "streeter drive & grand avenue"
+    # Directionals and street-type suffixes expand; a side-initial "St"/"St."
+    # is a name marker ("St. Louis"), not the street suffix.
+    assert geo.canonicalize_station_name("900 W Harrison St") == "900 west harrison street"
+    assert (
+        geo.canonicalize_station_name("St. Louis Ave & Fullerton Ave")
+        == geo.canonicalize_station_name("St Louis Ave & Fullerton Ave")
+        == "st louis avenue & fullerton avenue"
+    )
+    assert (
+        geo.canonicalize_station_name("St. Clair St & Erie St 2")
+        == "st clair street & erie street 2"
+    )
+    # Station numbers are identity: numbered siblings never collapse.
+    assert (
+        geo.canonicalize_station_name("Dearborn St & Adams St 1")
+        != geo.canonicalize_station_name("Dearborn St & Adams St 2")
+    )
+    # Capture-side stripping options for qualifiers and address tails.
+    assert (
+        geo.canonicalize_station_name(
+            "Broadway & Wilson - Truman College Vaccination Site", strip_qualifier=True
+        )
+        == "broadway & wilson"
+    )
+    assert (
+        geo.canonicalize_station_name(
+            "1234 N Clark St, Chicago, IL 60614, United States", strip_comma_tail=True
+        )
+        == "1234 north clark street"
+    )
+
+
+def test_canonical_snapshot_match_returns_none_for_unknown():
+    snapshot = geo.load_divvy_snapshot()
+    assert geo.canonical_snapshot_match(snapshot, "Nowhere Ave & Fake St") is None
+    assert geo.canonical_snapshot_match(snapshot, "1234 N Clark St") is None
+    assert geo.canonical_snapshot_match({}, "Morgan St & Lake St*") is None
+
+
+def test_resolve_station_canonical_match_resolves_offline(memory_db):
+    snapshot = geo.load_divvy_snapshot()
+    photon = FakePhoton()
+    for raw, expected in (
+        ("Morgan St & Lake St*", "Morgan St & Lake St"),
+        ("Franklin St & Adams St (Temp)", "Franklin St & Adams St"),
+        ("Leavitt St/North Ave", "Leavitt St & North Ave"),
+        ("Wilton Ave & Diversey Pkwy*", "Wilton Ave & Diversey Pkwy"),
+    ):
+        location = geo.resolve_station(memory_db, raw, photon)
+        assert photon.calls == [], f"{raw!r} should resolve without any network call"
+        assert location["source"] == "divvy_snapshot"
+        assert location["confidence"] == "canonical"
+        assert location["latitude"] == snapshot[expected]["latitude"]
+        assert location["longitude"] == snapshot[expected]["longitude"]
+
+
+def test_resolve_station_intersection_without_street_types(memory_db):
+    photon = FakePhoton()
+    location = geo.resolve_station(memory_db, "Archer & Wentworth", photon)
+    assert photon.calls == []
+    assert location["source"] == "divvy_snapshot"
+    assert location["confidence"] == "canonical"
+
+
+def test_resolve_station_qualifier_stripped_match(memory_db):
+    photon = FakePhoton()
+    location = geo.resolve_station(
+        memory_db, "Broadway & Wilson - Truman College Vaccination Site", photon
+    )
+    assert photon.calls == []
+    assert location["source"] == "divvy_snapshot"
+    assert location["confidence"] == "canonical"
+
+
+def test_resolve_station_numbered_stations_are_not_guessed(memory_db):
+    # "Dearborn St & Adams St 1"/"2" are distinct stations; the unnumbered
+    # capture string must not pick one and must fall through to Photon.
+    photon = FakePhoton()
+    location = geo.resolve_station(memory_db, "Dearborn St & Adams St", photon)
+    assert photon.calls
+    assert location["source"] == "unlocated"
+
+
+def test_resolve_station_ambiguous_snapshot_pair_falls_through(memory_db):
+    # Both "Fort Dearborn Dr & 31st St" and its "*"-suffixed twin canonicalize
+    # to the same key; the ambiguity guard defers to Photon/manual override.
+    photon = FakePhoton()
+    location = geo.resolve_station(memory_db, "Fort Dearborn Dr & 31st Street", photon)
+    assert photon.calls
+    assert location["source"] == "unlocated"
+
+
+def test_resolve_station_comma_tail_matches_custom_snapshot(memory_db):
+    snapshot = {"1234 N Clark St": {"latitude": 41.89, "longitude": -87.63}}
+    photon = FakePhoton()
+    location = geo.resolve_station(
+        memory_db,
+        "1234 N Clark St, Chicago, IL 60614, United States",
+        photon,
+        snapshot=snapshot,
+    )
+    assert photon.calls == []
+    assert location["source"] == "divvy_snapshot"
+    assert location["confidence"] == "canonical"
+    assert location["latitude"] == 41.89
+    assert location["longitude"] == -87.63
+
+
 def test_manual_override_validates_bounds(memory_db):
     geo.upsert_location(memory_db, "Unknown Raw", None, None, "unlocated", "none", "not found")
     location = geo.manual_override(memory_db, "Unknown Raw", 41.88, -87.63)

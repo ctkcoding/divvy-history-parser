@@ -178,6 +178,177 @@ def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, f
     return snapshot
 
 
+# --- Canonical snapshot matching ------------------------------------------
+#
+# Captures often spell station names slightly differently from the City
+# snapshot ("Morgan St & Lake St*" vs "Morgan St & Lake St", "Leavitt
+# St/North Ave" vs "Leavitt St & North Ave", "... (Temp)" relocations,
+# "Archer & Wentworth" without street types). Canonical keys let those
+# variants resolve offline against the bundled snapshot before any online
+# lookup. Only unique matches are accepted: station numbers are part of an
+# identity ("Dearborn St & Adams St 1"/"2"), so an unnumbered or ambiguous
+# capture string never guesses and falls through to Photon or a manual
+# override.
+
+
+_INTERSECTION_TYPE_WORDS = frozenset(
+    {
+        "street",
+        "avenue",
+        "boulevard",
+        "drive",
+        "road",
+        "court",
+        "place",
+        "parkway",
+        "terrace",
+        "circle",
+    }
+)
+
+_STREET_TYPE_ABBREV = {
+    "st": "street",
+    "ave": "avenue",
+    "blvd": "boulevard",
+    "dr": "drive",
+    "rd": "road",
+    "ct": "court",
+    "pl": "place",
+    "pkwy": "parkway",
+    "ter": "terrace",
+    "cir": "circle",
+}
+
+_DIRECTIONAL_ABBREV = {"n": "north", "s": "south", "e": "east", "w": "west"}
+
+
+def canonicalize_station_name(
+    name: str,
+    *,
+    strip_qualifier: bool = False,
+    strip_comma_tail: bool = False,
+) -> str:
+    """Canonical comparison key for a station name.
+
+    Lowercases, joins whitespace, turns ``/`` into ``&``, drops ``(Temp)``
+    markers, ``Public Rack -`` prefixes, asterisks, and standalone ``and``.
+    Street-type abbreviations expand (``Ave`` -> ``avenue``), except a
+    side-initial ``St``/``St.`` name marker ("St. Louis", "St. Clair");
+    directionals expand (``W`` -> ``west``). Station numbers are preserved.
+    ``strip_qualifier``/``strip_comma_tail`` additionally drop a trailing
+    " - qualifier" (e.g. vaccination-site names) or a ", city, state zip,
+    country" tail; those options are for capture-side lookup keys only.
+    """
+    text = normalize_station(name).lower()
+    text = text.replace("/", " & ")
+    text = re.sub(r"\s*\(temp\)\s*", " ", text)
+    text = re.sub(r"^public rack -\s*", "", text)
+    text = text.replace("*", " ")
+    text = re.sub(r"\band\b", "&", text)
+    if strip_comma_tail and "," in text:
+        text = text.split(",", 1)[0]
+    if strip_qualifier and " - " in text:
+        text = text.rsplit(" - ", 1)[0]
+    pieces = []
+    for piece in text.split("&"):
+        words = []
+        for index, raw_word in enumerate(piece.split()):
+            word = raw_word.strip(".,*()\"'")
+            if not word:
+                continue
+            if raw_word == "st." or (index == 0 and word == "st"):
+                # Name marker ("St. Louis", "St Clair"); suffix "St" expands
+                # to "street" via the abbreviation map below.
+                words.append("st")
+            elif word in _STREET_TYPE_ABBREV:
+                words.append(_STREET_TYPE_ABBREV[word])
+            elif word in _DIRECTIONAL_ABBREV:
+                words.append(_DIRECTIONAL_ABBREV[word])
+            else:
+                words.append(word)
+        if words:
+            pieces.append(" ".join(words))
+    return " & ".join(pieces)
+
+
+def _intersection_canonical_key(canonical_name: str) -> str | None:
+    """Order-independent, street-type-omitted key for "A & B" names.
+
+    Returns None for names that are not a simple two-side intersection or
+    whose sides consist only of street-type words.
+    """
+    sides = [side.strip() for side in canonical_name.split("&")]
+    if len(sides) != 2 or not all(sides):
+        return None
+    reduced = []
+    for side in sides:
+        words = [word for word in side.split() if word not in _INTERSECTION_TYPE_WORDS]
+        if not words:
+            return None
+        reduced.append(" ".join(words))
+    return " & ".join(sorted(reduced))
+
+
+def _canonical_indexes(
+    snapshot: dict[str, dict[str, float]],
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Map canonical keys (exact and intersection) to snapshot names."""
+    exact: dict[str, list[str]] = {}
+    intersections: dict[str, list[str]] = {}
+    for name in snapshot:
+        key = canonicalize_station_name(name)
+        if not key:
+            continue
+        exact.setdefault(key, []).append(name)
+        pair_key = _intersection_canonical_key(key)
+        if pair_key:
+            intersections.setdefault(pair_key, []).append(name)
+    return exact, intersections
+
+
+def _canonical_lookup_keys(station_raw: str) -> list[str]:
+    """Capture-side canonical keys: full, qualifier-stripped, comma-stripped."""
+    keys: list[str] = []
+    for strip_qualifier, strip_comma_tail in ((False, False), (True, False), (False, True)):
+        key = canonicalize_station_name(
+            station_raw,
+            strip_qualifier=strip_qualifier,
+            strip_comma_tail=strip_comma_tail,
+        )
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def canonical_snapshot_match(
+    snapshot: dict[str, dict[str, float]],
+    station_raw: str,
+) -> str | None:
+    """Match a raw station string to a unique canonical snapshot name.
+
+    Tries each capture-side canonical key (full, " - qualifier" stripped,
+    ", city/state/zip" tail stripped) first against exact canonical names,
+    then against order-independent street-type-omitted intersection keys.
+    Ambiguous matches (several snapshot stations share a key) resolve to
+    None so the caller falls through to online lookup or a manual override.
+    """
+    if not snapshot:
+        return None
+    exact_index, intersection_index = _canonical_indexes(snapshot)
+    for index, key_builder in (
+        (exact_index, lambda key: key),
+        (intersection_index, _intersection_canonical_key),
+    ):
+        for key in _canonical_lookup_keys(station_raw):
+            lookup_key = key_builder(key)
+            if not lookup_key:
+                continue
+            hits = index.get(lookup_key)
+            if hits and len(hits) == 1:
+                return hits[0]
+    return None
+
+
 def _now_text() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -421,6 +592,23 @@ def resolve_station(
             coordinates["longitude"],
             "divvy_snapshot",
             "exact",
+            None,
+        )
+        return station_location(conn, station) or {}
+
+    # Offline fallback before any network call: canonical variants of
+    # snapshot names ("Morgan St & Lake St*", "... (Temp)", intersections
+    # written without street types) resolve against the bundled snapshot.
+    canonical_name = canonical_snapshot_match(data, station)
+    if canonical_name is not None:
+        coordinates = data[canonical_name]
+        upsert_location(
+            conn,
+            station,
+            coordinates["latitude"],
+            coordinates["longitude"],
+            "divvy_snapshot",
+            "canonical",
             None,
         )
         return station_location(conn, station) or {}

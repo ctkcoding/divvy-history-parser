@@ -2,4 +2,7 @@
 # the system webview). Kept out of requirements.txt so the containerized app
 # and the test environment stay lean; pywebview pulls platform webviews
 # (pyobjc on macOS, WebView2/pythonnet on Windows) automatically.
+# certifi supplies the CA bundle: bundled Python installs ship without one,
+# so RemoteGeocoder's HTTPS lookups would fail certificate verification.
 pywebview==6.2.1
+certifi==2026.11.20
