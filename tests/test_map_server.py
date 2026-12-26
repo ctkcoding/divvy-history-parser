@@ -784,3 +784,44 @@ def test_aliases_view_gates_map_assets(map_client):
     assert b"vendor/map/maplibre-gl.js" in enabled.data
     assert b"vendor/map/pmtiles.js" in enabled.data
     assert b"aliases-map.js" in enabled.data
+
+
+def test_pmtiles_zoom_bounds_reads_archive_metadata(map_client):
+    # The committed fixture archive is built over zoom 0-1.
+    assert server.pmtiles_zoom_bounds(str(FIXTURE_PMTILES)) == (0, 1)
+
+
+def test_pmtiles_zoom_bounds_falls_back_for_unreadable_archive(map_client):
+    missing = Path(__file__).resolve().parent / "tmp" / "absent_archive.pmtiles"
+    assert server.pmtiles_zoom_bounds(str(missing)) == server.DEFAULT_MAP_ZOOMS
+    junk = Path(__file__).resolve().parent / "tmp" / "junk_archive.pmtiles"
+    junk.parent.mkdir(parents=True, exist_ok=True)
+    junk.write_bytes(b"not a pmtiles archive")
+    try:
+        assert server.pmtiles_zoom_bounds(str(junk)) == server.DEFAULT_MAP_ZOOMS
+    finally:
+        junk.unlink()
+
+
+def test_simple_bundled_pmtiles_spans_zoom_11_to_13():
+    # The committed simple-app tile bundle must carry exactly zoom 11-13;
+    # the packaged apps and the map zoom clamp both key off these bounds.
+    archive = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "data"
+        / "simple"
+        / "chicago_simple.pmtiles"
+    )
+    assert archive.exists(), "run scripts/build_simple_pmtiles.sh to rebuild"
+    assert server.pmtiles_zoom_bounds(str(archive)) == (11, 13)
+
+
+def test_explore_map_canvases_carry_zoom_bounds(map_client):
+    client, _ = map_client
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    response = client.get("/explore")
+    html = response.get_data(as_text=True)
+    # Fixture archive metadata is zoom 0-1; the canvas contract passes it on.
+    assert 'data-min-zoom="0"' in html
+    assert 'data-max-zoom="1"' in html

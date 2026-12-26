@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -102,6 +103,47 @@ def set_geocoder(geocoder) -> None:
 def map_tiles_available() -> bool:
     """True when a PMTiles archive is present at the configured path."""
     return Path(PMTILES_PATH).exists()
+
+
+# Default zoom clamp matching the full Chicago archive (z10-15); used when no
+# readable archive is present.
+DEFAULT_MAP_ZOOMS = (10, 15)
+
+# PMTiles v3 header: 8-byte magic "PMTiles"+version, fixed layout, min zoom at
+# byte 100 and max zoom at byte 101 — the same offsets the vendored
+# pmtiles.js reader uses.
+PMV3_MAGIC = b"PMTiles\x03"
+PMV3_HEADER_SIZE = 127
+PMV3_MIN_ZOOM_OFFSET = 100
+PMV3_MAX_ZOOM_OFFSET = 101
+
+
+@lru_cache(maxsize=4)
+def pmtiles_zoom_bounds(path: str) -> tuple[int, int]:
+    """Return (minzoom, maxzoom) from a PMTiles v3 archive header.
+
+    The simple app bundles a shrunk zoom 11-13 archive while the full app
+    mounts the zoom 10-15 one, so map zoom clamps must follow the archive
+    instead of a hard-coded range. Falls back to ``DEFAULT_MAP_ZOOMS`` when
+    the archive is missing or its header is unreadable.
+    """
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(PMV3_HEADER_SIZE)
+    except OSError:
+        return DEFAULT_MAP_ZOOMS
+    if len(header) < PMV3_HEADER_SIZE or header[: len(PMV3_MAGIC)] != PMV3_MAGIC:
+        return DEFAULT_MAP_ZOOMS
+    min_zoom = header[PMV3_MIN_ZOOM_OFFSET]
+    max_zoom = header[PMV3_MAX_ZOOM_OFFSET]
+    if 0 <= min_zoom <= max_zoom <= 30:
+        return min_zoom, max_zoom
+    return DEFAULT_MAP_ZOOMS
+
+
+def map_zoom_bounds() -> tuple[int, int]:
+    """Zoom clamp for the currently configured PMTiles archive."""
+    return pmtiles_zoom_bounds(PMTILES_PATH)
 
 
 def full_app_route(rule: str, **options):
@@ -398,6 +440,7 @@ def explore_page():
         aliases = list_aliases(conn)
         unmapped = unmapped_stations(conn)
 
+        map_min_zoom, map_max_zoom = map_zoom_bounds()
         return render_template(
             "explore.html",
             view=view,
@@ -422,6 +465,8 @@ def explore_page():
             unmapped=unmapped,
             map_enabled=enabled,
             map_available=map_tiles_available(),
+            map_min_zoom=map_min_zoom,
+            map_max_zoom=map_max_zoom,
             backend_status=backend_status,
             unlocated=geo.unlocated_stations(conn),
             pivot_label=get_pivot_label(conn),
@@ -705,11 +750,14 @@ def review_page():
         page = request.args.get("page", type=int)
         sliced_routes, page_info = paginate(routes, page)
         enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        map_min_zoom, map_max_zoom = map_zoom_bounds()
         return render_template(
             "review.html",
             routes=sliced_routes,
             page_info=page_info,
             map_enabled=enabled,
+            map_min_zoom=map_min_zoom,
+            map_max_zoom=map_max_zoom,
         )
     finally:
         conn.close()

@@ -26,10 +26,19 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PORT = 8971
 DEFAULT_TIMEOUT = 60.0
+# Committed shrunk PMTiles bundle (zoom 11-13) that simple.spec ships.
+SIMPLE_TILES = REPO_ROOT / "app" / "data" / "simple" / "chicago_simple.pmtiles"
+PMV3_HEADER_SIZE = 127
 
 
 def _get(url: str, timeout: float = 10.0) -> tuple[int, bytes]:
     with urllib.request.urlopen(url, timeout=timeout) as response:
+        return response.status, response.read()
+
+
+def _get_range(url: str, first: int, last: int, timeout: float = 15.0) -> tuple[int, bytes]:
+    request = urllib.request.Request(url, headers={"Range": f"bytes={first}-{last}"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.status, response.read()
 
 
@@ -105,6 +114,11 @@ def main() -> int:
     parser.add_argument(
         "--no-browser", action="store_true", help="Do not auto-open a browser"
     )
+    parser.add_argument(
+        "--no-tiles",
+        action="store_true",
+        help="Skip bundled tile archive checks (map-less DIVVY_WITH_MAP=0 builds)",
+    )
     args = parser.parse_args()
 
     base = f"http://127.0.0.1:{args.port}"
@@ -130,6 +144,8 @@ def main() -> int:
         else [sys.executable, str(REPO_ROOT / "app" / "simple.py")]
     )
     env = os.environ.copy()
+    # Never inherit a developer's PMTILES_PATH; exercise the bundled artifact.
+    env.pop("PMTILES_PATH", None)
     env["DIVVY_DATA_DIR"] = str(data_dir)
     env["DIVVY_DB_PATH"] = str(db_path)
     env["DIVVY_PORT"] = str(args.port)
@@ -187,6 +203,22 @@ def main() -> int:
         features = json.loads(geojson.decode("utf-8"))["features"]
         assert features, "GeoJSON export has no features"
         print("[smoke] KML/GeoJSON exports look good")
+
+        # The bundled PMTiles archive must be served with range support and
+        # be the committed zoom 11-13 artifact (header compared byte-for-byte).
+        if not args.no_tiles:
+            if SIMPLE_TILES.exists():
+                expected_header = SIMPLE_TILES.read_bytes()[:PMV3_HEADER_SIZE]
+                status, header = _get_range(
+                    f"{base}/map/tiles/chicago.pmtiles", 0, PMV3_HEADER_SIZE - 1
+                )
+                assert status == 206, f"tile archive range request returned {status}"
+                assert header == expected_header, (
+                    "served tile archive differs from the bundled artifact"
+                )
+                print("[smoke] bundled tile archive serves its PMTiles header")
+            else:
+                print("[smoke] committed tile artifact absent; skipping tile check")
 
         _expect_status(f"{base}/patterns", 404)
         _expect_status(f"{base}/review", 404)

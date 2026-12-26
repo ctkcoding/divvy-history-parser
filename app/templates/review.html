@@ -68,7 +68,9 @@
     <button type="button" id="review-map-close">Close</button>
   </div>
   <p id="review-map-caption" class="hint"></p>
-  <div id="review-map-canvas" class="map-canvas"></div>
+  <div id="review-map-canvas" class="map-canvas"
+       data-min-zoom="{{ map_min_zoom }}"
+       data-max-zoom="{{ map_max_zoom }}"></div>
   <div id="review-map-status" class="hint"></div>
   <p class="attribution">Protomaps © OpenStreetMap contributors</p>
 </dialog>

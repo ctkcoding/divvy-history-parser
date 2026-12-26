@@ -91,6 +91,14 @@
   var routeMode = canvas.dataset.routeMode || "alias";
   var endpointKey = canvas.dataset.endpointKey || "";
   var endpoint = canvas.dataset.endpoint || "";
+  // Zoom clamp follows the served PMTiles archive (data attributes from the
+  // server); the full app archives span z10-15, the simple app bundle z11-13.
+  var minZoom = parseInt(canvas.dataset.minZoom, 10);
+  var maxZoom = parseInt(canvas.dataset.maxZoom, 10);
+  if (!(minZoom >= 0 && maxZoom >= minZoom)) {
+    minZoom = 10;
+    maxZoom = 15;
+  }
   // Manual-test affordance: start with the bare basemap so tile-level issues
   // (e.g. the grey-area investigation) can be checked without overlay paint.
   var overlaysVisible = false;
@@ -562,7 +570,7 @@
 
     var bounds = boundsOf(data);
     if (bounds) {
-      map.fitBounds(bounds, { padding: 40, maxZoom: 14 });
+      map.fitBounds(bounds, { padding: 40, maxZoom: Math.min(14, maxZoom) });
     }
     var locatedRoutes = routes.features.length;
     var locatedRides = rides.features.length;
@@ -614,8 +622,8 @@
         style: style,
         center: [-87.63, 41.88],
         zoom: 11,
-        minZoom: 10,
-        maxZoom: 15,
+        minZoom: minZoom,
+        maxZoom: maxZoom,
         attributionControl: true
       });
       currentMap.addControl(new maplibregl.NavigationControl(), "top-right");

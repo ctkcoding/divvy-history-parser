@@ -1,5 +1,6 @@
 {# Explore-step map card. Filter controls live in the unified filter row
-   (explore.html); the canvas data-attribute contract for map.js is unchanged. #}
+   (explore.html); the canvas data-attribute contract for map.js also carries
+   data-min-zoom/data-max-zoom from the served PMTiles archive's header. #}
 <h2>Map</h2>
 <p class="hint">
   {% if simple_mode %}
@@ -48,7 +49,9 @@
 <div id="map" class="map-canvas"
      data-route-mode="{{ route_mode }}"
      data-endpoint-key="{{ map_endpoint_key or '' }}"
-     data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"></div>
+     data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"
+     data-min-zoom="{{ map_min_zoom }}"
+     data-max-zoom="{{ map_max_zoom }}"></div>
 <div id="map-status" class="hint"></div>
 {% else %}
 <p class="hint">Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.</p>

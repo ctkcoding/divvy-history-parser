@@ -7,9 +7,10 @@
 # - macOS additionally produces a double-clickable .app. Both platforms run
 #   windowed: the app opens its own native window (pywebview) and closing
 #   that window quits the app.
-# - The shrunk PMTiles archive (v1.1) is included when present at
-#   app/data/simple/chicago_simple.pmtiles; set DIVVY_WITH_MAP=0 to exclude
-#   it from an otherwise map-capable build.
+# - The shrunk PMTiles archive is included when present at
+#   app/data/simple/chicago_simple.pmtiles (committed; zoom 11-13 Chicago +
+#   Evanston, built by scripts/build_simple_pmtiles.sh). Set DIVVY_WITH_MAP=0
+#   to exclude it from an otherwise map-capable build.
 # - The version is stamped into app/version.py by the build scripts before
 #   this runs.
 

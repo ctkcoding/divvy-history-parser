@@ -39,6 +39,13 @@
   var statusEl = document.getElementById("alias-map-status");
   var closeButton = document.getElementById("alias-map-close");
   var canvas = document.getElementById("alias-map-canvas");
+  // Zoom clamp follows the served PMTiles archive (data-min-zoom/max-zoom).
+  var minZoom = parseInt(canvas.dataset.minZoom, 10);
+  var maxZoom = parseInt(canvas.dataset.maxZoom, 10);
+  if (!(minZoom >= 0 && maxZoom >= minZoom)) {
+    minZoom = 10;
+    maxZoom = 15;
+  }
 
   var protocol = new pmtiles.Protocol();
   maplibregl.addProtocol("pmtiles", protocol.tile);
@@ -268,7 +275,7 @@
 
     var bounds = boundsOf(focus);
     if (bounds) {
-      map.fitBounds(bounds, { padding: 40, maxZoom: 15 });
+      map.fitBounds(bounds, { padding: 40, maxZoom: Math.min(15, maxZoom) });
     }
     map.resize();
   }
@@ -281,6 +288,8 @@
         style: style,
         center: [-87.63, 41.88],
         zoom: 11,
+        minZoom: minZoom,
+        maxZoom: maxZoom,
         attributionControl: true
       });
       currentMap.addControl(new maplibregl.NavigationControl(), "top-right");
