@@ -1,10 +1,11 @@
 # Divvy History — Start Here
 
 Thank you for downloading Divvy History! This app keeps a private copy of
-your Divvy ride history on your own computer. It reads the HTML files that
-the companion browser extension captures, groups nearby stations ("home",
-"work", …), finds your repeated routes, estimates your yearly riding cost,
-and lets you export your map to Google Earth.
+your bike-share ride history — Divvy (Chicago), Citi Bike (New York City), or
+Capital Bikeshare (Washington DC) — on your own computer. It reads the HTML
+files that the companion browser extension captures, groups nearby stations
+("home", "work", …), finds your repeated routes, estimates your yearly riding
+cost, and lets you export your map to Google Earth.
 
 **You do not need to install Python, Flask, or anything else.** Everything
 the app runs on is inside the folder you downloaded.
@@ -57,8 +58,9 @@ service, explained in step 5). Your ride data never leaves your machine.
 
 ## 3. Install the browser extension and capture your rides
 
-You need a Divvy account and to be signed in to it. Your ride history lives in
-the Divvy account portal (the link in the Capture steps below opens it).
+You need an account with your bike-share system (Divvy, Citi Bike, or Capital
+Bikeshare) and to be signed in to it. Your ride history lives in that system's
+account portal (the extension's city buttons open it for you).
 
 **Chrome (recommended)**
 
@@ -76,9 +78,9 @@ restart — Chrome is easier for everyday use)
 
 **Capture**
 
-1. Open your Divvy ride history page:
-   <https://account.divvybikes.com/ride-history> (sign in if prompted). The
-   extension's **Open Divvy ride history** button opens it for you.
+1. Open your ride history page: click the extension's toolbar icon and press
+   the city button — **Chicago** (Divvy), **New York City** (Citi Bike), or
+   **Washington DC** (Capital Bikeshare). Sign in if prompted.
 2. Click the **Rip All Rides** button the extension added. It expands
    everything and downloads one HTML file.
 3. The file lands in your **Downloads** folder, named after the page, like
@@ -88,8 +90,10 @@ restart — Chrome is easier for everyday use)
 ## 4. Upload your ride history
 
 1. In the app window, make sure you're on the **Upload** step.
-2. Click **Choose HTML file** and pick the file from your Downloads folder.
-3. Click **Upload**. Rides that parsed cleanly become your ride history.
+2. Choose your city system (Divvy / Citi Bike / Capital Bikeshare) — the
+   import is stored in that city's workspace.
+3. Click **Choose HTML file** and pick the file from your Downloads folder.
+4. Click **Upload**. Rides that parsed cleanly become your ride history.
    Anything the app couldn't read shows up under **Data Cleanup** — the app
    tells you exactly what to do with each one (fix it, or discard it).
 
@@ -98,7 +102,7 @@ restart — Chrome is easier for everyday use)
 The **Explore** step shows your individual rides, your repeated routes, and
 station groups.
 
-- Most station names get their map location automatically from the Divvy
+- Most station names get their map location automatically from your system's
   station list built into the app — **no internet needed**.
 - A few unusual names may need a lookup: click **Look up location** on the
   "Locations that need fixing" card. That one button uses the free online
@@ -118,15 +122,19 @@ On the **Explore** step, use **Take your map with you**:
 ## 7. See your yearly riding cost
 
 The **Cost** step models your projected annual riding cost with adjustable
-assumptions (membership vs. single rides, e-bike share, parking, tax).
+assumptions (membership vs. single rides, e-bike share, parking, tax). The cost
+model is tuned for Divvy (Chicago) today; for New York City and Washington DC it
+shows the Chicago rates as a clearly flagged placeholder until those systems'
+published pricing is modeled.
 
 ## 8. Where your data lives
 
-Everything is one file: `divvy.db`, inside your **DivvyHistory** folder in
-your home directory (`C:\Users\you\DivvyHistory` on Windows,
-`/Users/you/DivvyHistory` on macOS). To back everything up, copy that one
-file. The **Upload** page has an **Open my data folder** button that takes
-you straight there.
+Your rides are stored per city — one database file per system (Chicago is
+`divvy.db`, New York City is `citibike.db`, Washington DC is
+`capitalbikeshare.db`) — inside your **DivvyHistory** folder in your home
+directory (`C:\Users\you\DivvyHistory` on Windows, `/Users/you/DivvyHistory` on
+macOS). To back everything up, copy that folder. The **Upload** page has an
+**Open my data folder** button that takes you straight there.
 
 - **Start over** clears the wizard's steps but keeps your data.
 - **Quit** (bottom of any page) stops the app; closing the app window also

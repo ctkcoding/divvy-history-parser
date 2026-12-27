@@ -1,12 +1,15 @@
 # divvy-history-parser
 
-Parse, normalize, and review my Divvy ride history locally.
+Parse, normalize, and review my bike-share ride history locally. Divvy
+(Chicago), Citi Bike (New York City), and Capital Bikeshare (Washington, DC)
+are all Lyft-operated portals serving the same ride-history page, so one
+extension and parser cover all three; each city gets its own isolated workspace.
 
 ## Summary
 
-1. **Browser extension** — a generic page-HTML ripper that expands Divvy ride cards and downloads the full page HTML.
+1. **Browser extension** — a generic page-HTML ripper that expands bike-share ride cards and downloads the full page HTML.
 2. **Parser** — `parser/ride_parser.py` extracts structured ride records from the downloaded HTML. The legacy `parser/divvy.py` CLI/CSV workflow has been retired.
-3. **Local Flask app** — uploads extension HTML into SQLite, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, models annual future-ride cost from `pricing.md`, and renders an offline Chicago map of stations/routes.
+3. **Local Flask app** — uploads extension HTML into a per-city SQLite database, manages station aliases, aggregates routes by frequency, supports route review/striking, quarantines import issues, models annual future-ride cost from `pricing.md` (Chicago today; NYC/DC flagged TBD), and renders an offline map of stations/routes for the active city.
 
 ## Extension workflow
 
@@ -24,12 +27,13 @@ Firefox):
   → pick any file in `web-extension/` (e.g. `manifest.json`). Temporary add-ons are
   removed when the browser restarts, so re-add after each restart.
 
-To rip your data: sign in and open your ride history at
-<https://account.divvybikes.com/ride-history>, click the extension's toolbar icon,
-and press **Rip All Rides** (Load All Rides → Ride Details → Rip Page, automatically).
-The manual **Load All Rides**, **Ride Details**, and **Rip Page** buttons remain
-available, and the popup has an **Open Divvy ride history** button. Downloads are
-named `<sanitized page title>-<timestamp>.html` and land in your Downloads folder.
+To rip your data: sign in and open your ride history — the extension popup has
+three city buttons (**Chicago** / Divvy, **New York City** / Citi Bike,
+**Washington DC** / Capital Bikeshare) that open the matching portal — click the
+extension's toolbar icon, and press **Rip All Rides** (Load All Rides → Ride
+Details → Rip Page, automatically). The manual **Load All Rides**, **Ride
+Details**, and **Rip Page** buttons remain available. Downloads are named
+`<sanitized page title>-<timestamp>.html` and land in your Downloads folder.
 
 ## App usage
 
@@ -45,7 +49,7 @@ Run the local web app:
 parser/venv/bin/python app/server.py
 ```
 
-The SQLite database lives at `app/data/divvy.db` and is gitignored. Upload the latest extension capture through the web UI. The pages are:
+The SQLite database lives at `app/data/divvy.db` for Chicago (gitignored); NYC and DC use sibling `app/data/citibike.db` / `app/data/capitalbikeshare.db` files. The Upload page carries a city-system picker (default = the active city) and a compact city switcher near the wizard bar changes the active workspace. Upload the latest extension capture through the web UI and choose the matching system. The pages are:
 
 - **Upload** — import HTML, show import counts, and explain complete/error/collapsed/duplicate handling.
 - **Rides** — raw parsed ride data in two sections: normalized rides (raw station names plus alias badges, status/cleaned badges) and pending/discarded quarantine cards with status badges and counts. An upload dropdown filters both sections, and each section paginates at 200 rows independently.

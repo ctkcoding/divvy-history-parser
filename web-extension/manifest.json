@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Page-HTML-Ripper",
-  "version": "1.0",
-  "description": "Download the full HTML of the current page.",
+  "version": "1.1",
+  "description": "Download the full HTML of the current page — including Lyft bike-share ride-history portals (Divvy, Citi Bike, Capital Bikeshare).",
   "icons": {
     "48": "icons/icon.png"
   },

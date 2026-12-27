@@ -1,0 +1,10 @@
+{# Compact city workspace switcher. City selection is orthogonal to wizard
+   progress, so wizard_visited is preserved untouched. #}
+<form class="city-switcher" action="{{ url_for('city_select') }}" method="get" aria-label="Active city">
+  <span class="city-switcher-label">City workspace:</span>
+  {% for c in cities %}
+  <button type="submit" name="city" value="{{ c.key }}" title="{{ c.system }}"
+          {% if c.key == active_city_key %}class="active"{% endif %}>{{ c.label }}</button>
+  {% endfor %}
+  <span class="hint">viewing {{ city.label }} ({{ city.system }})</span>
+</form>

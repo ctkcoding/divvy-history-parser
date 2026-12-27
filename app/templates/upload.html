@@ -21,7 +21,7 @@
 <section class="card">
   <h2>Start here</h2>
   <ol class="intro-steps">
-    <li><strong>Capture your rides</strong> — Install the included browser extension (in the <code>browser-extension</code> folder of this download; the README has the exact steps), open divvy.com, sign in, and click <strong>Rip All Rides</strong>. The file downloads to your Downloads folder as an HTML file named after the page.</li>
+    <li><strong>Capture your rides</strong> — Install the included browser extension (in the <code>browser-extension</code> folder of this download; the README has the exact steps), open your {{ city.system }} ride-history page ({{ city.ride_history_url }}), sign in, and click <strong>Rip All Rides</strong>. The file downloads to your Downloads folder as an HTML file named after the page.</li>
     <li><strong>Upload it</strong> — Choose that HTML file in the upload form below.</li>
     <li><strong>Explore and export</strong> — Follow the wizard to browse rides, group stations, ignore routes you no longer need, and download your map for Google Earth.</li>
   </ol>
@@ -30,15 +30,21 @@
 
 <section class="card">
   <h2>Upload ride history</h2>
-  <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension.</p>
+  <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension. Choose which bike-share system the capture came from — the import is stored in that city's workspace.</p>
   <form class="row" action="{{ url_for('upload_page') }}" method="post" enctype="multipart/form-data">
-    <label class="pickbtn">Choose HTML file<input type="file" name="file" accept=".html,.htm"></label>
+    <label for="upload-city">City system</label>
+    <select id="upload-city" name="city" required>
+      {% for c in cities %}
+      <option value="{{ c.key }}" {% if c.key == active_city_key %}selected{% endif %}>{{ c.label }} ({{ c.system }})</option>
+      {% endfor %}
+    </select>
+    <label class="pickbtn">Choose HTML file<input type="file" name="file" accept=".html,.htm" required></label>
     <button type="submit">Upload</button>
   </form>
-  <p class="hint">Uploads are capped at 20 MB and validated for HTML containing Divvy ride cards.</p>
+  <p class="hint">Uploads are capped at 20 MB and validated for HTML containing ride cards.</p>
   {% if simple_mode %}
   <p class="hint">
-    Your data lives in one folder (one database file).
+    Your data lives in one folder (one database per city).
     <form class="inline" action="{{ url_for('open_data_folder') }}" method="post">
       <button type="submit">Open my data folder</button>
     </form>
@@ -51,13 +57,14 @@
   {% if imports %}
   <table>
     <tr>
-      <th>Filename</th><th>Imported at</th><th>Complete</th><th>Error</th>
+      <th>Filename</th><th>City</th><th>Imported at</th><th>Complete</th><th>Error</th>
       <th>Collapsed</th><th>Duplicates</th>
       {% if not simple_mode %}<th>Markup signature</th>{% endif %}
     </tr>
     {% for import in imports %}
     <tr>
       <td>{{ import.filename }}</td>
+      <td>{{ city_labels.get(import.city, import.city) }}</td>
       <td>{{ import.imported_at }}</td>
       <td><span class="badge ok">{{ import.complete_count }}</span></td>
       <td><span class="badge {% if import.error_count %}bad{% endif %}">{{ import.error_count }}</span></td>

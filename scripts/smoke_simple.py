@@ -204,21 +204,47 @@ def main() -> int:
         assert features, "GeoJSON export has no features"
         print("[smoke] KML/GeoJSON exports look good")
 
-        # The bundled PMTiles archive must be served with range support and
-        # be the committed zoom 11-13 artifact (header compared byte-for-byte).
+        # The bundled PMTiles archives must be served with range support and be
+        # the committed zoom 11-13 artifacts (headers compared byte-for-byte,
+        # plus per-city header zoom assertions). Chicago also keeps its
+        # /map/tiles/chicago.pmtiles compatibility path and the active-city
+        # /map/tiles.pmtiles route.
         if not args.no_tiles:
+            simple_dir = REPO_ROOT / "app" / "data" / "simple"
+            checked_any = False
+            for bundle in sorted(simple_dir.glob("*_simple.pmtiles")):
+                city_key = bundle.name[: -len("_simple.pmtiles")]
+                if not bundle.exists():
+                    continue
+                checked_any = True
+                expected_header = bundle.read_bytes()[:PMV3_HEADER_SIZE]
+                status, header = _get_range(
+                    f"{base}/map/tiles/{city_key}.pmtiles", 0, PMV3_HEADER_SIZE - 1
+                )
+                assert status == 206, f"{city_key} tile archive range request returned {status}"
+                assert header == expected_header, (
+                    f"served {city_key} tile archive differs from the bundled artifact"
+                )
+                # Simple bundles are zoom 11-13; assert the served header clamps.
+                assert header[100] == 11 and header[101] == 13, (
+                    f"{city_key} bundle is not zoom 11-13 (min {header[100]}, max {header[101]})"
+                )
+                print(f"[smoke] {city_key} tile archive serves its PMTiles header (z11-13)")
+
+            # The active-city route serves Chicago by default (byte-compare).
             if SIMPLE_TILES.exists():
                 expected_header = SIMPLE_TILES.read_bytes()[:PMV3_HEADER_SIZE]
                 status, header = _get_range(
-                    f"{base}/map/tiles/chicago.pmtiles", 0, PMV3_HEADER_SIZE - 1
+                    f"{base}/map/tiles.pmtiles", 0, PMV3_HEADER_SIZE - 1
                 )
-                assert status == 206, f"tile archive range request returned {status}"
+                assert status == 206, f"active tile archive range request returned {status}"
                 assert header == expected_header, (
-                    "served tile archive differs from the bundled artifact"
+                    "served active tile archive differs from the bundled Chicago artifact"
                 )
-                print("[smoke] bundled tile archive serves its PMTiles header")
-            else:
-                print("[smoke] committed tile artifact absent; skipping tile check")
+                print("[smoke] active-city tile route serves the Chicago PMTiles header")
+
+            if not checked_any:
+                print("[smoke] committed tile artifacts absent; skipping tile check")
 
         _expect_status(f"{base}/patterns", 404)
         _expect_status(f"{base}/review", 404)

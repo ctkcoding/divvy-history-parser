@@ -9,8 +9,10 @@
     #captureBtn {display:block; width:100%; margin:0 0 10px; padding:0.75rem 1rem; font-size:1.1rem; font-weight:bold; background:#4caf50; color:#fff; border:0; border-radius:4px; cursor:pointer;}
     .secondaryButtons {display:flex; gap:6px;}
     .secondaryButtons button {flex:1; min-width:0; margin:0; padding:0.5rem 0.5rem; white-space:normal; line-height:1.2; text-align:center;}
-    #openDivvyBtn {display:block; width:100%; margin:10px 0 0; padding:0.5rem 1rem; font-size:0.9rem; background:#fff; color:#1a73e8; border:1px solid #c3d6f2; border-radius:4px; cursor:pointer;}
-    #openDivvyBtn:hover {background:#f5f9ff; border-color:#1a73e8;}
+    .cityLinks {display:flex; gap:6px; margin-top:0;}
+    .cityLinksLabel {margin:10px 0 4px; font-size:0.85rem; color:#444;}
+    .cityLinks button {flex:1; min-width:0; margin:0; padding:0.5rem 0.4rem; font-size:0.78rem; background:#fff; color:#1a73e8; border:1px solid #c3d6f2; border-radius:4px; cursor:pointer; white-space:normal; line-height:1.2; text-align:center;}
+    .cityLinks button:hover {background:#f5f9ff; border-color:#1a73e8;}
     #progressContainer {margin-top:8px;}
     #progressBarContainer {background:#e0e0e0; border-radius:4px; height:6px; width:100%; overflow:hidden;}
     #progressBarFill {background:#4caf50; height:100%; width:0%; transition:width 0.2s;}
@@ -24,7 +26,12 @@
     <button id="rideOverviewBtn">Ride Details</button>
     <button id="ripBtn">Rip Page</button>
   </div>
-  <button id="openDivvyBtn" type="button">Open Divvy ride history</button>
+  <p class="cityLinksLabel">pull up my ride history for:</p>
+  <div class="cityLinks">
+    <button type="button" data-url="https://account.divvybikes.com/ride-history" title="Divvy (Chicago)">Chicago</button>
+    <button type="button" data-url="https://account.citibikenyc.com/ride-history" title="Citi Bike (New York City)">New York City</button>
+    <button type="button" data-url="https://account.capitalbikeshare.com/ride-history" title="Capital Bikeshare (Washington, DC)">Washington DC</button>
+  </div>
 
   <div id="progressContainer">
     <div id="progressBarContainer">

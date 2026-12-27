@@ -68,7 +68,7 @@
     <option value="" {% if not selected_import_id %}selected{% endif %}>All imports</option>
     {% for option in import_options %}
     <option value="{{ option.id }}" {% if option.id == selected_import_id %}selected{% endif %}>
-      {{ option.filename }} — {{ option.imported_at }} ({{ option.complete_count }} complete, {{ option.error_count }} error, {{ option.collapsed_count }} collapsed, {{ option.duplicate_count }} duplicate)
+      {{ city_labels.get(option.city, option.city) }} · {{ option.filename }} — {{ option.imported_at }} ({{ option.complete_count }} complete, {{ option.error_count }} error, {{ option.collapsed_count }} collapsed, {{ option.duplicate_count }} duplicate)
     </option>
     {% endfor %}
   </select>

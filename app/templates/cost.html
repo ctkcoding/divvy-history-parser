@@ -2,6 +2,17 @@
 {% import "_pagination.html" as pagination %}
 {% block title %}Cost{% endblock %}
 {% block content %}
+{% if active_city_key != 'chicago' %}
+<section class="card">
+  <p class="hint">
+    <strong>Pricing for {{ city.label }} ({{ city.system }}) is not modeled yet.</strong>
+    The rates below are the Chicago / Divvy defaults from <code>pricing.md</code>, shown only as
+    a placeholder. Citi Bike and Capital Bikeshare have different single-ride, member, and
+    e-bike terms; modeled numbers for {{ city.label }} ship once those rates are verified against
+    the operator's published pricing.
+  </p>
+</section>
+{% endif %}
 <section class="card">
   <h2>Annual future-ride cost</h2>
   <p class="hint">Rate rules come from <code>pricing.md</code>; parking and tax assumptions are configurable defaults. Struck routes are excluded from this future-needs/cost view.</p>

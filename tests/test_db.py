@@ -291,3 +291,64 @@ def test_init_db_migrates_legacy_routes_and_preserves_decisions():
     assert conn.execute("SELECT COUNT(*) FROM routes").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM route_decisions").fetchone()[0] == 1
     conn.close()
+
+
+def test_imports_city_column_defaults_to_chicago(memory_db):
+    columns = {
+        row["name"] for row in memory_db.execute("PRAGMA table_info(imports)").fetchall()
+    }
+    assert "city" in columns
+
+    import_id = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash) VALUES ('a.html', 'hash-a')"
+    ).lastrowid
+    row = memory_db.execute(
+        "SELECT city FROM imports WHERE id = ?", (import_id,)
+    ).fetchone()
+    assert row["city"] == "chicago"
+
+
+def test_init_db_migrates_legacy_imports_table_adding_city():
+    conn = connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE imports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            html_hash TEXT NOT NULL UNIQUE,
+            markup_signature TEXT,
+            complete_count INTEGER NOT NULL DEFAULT 0,
+            error_count INTEGER NOT NULL DEFAULT 0,
+            collapsed_count INTEGER NOT NULL DEFAULT 0,
+            duplicate_count INTEGER NOT NULL DEFAULT 0,
+            imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO imports (filename, html_hash) VALUES ('legacy.html', 'hash-legacy')"
+    )
+    conn.commit()
+
+    # Pre-migration: no city column.
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(imports)").fetchall()}
+    assert "city" not in columns
+
+    init_db(conn)
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(imports)").fetchall()}
+    assert "city" in columns
+    row = conn.execute("SELECT city FROM imports WHERE filename = 'legacy.html'").fetchone()
+    assert row["city"] == "chicago"
+    conn.close()
+
+
+def test_import_options_includes_city(memory_db):
+    import_id = memory_db.execute(
+        "INSERT INTO imports (filename, html_hash, city) VALUES ('nyc.html', 'hash-nyc', 'nyc')"
+    ).lastrowid
+    memory_db.commit()
+    options = db.import_options(memory_db)
+    assert len(options) == 1
+    assert options[0]["city"] == "nyc"
+    assert options[0]["filename"] == "nyc.html"

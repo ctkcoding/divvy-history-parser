@@ -1,13 +1,14 @@
 // popup.js – popup logic
 const api = (typeof browser !== 'undefined') ? browser : chrome;
 
-// Divvy ride-history page (account portal). Opening it here spares users from
-// hunting for the URL; the rip buttons below then act on this tab once active.
-const RIDE_HISTORY_URL = 'https://account.divvybikes.com/ride-history';
-
-document.getElementById('openDivvyBtn').addEventListener('click', () => {
+// Quick links to each supported system's ride-history page. All three portals
+// serve the same Lyft ride-history SPA, so the same rip buttons below work on
+// whichever tab is active. Each button carries its target in data-url.
+document.querySelector('.cityLinks').addEventListener('click', (event) => {
+  const btn = event.target.closest('button[data-url]');
+  if (!btn) return;
   try {
-    const result = api.tabs.create({ url: RIDE_HISTORY_URL });
+    const result = api.tabs.create({ url: btn.dataset.url });
     if (result && typeof result.catch === 'function') result.catch(() => {});
   } catch (e) {
     // Tab creation can fail only in exotic contexts; ignore so the popup stays usable.

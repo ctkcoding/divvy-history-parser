@@ -4,9 +4,9 @@
 <h2>Map</h2>
 <p class="hint">
   {% if simple_mode %}
-  Chicago map built into the app. Station locations resolve offline from the bundled Divvy station list; stray names use a free online lookup service (photon.komoot.io).
+  {{ city.label }} map built into the app. Station locations resolve offline from the bundled {{ city.system }} station list; stray names use a free online lookup service (photon.komoot.io).
   {% else %}
-  Offline Chicago map using local Protomaps PMTiles and a self-hosted Photon geocoder. No external map or geocoder requests are made.
+  Offline {{ city.label }} map using local Protomaps PMTiles and a self-hosted Photon geocoder. No external map or geocoder requests are made.
   {% endif %}
 </p>
 <p class="attribution">Protomaps © OpenStreetMap contributors</p>

@@ -14,6 +14,7 @@
 # - The version is stamped into app/version.py by the build scripts before
 #   this runs.
 
+import glob
 import os
 import sys
 
@@ -24,27 +25,32 @@ block_cipher = None
 # SPECPATH is the directory of this spec file (scripts/); the repo root is its parent.
 REPO_ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 
+# Bundle every present station snapshot CSV (Divvy/Citi Bike/Capital Bikeshare)
+# alongside the templates/static trees.
+station_csvs = sorted(glob.glob(os.path.join(REPO_ROOT, "app", "data", "*_stations.csv")))
+
 datas = [
     (os.path.join(REPO_ROOT, "app", "templates"), "app/templates"),
     (os.path.join(REPO_ROOT, "app", "static"), "app/static"),
-    (
-        os.path.join(REPO_ROOT, "app", "data", "divvy_stations.csv"),
-        "app/data",
-    ),
 ]
+for csv_path in station_csvs:
+    datas.append((csv_path, "app/data"))
 
 # pywebview injects JS bridge assets at runtime; the contrib hook only
 # collects webview/lib (Windows DLLs), so gather the js/ payload here.
 datas += collect_data_files("webview", subdir="js")
 
+# Bundle every present simple-app tile archive (one per city). Missing files are
+# skipped as before; DIVVY_WITH_MAP=0 force-excludes all of them.
 with_map = os.environ.get("DIVVY_WITH_MAP", "1") != "0"
-tiles = os.path.join(REPO_ROOT, "app", "data", "simple", "chicago_simple.pmtiles")
-if with_map and os.path.isfile(tiles):
-    datas.append((tiles, "app/data/simple"))
+if with_map:
+    for tiles in sorted(glob.glob(os.path.join(REPO_ROOT, "app", "data", "simple", "*_simple.pmtiles"))):
+        datas.append((tiles, "app/data/simple"))
 
 hiddenimports = [
     "app",
     "app.aliases",
+    "app.cities",
     "app.cost",
     "app.db",
     "app.export",

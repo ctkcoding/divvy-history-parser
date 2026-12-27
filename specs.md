@@ -32,3 +32,35 @@ This repo should cover two main parts. one is simple and the other has a few lin
   - map tiles come from a host-mounted local PMTiles file; attribution is “Protomaps © OpenStreetMap contributors”
   - the Chicago tile archive covers east Chicago/lakefront beyond -87.50 (bounds `-87.95,41.60`–`-87.30,42.15`); open-lake tile `z10/263/380` renders boundaries/earth/places/water, while south-lakefront `z10/263/381` and downtown `z10/262/380` include roads and landuse; dense route lines use zoom-scaled opacity/width so streets remain visible behind routes, and the map background uses beige `#e2dfda` rather than grey
   - enabling the map backend starts Photon locally; disabling stops it, and app exit terminates it
+
+## Multi-city support
+
+The extension and parser are host-agnostic: Divvy (Chicago), Citi Bike (New York
+City), and Capital Bikeshare (Washington, DC) are Lyft-operated portals serving
+the same ride-history SPA, so one capture flow and one parser cover all three.
+Everything that differs per city lives in a single registry (`app/cities.py`).
+
+- Cities are keyed `chicago|nyc|dc`; the default active city is `chicago` so
+  existing archives, databases, and behavior are unchanged for current users.
+- Each city has its own workspace: a separate SQLite database
+  (`divvy.db` / `citibike.db` / `capitalbikeshare.db`), its own full and
+  simple-app PMTiles archives, and its own bundled station-snapshot CSV.
+  Databases are per-city (never blended); `Country = US` for all three.
+- The Upload page carries a city-system picker (default = active city); the
+  upload labels the import AND switches the active city. A compact city
+  switcher near the wizard bar changes the active workspace without touching
+  wizard progress.
+- Imports are labeled with their city (denormalized `imports.city`); the Upload
+  table and Explore import dropdown show the city label.
+- Station resolution, Photon query biasing (bbox/center/city/state), map
+  tiles, and the bundled station snapshot are all per-city. The legacy
+  `divvy_snapshot` source value is reused for every city as "bundled system
+  snapshot".
+- Station snapshots for NYC and DC are generated from the operators' live GBFS
+  `station_information` feeds (`scripts/build_station_snapshots.py`); the
+  committed Chicago Socrata snapshot is never overwritten.
+- Cost modeling ships for Chicago only; NYC/DC show a clearly flagged TBD
+  banner (Chicago rates as a placeholder) until their published pricing is
+  verified.
+- The browser extension popup offers one click-link per system's ride-history
+  page; the manifest is bumped to 1.1 with no permission changes.

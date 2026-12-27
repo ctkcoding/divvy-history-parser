@@ -508,3 +508,175 @@ Upload the current capture, confirm raw fields/counts, filter by upload, assign 
 - PMTiles and Photon DB are host-mounted and excluded from the image; the container bundles Java 21 and the pinned Photon jar. The PMTiles archive is 75 MB with bounds `(-87.95, 41.60)`–`(-87.30, 42.15)`, zoom-scaled route opacity/width, beige `#e2dfda` background, MapLibre error status updates, and no stale temporary tile/zoom logs. Build scratch artifacts are cleaned up; future PMTiles rebuilds require reinstalling the `pmtiles` CLI or setting `PMTILES_BIN`.
 - Tests mock Photon HTTP/subprocess, use the committed PMTiles fixture, and do not hit external services.
 - Parser and app tests pass with `parser/venv/bin/python -m pytest tests`.
+
+## Multi-city support (Chicago + NYC + Washington DC)
+
+All three supported systems — Divvy (Chicago), Citi Bike (New York City), and
+Capital Bikeshare (Washington, DC) — are Lyft-operated portals that serve the
+same ride-history SPA, so the extension and parser are host-agnostic and one
+capture flow covers every city. Everything that differs per city lives in a
+single registry, `app/cities.py` (`CityConfig` dataclass + `CHICAGO`/`NYC`/`DC`
+configs, `CITIES`, `CITY_ORDER`, `DEFAULT_CITY="chicago"`, `get_city`,
+`is_valid_city`, `city_list`, `SNAPSHOT_SOURCE`).
+
+### Phase 0 — parser validation findings
+
+The plan called for signing into `account.citibikenyc.com/ride-history` and
+`account.capitalbikeshare.com/ride-history` with the current extension and
+parsing real captures. **We cannot sign into those portals** (no accounts
+available in this environment), so real NYC/DC captures were not taken. Instead:
+
+- The parser is confirmed host-agnostic by construction: `parser/ride_parser.py`
+  keys off stable `data-testid` anchors (`DATA_TESTID_RIDE_OVERVIEW_CARD`,
+  `DATA_TESTID_RIDE_DETAILS_CONTAINER`, `DATA_TESTID_RIDE_DETAILS_INFO`,
+  `DATA_TESTID_RIDE_DETAILS_ERROR`) with styled-components class fallbacks.
+  All three portals are the same Lyft frontend, so the testids are shared.
+  `ingest.validate_html` only looks for `<html`/`<body`/`CARD_TESTID`/
+  `WRAPPER_CLASS`, none of which are city-specific.
+- Synthetic per-city fixtures were committed — `tests/fixtures/nyc_complete.html`
+  and `tests/fixtures/dc_complete.html` — patterned exactly on the existing
+  `complete.html` and using real station names from the generated GBFS snapshots
+  (`1 Ave & E 110 St`/`1 Ave & E 118 St` for NYC; `10th & E St NW`/`10th & G St
+  NW` for DC) so CI covers all three markup paths and the snapshot resolvers.
+- The only city-specific parser-adjacent copy was the "No ride cards were found"
+  / "does not look like HTML with ride cards" wording in `app/ingest.py`
+  ("Divvy ride cards" → "ride cards"), a copy-only change.
+
+**Action item for a future session:** when portal access is available, repeat
+Phase 0 with real captures and confirm zero `parse_error` records on both NYC and
+DC before relying on the synthetic fixtures alone.
+
+### City registry and workspaces
+
+- Cities are keyed `chicago|nyc|dc`; the default active city is `chicago`, so
+  existing archives, databases, and behavior are unchanged for current users.
+  Every existing Chicago test passes without edits to Chicago fixtures/paths.
+- Each city has an isolated workspace: its own SQLite database
+  (`divvy.db` / `citibike.db` / `capitalbikeshare.db`), its own full and
+  simple-app PMTiles archives, and its own bundled station-snapshot CSV.
+  Databases are per-city (never blended); `Country = US` for all three.
+- `app/db.py` adds a denormalized `imports.city TEXT NOT NULL DEFAULT 'chicago'`
+  column (schema + `migrate_imports_city()` for legacy DBs); `import_options()`
+  selects `city`. The `station_locations.source` CHECK keeps the legacy
+  `divvy_snapshot` value, reinterpreted as "bundled system snapshot" for every
+  city (no table rebuild).
+- `app/server.py` keeps `DB_PATH`/`PMTILES_PATH` module globals as the *Chicago*
+  base (env + test-overridable). `city_db_path(city)` returns `DB_PATH` verbatim
+  for Chicago and `Path(DB_PATH).parent / <db_filename>` for others;
+  `city_pmtiles_path(city)` returns `PMTILES_PATH` for Chicago and resolves a
+  sibling beside it, picking `simple_tiles` when the base name ends
+  `_simple.pmtiles` else `full_tiles`. `active_city()` reads the session
+  (`CITY_SESSION_KEY="city"`), defaulting to Chicago outside a request. The
+  active city drives `db_conn()`, `map_tiles_available()`, `map_zoom_bounds()`,
+  and every per-city `geo.*` call.
+- Upload: `upload_page` reads+validates `city`, sets the session city, and
+  ingests via `city_db_path(city)`/`city=city`. A new `/city/select` route
+  (GET/POST, same-origin-referrer-guarded redirect) switches the workspace
+  without touching `wizard_visited`. A Jinja context processor injects
+  `active_city_key`/`city`/`city_config`/`cities`/`city_labels`/`city_systems`
+  into every template.
+- Templates: `upload.html` gains a city-system `<select>` (default = active
+  city) and a City column in the imports table; `_city_switcher.html` (a compact
+  GET form of three buttons) is included from `base.html` near the wizard bar;
+  `explore.html` labels the import dropdown with the city; `_map_card.html` and
+  the simple-app checklist copy are per-city; `cost.html` shows a per-city TBD
+  banner for NYC/DC. The footer references the active city's DB file.
+- Tile serving: `_serve_pmtiles` + three routes — `/map/tiles/chicago.pmtiles`
+  (compatibility, always the configured Chicago archive), `/map/tiles.pmtiles`
+  (the *active* city's archive), and `/map/tiles/<city_key>.pmtiles` (per-city,
+  404 for unknown cities). `map.js`/`aliases-map.js`/`review-map.js` point at
+  `/map/tiles.pmtiles`.
+
+### Station snapshots and geocoding
+
+- `app/geo.py` gained a `city` parameter (default Chicago) on the per-city
+  functions (`load_station_snapshot`, `parse_address`, `resolve_station`,
+  `sync_station_locations`, `alias_map_focus`, `route_map_data`,
+  `route_map_focus`); `load_divvy_snapshot()` remains a Chicago alias so
+  `test_geo.py` stays green. Photon error strings are per-city
+  (`f"No {cfg.city} address match from Photon"` — Chicago reproduces the exact
+  old string). All bbox constants come from `cfg.bbox`.
+- `scripts/build_station_snapshots.py` (+ `.sh` wrapper) fetches each operator's
+  live GBFS `station_information.json` feed and writes a CSV with the columns
+  `geo.load_station_snapshot` reads (`station_name,latitude,longitude`) plus
+  `id,short_name,capacity` for provenance (extra columns ignored). Rows are
+  sorted by name and exact-duplicate names are dropped only when their
+  coordinates agree (numbered variants stay ambiguous by the existing rules).
+  It uses certifi's CA bundle when available (the venv's bundled Python ships
+  without system CAs). The committed Chicago Socrata snapshot is never
+  overwritten; `--divvy` writes a refreshed Divvy CSV to a scratch path.
+- Generated and committed: `app/data/citibike_stations.csv` (2519 stations,
+  lat 40.6112–40.9124, lon −74.0981…−73.8323; 2 ambiguous duplicate-name rows
+  dropped) and `app/data/capitalbikeshare_stations.csv` (883 stations,
+  lat 38.7110–39.1258, lon −77.4194…−76.8255). GBFS `name` values match the
+  ride-history station strings nearly verbatim (same Lyft backend).
+
+### Photon (multi-region, single index)
+
+`scripts/filter_photon_dump.py` was generalized from a single Chicago bbox to a
+list of region bboxes drawn from `app/cities.py` (keeps places intersecting any
+region); `CHICAGO_BBOX` remains as a backwards-compatible alias. One Photon
+index serves every city with query-time biasing. `scripts/build_photon_db.sh`
+comments/echo now say multi-region. **The actual rebuild (5 GB USA dump, ~1.6 GB
+filtered JSONL, 198 MB DB) was not run here** — it needs network + disk; the
+existing Chicago-only DB keeps working for Chicago-only users until rebuilt.
+
+### Tiles (scripts ready, builds deferred)
+
+`scripts/build_pmtiles.sh` and `scripts/build_simple_pmtiles.sh` are now
+parameterized with `CITY=chicago|nyc|dc` (default Chicago, unchanged defaults).
+Per-city scopes:
+
+| city | full bbox (z10–15) | simple z13 range | simple tiles | simple inset bbox |
+|------|--------------------|------------------|--------------|-------------------|
+| chicago | `-88.019,41.588,-87.241,42.168` | x 2094–2104, y 3038–3051 | 212 | `-87.97841562,41.64017838,-87.49521719,42.09812241` |
+| nyc | `-74.366,40.465,-73.603,41.044` | x 2408–2417, y 3072–3084 | 177 (12/35/130) | `-74.17958750,40.54730023,-73.74033438,40.97979807` |
+| dc | `-77.420,38.608,-76.666,39.187` | x 2332–2349, y 3125–3141 | 412 (25/81/306) | `-77.51943125,38.61697046,-76.72861563,39.19810535` |
+
+The simple bbox is the tile-aligned zoom-13 range inset 1e-4°, so a single
+`pmtiles extract --bbox --minzoom=11 --maxzoom=13` yields exactly the tile count
+(verified: the formula reproduces the Chicago committed bbox and the NYC/DC
+counts 177/412). `build_simple_pmtiles.sh` verifies all z11/z12/z13 tiles present
+plus edge-adjacent/out-of-range absence. **The NYC/DC archive builds were not run
+here** (need the `pmtiles` CLI + a ~GB Protomaps download); Chicago's committed
+bundle is unchanged. `.gitignore` widened from `app/data/chicago.pmtiles` to
+`app/data/*.pmtiles` (non-recursive, so the committed `app/data/simple/` bundles
+stay tracked).
+
+### Packaging and smoke test
+
+`scripts/simple.spec` globs every present `app/data/*_stations.csv` and every
+`app/data/simple/*_simple.pmtiles` (missing files skipped; `DIVVY_WITH_MAP=0`
+excludes all tiles) and adds `app.cities` to `hiddenimports`. `app/simple.py`
+`_bundle_tiles` resolves a city→path dict (Chicago drives `PMTILES_PATH`; the
+server derives siblings); `_seed` sets `map_enabled=1` per city whose archive
+ships. `scripts/smoke_simple.py` byte-compares each present bundle at
+`/map/tiles/<city>.pmtiles`, asserts the served header clamps to zoom 11–13, and
+keeps the active-city `/map/tiles.pmtiles` Chicago byte-compare.
+
+### Extension
+
+`web-extension/popup.html` replaces the single "Open Divvy ride history" button
+with a "pull up my ride history for:" label + three smaller buttons
+(Chicago / New York City / Washington DC, each `data-url`); `popup.js` uses one
+delegated click listener (`api.tabs.create`, same try/catch + `result.catch`
+safety); `manifest.json` bumps `version` to `1.1` (no permission changes —
+`host_permissions` is already `<all_urls>`); `README.md` mentions all three
+systems. No xpi artifact exists in the repo, so none was rebuilt.
+
+### Cost
+
+Chicago-only for first ship. NYC/DC show a clearly flagged TBD banner on the
+Cost page (Chicago/Divvy rates from `pricing.md` as a placeholder) until their
+published single-ride/member/e-bike pricing is verified; no modeled numbers ship
+for NYC/DC yet.
+
+### Tests
+
+`tests/test_cities.py` (registry), per-city additions to `test_db.py`
+(`imports.city` column + legacy migration + `import_options` city),
+`test_ingest.py` (city labeling, unknown-city default, per-city fixture parse),
+and `test_server.py` (`city_db_path`/`city_pmtiles_path` resolution, upload-with-
+city per-city DB isolation, `/city/select` switch + unknown rejection, upload
+page city picker/switcher). The `server_client` fixture cleans up per-city DBs
+beside the Chicago one. Full suite: 295 passed.

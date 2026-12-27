@@ -59,7 +59,7 @@
     })
     .then(function (style) {
       style.sources.protomaps.url =
-        "pmtiles://" + window.location.origin + "/map/tiles/chicago.pmtiles";
+        "pmtiles://" + window.location.origin + "/map/tiles.pmtiles";
       return style;
     });
 

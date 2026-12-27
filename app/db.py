@@ -17,7 +17,11 @@ CREATE TABLE IF NOT EXISTS imports (
     complete_count INTEGER NOT NULL DEFAULT 0,
     error_count INTEGER NOT NULL DEFAULT 0,
     collapsed_count INTEGER NOT NULL DEFAULT 0,
-    duplicate_count INTEGER NOT NULL DEFAULT 0
+    duplicate_count INTEGER NOT NULL DEFAULT 0,
+    -- Denormalized city labeling: with per-city databases every row in a given
+    -- DB shares one city, but the column makes later merging/auditing and
+    -- shared views trivial. Default keeps existing Chicago archives unchanged.
+    city TEXT NOT NULL DEFAULT 'chicago'
 );
 
 CREATE TABLE IF NOT EXISTS rides (
@@ -117,6 +121,9 @@ CREATE TABLE IF NOT EXISTS import_issues (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- 'divvy_snapshot' source is reused for every city as "bundled system
+-- snapshot" (Divvy / Citi Bike / Capital Bikeshare) to avoid a table rebuild;
+-- the CHECK value is intentionally kept, not renamed.
 CREATE TABLE IF NOT EXISTS station_locations (
     station_raw TEXT PRIMARY KEY,
     latitude REAL,
@@ -251,6 +258,15 @@ def migrate_rides_columns(conn: sqlite3.Connection) -> bool:
     return changed
 
 
+def migrate_imports_city(conn: sqlite3.Connection) -> bool:
+    """Add the denormalized ``imports.city`` label to an existing imports table."""
+    columns = _table_columns(conn, "imports")
+    if not columns or "city" in columns:
+        return False
+    conn.execute("ALTER TABLE imports ADD COLUMN city TEXT NOT NULL DEFAULT 'chicago'")
+    return True
+
+
 def connect(db_path=None) -> sqlite3.Connection:
     """Open SQLite with row access by column name and foreign keys enabled."""
     target = str(db_path) if db_path is not None else str(DEFAULT_DB_PATH)
@@ -271,6 +287,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
     migrate_routes_table(conn)
     migrate_rides_columns(conn)
+    migrate_imports_city(conn)
     conn.executescript(ROUTES_INDEXES)
     conn.commit()
 
@@ -327,7 +344,7 @@ def import_options(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         """
         SELECT id, filename, imported_at, complete_count, error_count,
-               collapsed_count, duplicate_count
+               collapsed_count, duplicate_count, city
         FROM imports
         ORDER BY imported_at DESC, id DESC
         """

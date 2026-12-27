@@ -9,6 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from app.cities import DEFAULT_CITY, get_city
 from app.db import connect, init_db
 from app.routes import (
     canonical_endpoint_pair,
@@ -21,8 +22,10 @@ from app.routes import (
 )
 
 DIVVY_STATIONS_PATH = Path(__file__).resolve().parent / "data" / "divvy_stations.csv"
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
 # Chicago bbox is minLon,minLat,maxLon,maxLat, matching Photon's bbox parameter.
+# Kept for backward compatibility; per-city resolution reads CityConfig values.
 CHICAGO_BBOX = (-87.95, 41.60, -87.50, 42.15)
 CHICAGO_BBOX_TEXT = ",".join(str(value) for value in CHICAGO_BBOX)
 CHICAGO_CENTER = (41.88, -87.63)
@@ -151,13 +154,19 @@ def frame_bounds(
     ]
 
 
-def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, float]]:
-    """Load the bundled City of Chicago Divvy station snapshot by station name.
+def stations_csv_path(city: str | None = None) -> Path:
+    """Bundled station-snapshot CSV path for a city."""
+    return DATA_DIR / get_city(city).stations_csv
 
-    The snapshot is the City of Chicago Socrata dataset ``bbyy-e7gq``. Station
-    names are normalized so exact matches survive incidental whitespace.
+
+def load_station_snapshot(city: str | None = None, path: str | Path | None = None) -> dict[str, dict[str, float]]:
+    """Load a city's bundled station snapshot by normalized station name.
+
+    Reads the CityConfig ``stations_csv`` (Divvy/Citi Bike/Capital Bikeshare GBFS
+    snapshots). Station names are normalized so exact matches survive incidental
+    whitespace. Extra CSV columns (id, short_name, capacity) are ignored.
     """
-    target = Path(path) if path is not None else DIVVY_STATIONS_PATH
+    target = Path(path) if path is not None else stations_csv_path(city)
     snapshot: dict[str, dict[str, float]] = {}
     if not target.exists():
         return snapshot
@@ -176,6 +185,15 @@ def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, f
             except ValueError:
                 continue
     return snapshot
+
+
+def load_divvy_snapshot(path: str | Path | None = None) -> dict[str, dict[str, float]]:
+    """Load the bundled Chicago Divvy station snapshot by station name.
+
+    Retained as a Chicago-specific alias of :func:`load_station_snapshot`; the
+    snapshot is the City of Chicago Socrata dataset ``bbyy-e7gq``.
+    """
+    return load_station_snapshot(DEFAULT_CITY, path)
 
 
 # --- Canonical snapshot matching ------------------------------------------
@@ -399,14 +417,17 @@ def station_location(conn: sqlite3.Connection, station_raw: str) -> dict[str, ob
 
 
 def sync_station_locations(
-    conn: sqlite3.Connection, snapshot: dict[str, dict[str, float]] | None = None
+    conn: sqlite3.Connection,
+    snapshot: dict[str, dict[str, float]] | None = None,
+    city: str | None = None,
 ) -> int:
-    """Populate exact City snapshot matches for all raw stations in rides/aliases.
+    """Populate exact system-snapshot matches for all raw stations in rides/aliases.
 
     Manual overrides are never overwritten. Unresolved strings remain absent until
-    Photon geocoding or a manual override supplies coordinates.
+    Photon geocoding or a manual override supplies coordinates. ``city`` selects
+    which bundled snapshot to sync against (default Chicago).
     """
-    data = snapshot if snapshot is not None else load_divvy_snapshot()
+    data = snapshot if snapshot is not None else load_station_snapshot(city)
     rows = conn.execute(
         """
         SELECT station_raw FROM (
@@ -479,12 +500,14 @@ def manual_override(
     return station_location(conn, station) or {}
 
 
-def parse_address(raw: str) -> dict[str, object]:
+def parse_address(raw: str, city: str | None = None) -> dict[str, object]:
     """Split an address-style raw string into Photon structured-search fields.
 
     Leading house numbers plus street text are structured; intersection-style
     strings (``A & B``) fall back to free-text search. Postcodes are optional.
+    ``city`` selects the per-city Photon bias values (default Chicago).
     """
+    cfg = get_city(city)
     text = normalize_station(raw)
     postcode_match = POSTCODE_RE.search(text)
     postcode = postcode_match.group(1) if postcode_match else None
@@ -495,29 +518,29 @@ def parse_address(raw: str) -> dict[str, object]:
             "mode": "structured",
             "housenumber": house_match.group(1),
             "street": house_match.group(2).strip(),
-            "city": CHICAGO_CITY,
-            "state": CHICAGO_STATE,
+            "city": cfg.city,
+            "state": cfg.state,
             "postcode": postcode,
-            "countrycode": CHICAGO_COUNTRY,
+            "countrycode": cfg.country,
         }
     return {
         "mode": "free_text",
         "query": text,
         "postcode": postcode,
-        "countrycode": CHICAGO_COUNTRY,
+        "countrycode": cfg.country,
     }
 
 
-def _structured_params(address: dict[str, object]) -> dict[str, str]:
+def _structured_params(address: dict[str, object], cfg) -> dict[str, str]:
     params = {
         "city": str(address["city"]),
         "street": str(address["street"]),
         "housenumber": str(address["housenumber"]),
         "state": str(address["state"]),
         "countrycode": str(address["countrycode"]),
-        "bbox": CHICAGO_BBOX_TEXT,
-        "lat": str(CHICAGO_CENTER[0]),
-        "lon": str(CHICAGO_CENTER[1]),
+        "bbox": cfg.bbox_text,
+        "lat": str(cfg.center[0]),
+        "lon": str(cfg.center[1]),
         "zoom": "12",
         "location_bias_scale": "0.8",
         "limit": "1",
@@ -528,15 +551,15 @@ def _structured_params(address: dict[str, object]) -> dict[str, str]:
     return params
 
 
-def _free_text_params(raw: str) -> dict[str, str]:
+def _free_text_params(raw: str, cfg) -> dict[str, str]:
     return {
         "q": normalize_station(raw),
-        "bbox": CHICAGO_BBOX_TEXT,
-        "lat": str(CHICAGO_CENTER[0]),
-        "lon": str(CHICAGO_CENTER[1]),
+        "bbox": cfg.bbox_text,
+        "lat": str(cfg.center[0]),
+        "lon": str(cfg.center[1]),
         "zoom": "12",
         "location_bias_scale": "0.8",
-        "countrycode": CHICAGO_COUNTRY,
+        "countrycode": cfg.country,
         "limit": "1",
     }
 
@@ -564,13 +587,16 @@ def resolve_station(
     station_raw: str,
     photon_manager=None,
     snapshot: dict[str, dict[str, float]] | None = None,
+    city: str | None = None,
 ) -> dict[str, object]:
     """Resolve a raw station string using snapshot, Photon, then unlocated state.
 
-    Resolution order: exact City snapshot match, structured Photon search for
-    address-style strings, free-text Photon search with Chicago bias, then
-    ``unlocated``. Existing manual overrides are returned untouched.
+    Resolution order: exact system-snapshot match, canonical snapshot variants,
+    structured Photon search for address-style strings, free-text Photon search
+    biased to the city, then ``unlocated``. Existing manual overrides are returned
+    untouched. ``city`` selects the snapshot + Photon bias (default Chicago).
     """
+    cfg = get_city(city)
     station = normalize_station(station_raw)
     if not station:
         raise ValueError("Station name cannot be empty.")
@@ -582,7 +608,7 @@ def resolve_station(
         if existing["latitude"] is not None and existing["longitude"] is not None:
             return existing
 
-    data = snapshot if snapshot is not None else load_divvy_snapshot()
+    data = snapshot if snapshot is not None else load_station_snapshot(city)
     coordinates = data.get(station)
     if coordinates is not None:
         upsert_location(
@@ -617,24 +643,24 @@ def resolve_station(
         error = "Photon backend unavailable"
         return mark_unlocated(conn, station, error)
 
-    address = parse_address(station)
+    address = parse_address(station, city)
     response = None
     error = None
     try:
         if address["mode"] == "structured":
-            response = photon_manager.proxy("structured", _structured_params(address))
+            response = photon_manager.proxy("structured", _structured_params(address, cfg))
             coordinate = extract_coordinate(response)
             if coordinate is None:
-                response = photon_manager.proxy("api", _free_text_params(station))
+                response = photon_manager.proxy("api", _free_text_params(station, cfg))
         else:
-            response = photon_manager.proxy("api", _free_text_params(station))
+            response = photon_manager.proxy("api", _free_text_params(station, cfg))
     except Exception as exc:  # proxy failures become visible unlocated entries
         error = str(exc)
 
     coordinate = extract_coordinate(response) if response is not None else None
     if coordinate is None:
         if error is None:
-            error = "No Chicago address match from Photon"
+            error = f"No {cfg.city} address match from Photon"
         return mark_unlocated(conn, station, error)
 
     latitude, longitude = coordinate
@@ -759,6 +785,7 @@ def alias_map_focus(
     conn: sqlite3.Connection,
     alias_id: int | None = None,
     station_raw: str | None = None,
+    city: str | None = None,
 ) -> dict[str, object]:
     """Build focused map framing for one unmapped station or one alias.
 
@@ -768,7 +795,8 @@ def alias_map_focus(
     that outlier station is included while all located members remain visible.
     No radius circle is drawn; the radii only define the viewport bounds.
     """
-    sync_station_locations(conn)
+    cfg = get_city(city)
+    sync_station_locations(conn, city=city)
 
     if alias_id is not None and station_raw:
         raise ValueError("Provide either alias_id or station_raw, not both.")
@@ -819,7 +847,7 @@ def alias_map_focus(
         }
         return {
             "focus": focus,
-            "bbox": list(CHICAGO_BBOX),
+            "bbox": list(cfg.bbox),
             "attribution": "Protomaps © OpenStreetMap contributors",
         }
 
@@ -926,7 +954,7 @@ def alias_map_focus(
 
     return {
         "focus": focus,
-        "bbox": list(CHICAGO_BBOX),
+        "bbox": list(cfg.bbox),
         "attribution": "Protomaps © OpenStreetMap contributors",
     }
 
@@ -1084,17 +1112,20 @@ def route_map_data(
     endpoint: str | None = None,
     period: str | None = None,
     route_mode: str = "alias",
+    city: str | None = None,
 ) -> dict[str, object]:
     """Build JSON-ready map data for aliases, stations, routes, rides, and failures.
 
     ``route_mode`` selects alias-endpoint aggregation (centroid route lines) or
     raw-station aggregation (actual station-coordinate route lines). Ride markers
-    always use the actual raw station start/end coordinates.
+    always use the actual raw station start/end coordinates. ``city`` selects the
+    snapshot + bbox framing (default Chicago).
     """
     if route_mode not in {"alias", "station"}:
         raise ValueError("route_mode must be 'alias' or 'station'")
 
-    sync_station_locations(conn)
+    cfg = get_city(city)
+    sync_station_locations(conn, city=city)
     aliases = _alias_rows(conn)
     stations = _unmapped_station_rows(conn)
 
@@ -1157,19 +1188,20 @@ def route_map_data(
         "rides": _ride_rows(conn, route_ids),
         "unlocated": unlocated_stations(conn),
         "endpoint_options": options,
-        "bbox": list(CHICAGO_BBOX),
+        "bbox": list(cfg.bbox),
         "attribution": "Protomaps © OpenStreetMap contributors",
     }
 
 
-def route_map_focus(conn: sqlite3.Connection, route_id: int) -> dict[str, object]:
+def route_map_focus(conn: sqlite3.Connection, route_id: int, city: str | None = None) -> dict[str, object]:
     """Build focused map context for one Review route.
 
     Alias endpoints use centroid coordinates plus member stations; unmapped
     station endpoints use actual station coordinates. The route line connects
     located endpoints, and frame bounds cover endpoints and alias members.
     """
-    sync_station_locations(conn)
+    cfg = get_city(city)
+    sync_station_locations(conn, city=city)
     route = next(
         (item for item in get_routes(conn) if item["id"] == route_id), None
     )
@@ -1268,7 +1300,7 @@ def route_map_focus(conn: sqlite3.Connection, route_id: int) -> dict[str, object
     }
     return {
         "focus": focus,
-        "bbox": list(CHICAGO_BBOX),
+        "bbox": list(cfg.bbox),
         "attribution": "Protomaps © OpenStreetMap contributors",
     }
 

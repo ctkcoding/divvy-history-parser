@@ -41,6 +41,7 @@
       <a class="wizard-next wizard-next-top" href="{{ wizard.next.url }}">Next: {{ wizard.next.label }} &rarr;</a>
       {% endif %}
     </nav>
+    {% include "_city_switcher.html" %}
   </header>
 
   {% with messages = get_flashed_messages(with_categories=true) %}
@@ -76,12 +77,12 @@
 
   <footer class="hint">
     {% if simple_mode %}
-    Your data is one file (divvy.db) inside your DivvyHistory folder at home.
+    Your data is stored per city — {{ city.label }} rides live in {{ city.db_filename }} inside your DivvyHistory folder.
     <form class="inline" action="{{ url_for('quit_app') }}" method="post">
       <button type="submit">Quit</button>
     </form>
     {% else %}
-    Data stays local in app/data/divvy.db.
+    Data stays local in your per-city databases ({{ city.db_filename }} for {{ city.label }}) under app/data.
     {% endif %}
   </footer>
 

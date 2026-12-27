@@ -1,7 +1,7 @@
 /* Offline Chicago map for Divvy routes.
    MapLibre GL JS and the Protomaps PMTiles reader are vendored locally; the style
    loads from /static/vendor/map/style.json and tiles come from the Flask route
-   /map/tiles/chicago.pmtiles. No external map or geocoder requests are made. */
+   /map/tiles.pmtiles. No external map or geocoder requests are made. */
 (function () {
   "use strict";
 
@@ -616,7 +616,7 @@
     })
     .then(function (style) {
       style.sources.protomaps.url =
-        "pmtiles://" + window.location.origin + "/map/tiles/chicago.pmtiles";
+        "pmtiles://" + window.location.origin + "/map/tiles.pmtiles";
       currentMap = new maplibregl.Map({
         container: "map",
         style: style,

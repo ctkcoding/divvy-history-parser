@@ -9,6 +9,7 @@ from typing import Any
 
 from parser.ride_parser import CARD_TESTID, WRAPPER_CLASS, markup_signature, parse_report, parse_rides
 
+from app.cities import DEFAULT_CITY, get_city
 from app.db import connect, init_db
 from app.routes import rebuild_routes
 
@@ -30,7 +31,7 @@ def validate_html(filename: str, html: str) -> None:
     lower = html.lower()
     looks_html = "<html" in lower or "<body" in lower or CARD_TESTID in html or WRAPPER_CLASS in html
     if not looks_html:
-        raise IngestError("The uploaded file does not look like HTML with Divvy ride cards.")
+        raise IngestError("The uploaded file does not look like HTML with ride cards.")
 
 
 def make_dedup_key(record: dict[str, Any]) -> str:
@@ -115,13 +116,17 @@ def ingest_html(
     html: str,
     db_path=None,
     conn: sqlite3.Connection | None = None,
+    city: str = DEFAULT_CITY,
 ) -> dict[str, Any]:
     """Import an extension HTML capture transactionally.
 
     Returns a summary dict. A same-HTML re-import is rejected as a no-op; duplicate
     rides inside different uploads become pending issues and never become rides.
+    ``city`` labels the import (denormalized; per-city databases keep it constant
+    but make later merging/auditing trivial).
     """
     validate_html(filename, html)
+    city_key = get_city(city).key
 
     owns_connection = conn is None
     if conn is None:
@@ -147,7 +152,7 @@ def ingest_html(
         records = parse_rides(html)
         report = parse_report(records)
         if report["total"] == 0:
-            raise IngestError("No Divvy ride cards were found in the uploaded HTML.")
+            raise IngestError("No ride cards were found in the uploaded HTML.")
 
         signature = markup_signature(html)
         duplicate_count = 0
@@ -157,8 +162,8 @@ def ingest_html(
                 """
                 INSERT INTO imports (
                     filename, html_hash, markup_signature, complete_count,
-                    error_count, collapsed_count, duplicate_count
-                ) VALUES (?, ?, ?, ?, ?, ?, 0)
+                    error_count, collapsed_count, duplicate_count, city
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     filename,
@@ -167,6 +172,7 @@ def ingest_html(
                     report["complete"],
                     report["error"],
                     report["collapsed"],
+                    city_key,
                 ),
             )
             import_id = cursor.lastrowid

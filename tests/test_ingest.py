@@ -219,3 +219,38 @@ def test_backfill_rejects_mismatched_source_html(memory_db):
         backfill_price_items(
             memory_db, load_fixture("error.html"), filename="error.html"
         )
+
+
+def test_ingest_labels_city(memory_db):
+    result = ingest_html(
+        "nyc_complete.html", load_fixture("nyc_complete.html"), conn=memory_db, city="nyc"
+    )
+    assert result["status"] == "imported"
+    assert result["inserted_rides"] == 1
+    row = memory_db.execute("SELECT city FROM imports").fetchone()
+    assert row["city"] == "nyc"
+
+
+def test_ingest_unknown_city_defaults_to_chicago(memory_db):
+    ingest_html(
+        "complete.html", load_fixture("complete.html"), conn=memory_db, city="bogus"
+    )
+    row = memory_db.execute("SELECT city FROM imports").fetchone()
+    assert row["city"] == "chicago"
+
+
+def test_ingest_default_city_is_chicago(memory_db):
+    ingest_html("complete.html", load_fixture("complete.html"), conn=memory_db)
+    row = memory_db.execute("SELECT city FROM imports").fetchone()
+    assert row["city"] == "chicago"
+
+
+@pytest.mark.parametrize("fixture", ["nyc_complete.html", "dc_complete.html"])
+def test_per_city_fixtures_parse_complete_cards(memory_db, fixture):
+    result = ingest_html(fixture, load_fixture(fixture), conn=memory_db)
+    assert result["status"] == "imported"
+    assert result["counts"]["complete"] == 1
+    assert result["inserted_rides"] == 1
+    ride = memory_db.execute("SELECT * FROM rides").fetchone()
+    assert ride["start_station_raw"] is not None
+    assert ride["end_station_raw"] is not None

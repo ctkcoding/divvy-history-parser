@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -27,10 +28,11 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 
-from app import db, export, geo, photon, version, wizard
+from app import cities, db, export, geo, photon, version, wizard
 from app.aliases import (
     assign_station,
     create_alias,
@@ -72,12 +74,65 @@ app.secret_key = "local-single-user-divvy-app"
 # moves data to the user's DivvyHistory folder, and narrows the route surface.
 SIMPLE_MODE = os.environ.get("DIVVY_SIMPLE_MODE", "0") == "1"
 
+# ``DB_PATH`` and ``PMTILES_PATH`` are the *Chicago* (default-city) archive
+# paths and stay overridable by env. Non-default cities resolve to sibling
+# files in the same directory (per-city databases + tile archives), so an
+# existing Chicago ``divvy.db``/``chicago.pmtiles`` is never rewritten.
 DB_PATH = os.environ.get("DIVVY_DB_PATH", str(db.DEFAULT_DB_PATH))
 
 PMTILES_PATH = os.environ.get(
     "PMTILES_PATH", str(Path(PROJECT_ROOT) / "app" / "data" / "chicago.pmtiles")
 )
 MAP_ENABLED_KEY = "map_enabled"
+
+# Per-city database filenames (single source of truth in app/cities.py).
+CITY_SESSION_KEY = "city"
+
+
+def active_city() -> str:
+    """Active city key from the session; defaults to chicago.
+
+    Falls back to the default city outside a request/session context (e.g. the
+    simple app seeding its Chicago database before serving).
+    """
+    try:
+        value = session.get(CITY_SESSION_KEY)
+    except RuntimeError:  # working outside of a request context
+        value = None
+    return value if cities.is_valid_city(value) else cities.DEFAULT_CITY
+
+
+def city_db_path(city: str | None = None) -> str:
+    """SQLite path for a city's database.
+
+    Chicago (default) uses the configured ``DB_PATH`` verbatim so existing
+    archives, the ``DIVVY_DB_PATH`` override, and tests that set ``DB_PATH``
+    keep working unchanged. Other cities use ``CityConfig.db_filename`` beside
+    ``DB_PATH``.
+    """
+    key = city if cities.is_valid_city(city) else cities.DEFAULT_CITY
+    if key == cities.DEFAULT_CITY:
+        return DB_PATH
+    return str(Path(DB_PATH).parent / cities.CITIES[key].db_filename)
+
+
+def city_pmtiles_path(city: str | None = None) -> str:
+    """PMTiles archive path for a city.
+
+    Chicago uses the configured ``PMTILES_PATH`` verbatim (``PMTILES_PATH``
+    documented as forcing one archive for every city in simple mode). Other
+    cities resolve beside ``PMTILES_PATH`` using the archive naming that
+    matches the base: ``*_simple.pmtiles`` bundles use the city's simple
+    archive name, otherwise the full archive name.
+    """
+    key = city if cities.is_valid_city(city) else cities.DEFAULT_CITY
+    base = Path(PMTILES_PATH)
+    if key == cities.DEFAULT_CITY:
+        return str(base)
+    cfg = cities.CITIES[key]
+    filename = cfg.simple_tiles if base.name.endswith("_simple.pmtiles") else cfg.full_tiles
+    return str(base.parent / filename)
+
 
 # Active geocoder. The full app lazily builds the self-hosted PhotonManager;
 # the simple app installs a RemoteGeocoder via set_geocoder(). Tests may also
@@ -101,8 +156,8 @@ def set_geocoder(geocoder) -> None:
 
 
 def map_tiles_available() -> bool:
-    """True when a PMTiles archive is present at the configured path."""
-    return Path(PMTILES_PATH).exists()
+    """True when a PMTiles archive is present for the active city."""
+    return Path(city_pmtiles_path(active_city())).exists()
 
 
 # Default zoom clamp matching the full Chicago archive (z10-15); used when no
@@ -142,8 +197,8 @@ def pmtiles_zoom_bounds(path: str) -> tuple[int, int]:
 
 
 def map_zoom_bounds() -> tuple[int, int]:
-    """Zoom clamp for the currently configured PMTiles archive."""
-    return pmtiles_zoom_bounds(PMTILES_PATH)
+    """Zoom clamp for the active city's configured PMTiles archive."""
+    return pmtiles_zoom_bounds(city_pmtiles_path(active_city()))
 
 
 def full_app_route(rule: str, **options):
@@ -184,6 +239,22 @@ app.jinja_env.globals["simple_mode"] = SIMPLE_MODE
 app.jinja_env.globals["app_version"] = version.get_version()
 
 
+@app.context_processor
+def _inject_city():
+    """Expose the active city config + the picker/switcher list to every template."""
+    key = active_city()
+    cfg = cities.get_city(key)
+    city_list = cities.city_list()
+    return {
+        "active_city_key": key,
+        "city": cfg,
+        "city_config": cfg,
+        "cities": city_list,
+        "city_labels": {c.key: c.label for c in city_list},
+        "city_systems": {c.key: c.system for c in city_list},
+    }
+
+
 def format_local_datetime(value: str | None) -> str:
     """Render stored local ISO timestamps as friendly Chicago-local text."""
     if not value:
@@ -204,7 +275,7 @@ PAGE_SIZE = 200
 
 
 def db_conn():
-    conn = db.connect(DB_PATH)
+    conn = db.connect(city_db_path(active_city()))
     db.init_db(conn)
     return conn
 
@@ -285,6 +356,12 @@ def upload_page():
         if uploaded is None or not uploaded.filename:
             flash("Choose an HTML file to upload.", "error")
             return redirect(url_for("index"))
+        city = request.form.get("city") or active_city()
+        if not cities.is_valid_city(city):
+            flash("Choose a supported bike-share system before uploading.", "error")
+            return redirect(url_for("index"))
+        # The upload picker labels the import AND switches the active city.
+        session[CITY_SESSION_KEY] = city
         raw = uploaded.read()
         try:
             html = raw.decode("utf-8")
@@ -292,12 +369,37 @@ def upload_page():
             flash("Uploaded file is not UTF-8 HTML text.", "error")
             return redirect(url_for("index"))
         try:
-            result = ingest_html(uploaded.filename, html, db_path=DB_PATH)
+            result = ingest_html(
+                uploaded.filename, html, db_path=city_db_path(city), city=city
+            )
         except IngestError as exc:
             flash(str(exc), "error")
             return redirect(url_for("index"))
         flash(result["message"], "error" if result["status"] == "duplicate_import" else "message")
         return redirect(url_for("index"))
+    return redirect(url_for("index"))
+
+
+@app.route("/city/select", methods=["GET", "POST"])
+def city_select():
+    """Switch the active city workspace without uploading.
+
+    City selection is orthogonal to wizard progress, so ``wizard_visited`` is
+    preserved untouched. Redirects back to the referring page (or index).
+    """
+    city = request.values.get("city")
+    if not cities.is_valid_city(city):
+        flash("Unknown city.", "error")
+    else:
+        session[CITY_SESSION_KEY] = city
+        flash(f"Switched to {cities.get_city(city).label} ({cities.get_city(city).system}).", "message")
+    # Only follow same-origin referrers (avoid an open redirect); otherwise
+    # fall back to the index.
+    target = request.referrer
+    if target:
+        parsed = urlsplit(target)
+        if parsed.scheme in ("", "http", "https") and parsed.netloc in ("", request.host):
+            return redirect(target)
     return redirect(url_for("index"))
 
 
@@ -312,7 +414,7 @@ def explore_page():
 
         rebuild_routes(conn)
         conn.commit()
-        geo.sync_station_locations(conn)
+        geo.sync_station_locations(conn, city=active_city())
         conn.commit()
 
         enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
@@ -498,7 +600,7 @@ def aliases_map_data():
         if alias_id is None and not station_raw:
             return jsonify({"error": "Provide alias_id or station_raw."}), 400
         try:
-            data = geo.alias_map_focus(conn, alias_id=alias_id, station_raw=station_raw)
+            data = geo.alias_map_focus(conn, alias_id=alias_id, station_raw=station_raw, city=active_city())
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         conn.commit()
@@ -771,7 +873,7 @@ def review_map_data():
         if route_id is None:
             return jsonify({"error": "Provide route_id."}), 400
         try:
-            data = geo.route_map_focus(conn, route_id)
+            data = geo.route_map_focus(conn, route_id, city=active_city())
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         conn.commit()
@@ -825,7 +927,7 @@ def issues_page():
 @app.route("/issues/<int:issue_id>/clean", methods=["POST"])
 def issue_clean(issue_id):
     try:
-        result = clean_issue(issue_id, db_path=DB_PATH)
+        result = clean_issue(issue_id, db_path=city_db_path(active_city()))
         flash(f"Issue cleaned into ride {result['ride_id']}.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
@@ -835,7 +937,7 @@ def issue_clean(issue_id):
 @app.route("/issues/<int:issue_id>/discard", methods=["POST"])
 def issue_discard(issue_id):
     try:
-        discard_issue(issue_id, db_path=DB_PATH)
+        discard_issue(issue_id, db_path=city_db_path(active_city()))
         flash("Issue discarded but retained in import issues.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
@@ -906,10 +1008,12 @@ def map_geocode():
         if not geocoder.status().get("running"):
             geocoder.start()
 
+        cfg = cities.get_city(active_city())
+
         station_raw = _request_value("station_raw")
         if station_raw:
             try:
-                location = geo.resolve_station(conn, station_raw, geocoder)
+                location = geo.resolve_station(conn, station_raw, geocoder, city=cfg.key)
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
             conn.commit()
@@ -929,13 +1033,13 @@ def map_geocode():
                 return jsonify({"error": "Structured search requires a street."}), 400
             params.update(
                 {
-                    "city": _request_value("city", geo.CHICAGO_CITY),
+                    "city": _request_value("city", cfg.city),
                     "street": street,
-                    "state": _request_value("state", geo.CHICAGO_STATE),
-                    "countrycode": _request_value("countrycode", geo.CHICAGO_COUNTRY),
-                    "bbox": geo.CHICAGO_BBOX_TEXT,
-                    "lat": str(geo.CHICAGO_CENTER[0]),
-                    "lon": str(geo.CHICAGO_CENTER[1]),
+                    "state": _request_value("state", cfg.state),
+                    "countrycode": _request_value("countrycode", cfg.country),
+                    "bbox": cfg.bbox_text,
+                    "lat": str(cfg.center[0]),
+                    "lon": str(cfg.center[1]),
                     "zoom": "12",
                     "location_bias_scale": "0.8",
                     "limit": _request_value("limit", "1"),
@@ -953,12 +1057,12 @@ def map_geocode():
             params.update(
                 {
                     "q": query,
-                    "bbox": geo.CHICAGO_BBOX_TEXT,
-                    "lat": str(geo.CHICAGO_CENTER[0]),
-                    "lon": str(geo.CHICAGO_CENTER[1]),
+                    "bbox": cfg.bbox_text,
+                    "lat": str(cfg.center[0]),
+                    "lon": str(cfg.center[1]),
                     "zoom": "12",
                     "location_bias_scale": "0.8",
-                    "countrycode": geo.CHICAGO_COUNTRY,
+                    "countrycode": cfg.country,
                     "limit": _request_value("limit", "1"),
                 }
             )
@@ -983,18 +1087,36 @@ def map_geocode():
         conn.close()
 
 
-@app.route("/map/tiles/chicago.pmtiles")
-def map_tiles():
-    path = Path(PMTILES_PATH)
-    if not path.exists():
+def _serve_pmtiles(path: str) -> Response:
+    archive = Path(path)
+    if not archive.exists():
         abort(404)
     return send_file(
-        path,
+        archive,
         mimetype="application/vnd.pmtiles",
         conditional=True,
         etag=True,
         last_modified=True,
     )
+
+
+@app.route("/map/tiles/chicago.pmtiles")
+def map_tiles():
+    # Chicago/compatibility path: always serves the configured Chicago archive.
+    return _serve_pmtiles(PMTILES_PATH)
+
+
+@app.route("/map/tiles.pmtiles")
+def map_tiles_active():
+    # Serves the *active* city's configured archive (range requests reused).
+    return _serve_pmtiles(city_pmtiles_path(active_city()))
+
+
+@app.route("/map/tiles/<city_key>.pmtiles")
+def map_tiles_city(city_key):
+    if not cities.is_valid_city(city_key):
+        abort(404)
+    return _serve_pmtiles(city_pmtiles_path(city_key))
 
 
 @app.route("/map/data.json")
@@ -1048,6 +1170,7 @@ def map_data():
             endpoint=endpoint,
             period=None if period == "all" else period,
             route_mode=route_mode,
+            city=active_city(),
         )
         conn.commit()
         return jsonify(data)
@@ -1086,7 +1209,7 @@ def station_location_lookup(station_raw):
         if not geocoder.status().get("running"):
             geocoder.start()
         try:
-            location = geo.resolve_station(conn, station_raw, geocoder)
+            location = geo.resolve_station(conn, station_raw, geocoder, city=active_city())
         except ValueError as exc:
             if ajax:
                 return jsonify({"error": str(exc)}), 400
@@ -1171,7 +1294,7 @@ def export_geojson():
 @simple_only_route("/data/open", methods=["POST"])
 def open_data_folder():
     """Open the user's DivvyHistory data folder (Finder / Explorer)."""
-    folder = Path(DB_PATH).parent
+    folder = Path(city_db_path(active_city())).parent
     try:
         folder.mkdir(parents=True, exist_ok=True)
         if sys.platform == "darwin":

@@ -214,8 +214,9 @@ output.csv
 # App database (local only)
 app/data/*.db
 
-# Host-mounted map assets (local only)
-app/data/chicago.pmtiles
+# Host-mounted map assets (local only). The committed simple-app bundles live
+# in app/data/simple/ and stay tracked (this pattern is not recursive).
+app/data/*.pmtiles
 photon_data/
 
 # Test scratch database

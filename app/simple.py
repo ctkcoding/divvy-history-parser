@@ -22,6 +22,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from app import cities
+
 APP_MARKER = "divvy-history"
 DEFAULT_PORT = 8765
 WINDOW_TITLE = "Divvy History"
@@ -56,30 +58,66 @@ def _data_dir() -> Path:
     return path
 
 
-def _bundle_tiles(resource_root: Path) -> Path | None:
-    """Bundled shrunk PMTiles archive (zoom 11-13) when one ships; else None."""
+def _bundle_tiles(resource_root: Path) -> dict[str, Path]:
+    """Map city -> bundled PMTiles archive when one ships; skip missing cities.
+
+    Per-city resolution mirrors ``app/server.py``: Chicago uses the configured
+    bundle, other cities use their own ``<city>_simple.pmtiles`` (falling back to
+    ``<city>.pmtiles``) beside it. The ``PMTILES_PATH`` env override, when set,
+    forces that one archive for every city (documented limitation: a single
+    archive cannot hold three cities' tiles).
+    """
     override = os.environ.get("PMTILES_PATH")
     if override:
         path = Path(override).expanduser()
-        return path if path.exists() else None
-    for candidate in (
-        resource_root / "app" / "data" / "simple" / "chicago_simple.pmtiles",
-        resource_root / "app" / "data" / "simple" / "chicago.pmtiles",
-    ):
-        if candidate.exists():
-            return candidate
-    return None
+        if not path.exists():
+            return {}
+        return {c.key: path for c in cities.city_list()}
+
+    simple_dir = resource_root / "app" / "data" / "simple"
+    data_dir = resource_root / "app" / "data"
+    result: dict[str, Path] = {}
+    for config in cities.city_list():
+        for candidate in (
+            simple_dir / config.simple_tiles,
+            data_dir / config.simple_tiles,
+            simple_dir / config.full_tiles,
+            data_dir / config.full_tiles,
+        ):
+            if candidate.exists():
+                result[config.key] = candidate
+                break
+    return result
 
 
-def _configure() -> Path | None:
-    """Set environment before ``app.server`` is imported. Returns tile path."""
+def _configure() -> dict[str, Path]:
+    """Set environment before ``app.server`` is imported. Returns city->tiles."""
     os.environ["DIVVY_SIMPLE_MODE"] = "1"
     data = _data_dir()
     os.environ.setdefault("DIVVY_DB_PATH", str(data / "divvy.db"))
     tiles = _bundle_tiles(_resource_root())
-    if tiles is not None:
-        os.environ.setdefault("PMTILES_PATH", str(tiles))
+    if tiles:
+        # Chicago's archive drives PMTILES_PATH; the server derives the other
+        # cities' archives from the same directory (see app.server.city_pmtiles_path).
+        chicago_tiles = tiles.get("chicago") or next(iter(tiles.values()))
+        os.environ.setdefault("PMTILES_PATH", str(chicago_tiles))
     return tiles
+
+
+def _seed(server, tiles: dict[str, Path]) -> None:
+    """Seed ``map_enabled=1`` per city on first init when that city ships tiles."""
+    from app import db
+
+    for city_key, _path in tiles.items():
+        db_path = server.city_db_path(city_key)
+        conn = db.connect(db_path)
+        db.init_db(conn)
+        try:
+            if db.get_setting(conn, "map_enabled") is None:
+                db.set_setting(conn, "map_enabled", "1")
+                conn.commit()
+        finally:
+            conn.close()
 
 
 def _probe_existing(port: int) -> bool:
@@ -141,21 +179,6 @@ def _open_browser_when_ready(url: str, timeout: float = 15.0) -> None:
             time.sleep(0.25)
     if _browser_enabled():
         webbrowser.open(url)
-
-
-def _seed(server, tiles: Path | None) -> None:
-    """Seed ``map_enabled=1`` on first init when tiles ship."""
-    if tiles is None:
-        return
-    from app import db
-
-    conn = server.db_conn()
-    try:
-        if db.get_setting(conn, "map_enabled") is None:
-            db.set_setting(conn, "map_enabled", "1")
-            conn.commit()
-    finally:
-        conn.close()
 
 
 def _run_server(server, port: int) -> None:

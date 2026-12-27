@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import pytest
 
-from app import db, server
+from app import cities, db, server
 from tests.helpers import load_fixture
 
 
@@ -16,6 +16,11 @@ def server_client():
     db_path.parent.mkdir(parents=True, exist_ok=True)
     if db_path.exists():
         db_path.unlink()
+    # Clean up any per-city databases a test may create beside the Chicago one.
+    for config in cities.city_list():
+        sibling = db_path.parent / config.db_filename
+        if sibling.exists():
+            sibling.unlink()
 
     original_path = server.DB_PATH
     server.DB_PATH = str(db_path)
@@ -25,6 +30,10 @@ def server_client():
     server.DB_PATH = original_path
     if db_path.exists():
         db_path.unlink()
+    for config in cities.city_list():
+        sibling = db_path.parent / config.db_filename
+        if sibling.exists():
+            sibling.unlink()
 
 
 def upload(client, fixture_name):
@@ -1056,3 +1065,113 @@ def test_scroll_restore_script_renders_on_every_page(server_client):
         response = server_client.get(url)
         assert response.status_code == 200
         assert b"scroll-restore.js" in response.data
+
+
+def upload_with_city(client, fixture_name, city):
+    return client.post(
+        "/upload",
+        data={
+            "file": (io.BytesIO(load_fixture(fixture_name).encode("utf-8")), fixture_name),
+            "city": city,
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+
+
+def test_city_db_path_resolution(server_client):
+    # Chicago uses DB_PATH verbatim; other cities use their own file beside it.
+    base = Path(server.DB_PATH).parent
+    assert server.city_db_path("chicago") == server.DB_PATH
+    assert server.city_db_path("nyc") == str(base / "citibike.db")
+    assert server.city_db_path("dc") == str(base / "capitalbikeshare.db")
+    # Unknown cities fall back to the Chicago default.
+    assert server.city_db_path("bogus") == server.DB_PATH
+
+
+def test_city_pmtiles_path_resolution(server_client):
+    original = server.PMTILES_PATH
+    try:
+        server.PMTILES_PATH = "/tmp/chicago.pmtiles"
+        assert server.city_pmtiles_path("chicago") == "/tmp/chicago.pmtiles"
+        assert server.city_pmtiles_path("nyc") == "/tmp/nyc.pmtiles"
+        assert server.city_pmtiles_path("dc") == "/tmp/dc.pmtiles"
+
+        # A *_simple.pmtiles base selects the simple archive names for siblings.
+        server.PMTILES_PATH = "/tmp/chicago_simple.pmtiles"
+        assert server.city_pmtiles_path("nyc") == "/tmp/nyc_simple.pmtiles"
+        assert server.city_pmtiles_path("dc") == "/tmp/dc_simple.pmtiles"
+    finally:
+        server.PMTILES_PATH = original
+
+
+def test_upload_with_city_creates_per_city_database(server_client):
+    response = upload_with_city(server_client, "nyc_complete.html", "nyc")
+    assert response.status_code == 200
+
+    nyc_db = Path(server.DB_PATH).parent / "citibike.db"
+    assert nyc_db.exists()
+    conn = db.connect(nyc_db)
+    row = conn.execute("SELECT city, filename FROM imports").fetchone()
+    assert row["city"] == "nyc"
+    assert row["filename"] == "nyc_complete.html"
+    assert conn.execute("SELECT COUNT(*) FROM rides").fetchone()[0] == 1
+    conn.close()
+
+    # The Chicago database is never touched — per-city databases are isolated.
+    assert not Path(server.DB_PATH).exists()
+
+    # Uploading switched the active city to nyc.
+    with server_client.session_transaction() as sess:
+        assert sess["city"] == "nyc"
+
+
+def test_per_city_databases_are_isolated(server_client):
+    upload_with_city(server_client, "complete.html", "chicago")
+    upload_with_city(server_client, "nyc_complete.html", "nyc")
+    upload_with_city(server_client, "dc_complete.html", "dc")
+
+    chi = db.connect(server.DB_PATH)
+    nyc = db.connect(Path(server.DB_PATH).parent / "citibike.db")
+    dc = db.connect(Path(server.DB_PATH).parent / "capitalbikeshare.db")
+    try:
+        assert chi.execute("SELECT COUNT(*) FROM imports").fetchone()[0] == 1
+        assert chi.execute("SELECT city FROM imports").fetchone()[0] == "chicago"
+        assert nyc.execute("SELECT COUNT(*) FROM imports").fetchone()[0] == 1
+        assert nyc.execute("SELECT city FROM imports").fetchone()[0] == "nyc"
+        assert dc.execute("SELECT COUNT(*) FROM imports").fetchone()[0] == 1
+        assert dc.execute("SELECT city FROM imports").fetchone()[0] == "dc"
+    finally:
+        chi.close()
+        nyc.close()
+        dc.close()
+
+
+def test_city_select_route_switches_workspace(server_client):
+    response = server_client.get("/city/select?city=nyc", follow_redirects=True)
+    assert response.status_code == 200
+    with server_client.session_transaction() as sess:
+        assert sess["city"] == "nyc"
+    # The switcher and pages reflect the newly active city.
+    index = server_client.get("/")
+    assert b"New York City" in index.data
+    assert b"Citi Bike" in index.data
+
+
+def test_city_select_rejects_unknown_city(server_client):
+    server_client.get("/city/select?city=atlantis", follow_redirects=True)
+    with server_client.session_transaction() as sess:
+        # Unknown cities never set the session key; the default stays Chicago.
+        assert sess.get("city") != "atlantis"
+
+
+def test_upload_page_renders_city_picker_and_switcher(server_client):
+    response = server_client.get("/")
+    assert response.status_code == 200
+    # The upload form carries a city picker defaulting to the active city.
+    assert b'name="city"' in response.data
+    assert b"Divvy" in response.data
+    assert b"Citi Bike" in response.data
+    assert b"Capital Bikeshare" in response.data
+    # The compact switcher renders on every page via base.html.
+    assert b"city-switcher" in response.data

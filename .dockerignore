@@ -11,7 +11,7 @@ data/
 output.csv
 output/
 app/data/*.db
-app/data/chicago.pmtiles
+app/data/*.pmtiles
 photon_data/
 build/
 web-extension/

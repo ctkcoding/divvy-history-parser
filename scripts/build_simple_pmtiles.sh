@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Build the shrunk PMTiles archive bundled with the packaged simple apps.
 #
-# Scope: exactly the tiles needed to render Chicago + Evanston at zoom 11-13:
-#   Zoom 11 (16 tiles):  x = 523-526,  y = 759-762  (Evanston mainly y 759-760, x 524-525)
-#   Zoom 12 (42 tiles):  x = 1047-1052, y = 1519-1525 (Evanston mainly y 1519-1520, x 1049-1050)
-#   Zoom 13 (154 tiles): x = 2094-2104, y = 3038-3051 (Evanston mainly y 3038-3040, x 2099-2101)
+# Scope: exactly the tiles needed to render a city's system at zoom 11-13.
+# Select the city with CITY=chicago|nyc|dc (default chicago). Each city's
+# tiles form the tile pyramid of one tile-aligned bbox (the zoom 13 range,
+# inset by 1e-4 degrees so edge-adjacent tiles never intersect it), so a single
+# `pmtiles extract --bbox --minzoom=11 --maxzoom=13` yields exactly the
+# expected tile count:
 #
-# The three ranges form a single tile pyramid: the tile-aligned bbox of the
-# zoom 13 range maps back to exactly the zoom 12 and zoom 11 ranges above, so
-# one `pmtiles extract --bbox --minzoom=11 --maxzoom=13` yields exactly 212
-# tiles. The bbox is inset by 1e-4 degrees so tiles just outside the ranges
-# never intersect it (tile width at zoom 13 is ~0.044 degrees).
+#   chicago: z11 16  + z12 42  + z13 154 = 212  (x 523-526/1047-1052/2094-2104)
+#   nyc:     z11 12  + z12 35  + z13 130 = 177  (z13 x 2408-2417, y 3072-3084)
+#   dc:      z11 25  + z12 81  + z13 306 = 412  (z13 x 2332-2349, y 3125-3141)
 #
 # Source: SOURCE defaults to the pinned Protomaps daily build (same pin as
 # scripts/build_pmtiles.sh); point it at a local archive such as
 # app/data/chicago.pmtiles to rebuild without network access (identical tiles).
 #
-# Output: app/data/simple/chicago_simple.pmtiles (~7 MB). Unlike the host
-# archive, this artifact IS committed to git because scripts/simple.spec
-# bundles it into the macOS and Windows apps when present.
+# Output: app/data/simple/<city>_simple.pmtiles. Unlike the host archive, this
+# artifact IS committed to git because scripts/simple.spec bundles it into the
+# macOS and Windows apps when present.
 #
 # Requires the `pmtiles` CLI (https://github.com/protomaps/go-pmtiles); set
 # PMTILES_BIN if it is not on PATH.
@@ -26,9 +26,30 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+CITY="${CITY:-chicago}"
+
+case "${CITY}" in
+  chicago)
+    Z13_X0=2094; Z13_X1=2104; Z13_Y0=3038; Z13_Y1=3051
+    DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/simple/chicago_simple.pmtiles"
+    ;;
+  nyc)
+    Z13_X0=2408; Z13_X1=2417; Z13_Y0=3072; Z13_Y1=3084
+    DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/simple/nyc_simple.pmtiles"
+    ;;
+  dc)
+    Z13_X0=2332; Z13_X1=2349; Z13_Y0=3125; Z13_Y1=3141
+    DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/simple/dc_simple.pmtiles"
+    ;;
+  *)
+    echo "Unknown CITY '${CITY}' (expected chicago|nyc|dc)." >&2
+    exit 1
+    ;;
+esac
+
 PROTOMAPS_BUILD="${PROTOMAPS_BUILD:-https://build.protomaps.com/20261216.pmtiles}"
 SOURCE="${SOURCE:-${PROTOMAPS_BUILD}}"
-OUTPUT="${OUTPUT:-${PROJECT_ROOT}/app/data/simple/chicago_simple.pmtiles}"
+OUTPUT="${OUTPUT:-${DEFAULT_OUTPUT}}"
 PMTILES_BIN="${PMTILES_BIN:-pmtiles}"
 PYTHON="${PYTHON:-python3}"
 
@@ -37,9 +58,13 @@ if ! command -v "${PMTILES_BIN}" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Tile-aligned bbox for the zoom 13 range (x 2094-2104, y 3038-3051), inset.
-BBOX="$("${PYTHON}" - <<'PY'
+# Tile-aligned bbox for the zoom 13 range, inset by 1e-4 degrees (tile width at
+# zoom 13 is ~0.044 degrees), so tiles just outside the ranges never intersect.
+BBOX="$("${PYTHON}" - "${Z13_X0}" "${Z13_X1}" "${Z13_Y0}" "${Z13_Y1}" <<'PY'
 import math
+import sys
+
+x0, x1, y0, y1 = (int(a) for a in sys.argv[1:5])
 
 def edge(x, y, z):
     n = 2 ** z
@@ -47,10 +72,10 @@ def edge(x, y, z):
     lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
     return lon, lat
 
-west = edge(2094, 0, 13)[0]
-east = edge(2105, 0, 13)[0]
-north = edge(0, 3038, 13)[1]
-south = edge(0, 3052, 13)[1]
+west = edge(x0, 0, 13)[0]
+east = edge(x1 + 1, 0, 13)[0]
+north = edge(0, y0, 13)[1]
+south = edge(0, y1 + 1, 13)[1]
 eps = 1e-4
 print("%.8f,%.8f,%.8f,%.8f" % (west + eps, south + eps, east - eps, north - eps))
 PY
@@ -67,14 +92,23 @@ echo "Extracting ${SOURCE} bbox=${BBOX} minzoom=11 maxzoom=13 -> ${OUTPUT}"
 echo "Verifying archive metadata:"
 "${PMTILES_BIN}" show "${OUTPUT}" | head -12
 
-echo "Verifying all 212 tiles (16 + 42 + 154) are present..."
+# Derived zoom-11/12 ranges from the zoom-13 range (tile pyramid).
+Z12_X0=$((Z13_X0 / 2)); Z12_X1=$((Z13_X1 / 2)); Z12_Y0=$((Z13_Y0 / 2)); Z12_Y1=$((Z13_Y1 / 2))
+Z11_X0=$((Z13_X0 / 4)); Z11_X1=$((Z13_X1 / 4)); Z11_Y0=$((Z13_Y0 / 4)); Z11_Y1=$((Z13_Y1 / 4))
+
+tile_bytes() {
+  "${PMTILES_BIN}" -q tile "${OUTPUT}" "$1" "$2" "$3" 2>/dev/null | wc -c | tr -d ' '
+}
+
+echo "Verifying all tiles in the z11/z12/z13 ranges are present..."
 missing=0
-for spec in "11 523 526 759 762" "12 1047 1052 1519 1525" "13 2094 2104 3038 3051"; do
+for spec in "11 ${Z11_X0} ${Z11_X1} ${Z11_Y0} ${Z11_Y1}" \
+            "12 ${Z12_X0} ${Z12_X1} ${Z12_Y0} ${Z12_Y1}" \
+            "13 ${Z13_X0} ${Z13_X1} ${Z13_Y0} ${Z13_Y1}"; do
   read -r z x0 x1 y0 y1 <<< "${spec}"
   for ((x = x0; x <= x1; x++)); do
     for ((y = y0; y <= y1; y++)); do
-      # `pmtiles tile` prints nothing for a missing tile.
-      bytes="$("${PMTILES_BIN}" -q tile "${OUTPUT}" "${z}" "${x}" "${y}" 2>/dev/null | wc -c | tr -d ' ')"
+      bytes="$(tile_bytes "${z}" "${x}" "${y}")"
       if [ "${bytes}" -eq 0 ]; then
         echo "missing tile ${z}/${x}/${y}" >&2
         missing=1
@@ -83,10 +117,14 @@ for spec in "11 523 526 759 762" "12 1047 1052 1519 1525" "13 2094 2104 3038 305
   done
 done
 
-echo "Verifying no edge-adjacent tiles leaked in..."
-for spec in "11 522 759" "11 527 762" "12 1046 1526" "13 2093 3037" "13 2105 3052" "10 261 380" "14 4188 6076"; do
+echo "Verifying no edge-adjacent or out-of-range tiles leaked in..."
+for spec in \
+  "13 $((Z13_X0 - 1)) ${Z13_Y0}" "13 $((Z13_X1 + 1)) ${Z13_Y1}" \
+  "13 ${Z13_X0} $((Z13_Y0 - 1))" "13 ${Z13_X1} $((Z13_Y1 + 1))" \
+  "13 $((Z13_X0 - 1)) $((Z13_Y0 - 1))" "13 $((Z13_X1 + 1)) $((Z13_Y1 + 1))" \
+  "10 $((Z13_X0 / 8)) $((Z13_Y0 / 8))" "14 $((Z13_X0 * 2)) $((Z13_Y0 * 2))"; do
   read -r z x y <<< "${spec}"
-  bytes="$("${PMTILES_BIN}" -q tile "${OUTPUT}" "${z}" "${x}" "${y}" 2>/dev/null | wc -c | tr -d ' ')"
+  bytes="$(tile_bytes "${z}" "${x}" "${y}")"
   if [ "${bytes}" -ne 0 ]; then
     echo "unexpected tile ${z}/${x}/${y} present" >&2
     missing=1
