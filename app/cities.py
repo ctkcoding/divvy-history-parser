@@ -72,7 +72,10 @@ NYC = CityConfig(
     stations_csv="citibike_stations.csv",
     gbfs_url="https://gbfs.citibikenyc.com/gbfs/en/station_information.json",
     timezone_label="New York-local",
-    bbox=(-74.15, 40.55, -73.78, 40.98),
+    # Service-area bbox: GBFS station extent (lon -74.0981..-73.8323,
+    # lat 40.6112..40.9124) + 0.04 degrees of margin. Same box the full and
+    # simple tile archives are extracted with (scripts/build_pmtiles.sh).
+    bbox=(-74.1381, 40.5712, -73.7923, 40.9524),
     center=(40.7549, -73.9840),
     city="New York",
     state="NY",
@@ -90,7 +93,11 @@ DC = CityConfig(
     stations_csv="capitalbikeshare_stations.csv",
     gbfs_url="https://gbfs.capitalbikeshare.com/gbfs/en/station_information.json",
     timezone_label="Washington-local",
-    bbox=(-77.25, 38.71, -76.83, 39.13),
+    # Service-area bbox: GBFS station extent (lon -77.4194..-76.8255,
+    # lat 38.7110..39.1258) + 0.04 degrees of margin. The west edge covers
+    # the Fairfax-edge station at lon -77.4194. Same box the full and simple
+    # tile archives are extracted with (scripts/build_pmtiles.sh).
+    bbox=(-77.4594, 38.671, -76.7855, 39.1658),
     center=(38.8977, -77.0365),
     city="Washington",
     state="DC",

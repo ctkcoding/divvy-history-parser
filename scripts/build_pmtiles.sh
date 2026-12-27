@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Build a local per-city PMTiles archive from a pinned Protomaps daily build.
 #
-# Scope: tiles within ~20 miles of each city's center, at zoom levels 10-15
-# only. Each bbox is the bounding box of that 20-mile circle (rounded outward),
-# so corner tiles reach ~28 miles from the center; everything outside the box
-# and outside z10-15 is excluded. DC's west edge is widened to -77.420 so the
-# -77.4194 Fairfax-edge station is inside.
+# Scope: zoom levels 10-15 only. Chicago's bbox is the bounding box of a
+# ~20-mile circle around the center (corner tiles reach ~28 miles). NYC/DC
+# bboxes are service-area derived: the GBFS station extent plus 0.04 degrees
+# of margin (the same values as the Photon bboxes in app/cities.py), so every
+# station - including DC's Fairfax-edge station at lon -77.4194 - is inside.
+# Everything outside the box and outside z10-15 is excluded.
 #
 # Select the city with CITY=chicago|nyc|dc (default chicago). Chicago's
 # defaults are unchanged.
@@ -13,8 +14,9 @@
 # Requires the `pmtiles` CLI (https://github.com/protomaps/go-pmtiles).
 # The resulting file is a host-mounted asset (app/data/<city>.pmtiles) and is
 # deliberately excluded from the container image and git history.
-# The original 20261127.pmtiles pin is no longer hosted (HTTP 404); the default
-# below is pinned to the available 20261216.pmtiles build.
+# Protomaps rotates daily builds after about a week (the 20261127 and
+# 20261216 pins have both died with HTTP 404); when the pin 404s, list recent
+# dates and re-pin PROTOMAPS_BUILD to a live one.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,13 +29,16 @@ case "${CITY}" in
     DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/chicago.pmtiles"
     ;;
   nyc)
-    # 20 mi around midtown (40.7549, -73.9840) -> (-74.366,40.465,-73.603,41.044)
-    DEFAULT_BBOX="-74.366,40.465,-73.603,41.044"
+    # Service-area bbox: GBFS station extent + 0.04 margin (matches
+    # app/cities.py NYC.bbox). z10-15 intersecting tiles: 2127.
+    DEFAULT_BBOX="-74.1381,40.5712,-73.7923,40.9524"
     DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/nyc.pmtiles"
     ;;
   dc)
-    # 20 mi around the White House (38.8977, -77.0365), widened west to -77.420.
-    DEFAULT_BBOX="-77.420,38.608,-76.666,39.187"
+    # Service-area bbox: GBFS station extent + 0.04 margin (matches
+    # app/cities.py DC.bbox); west edge covers the Fairfax-edge station.
+    # z10-15 intersecting tiles: 4989.
+    DEFAULT_BBOX="-77.4594,38.671,-76.7855,39.1658"
     DEFAULT_OUTPUT="${PROJECT_ROOT}/app/data/dc.pmtiles"
     ;;
   *)
@@ -42,7 +47,7 @@ case "${CITY}" in
     ;;
 esac
 
-PROTOMAPS_BUILD="${PROTOMAPS_BUILD:-https://build.protomaps.com/20261216.pmtiles}"
+PROTOMAPS_BUILD="${PROTOMAPS_BUILD:-https://build.protomaps.com/20261227.pmtiles}"
 BBOX="${BBOX:-${DEFAULT_BBOX}}"
 MINZOOM="${MINZOOM:-10}"
 MAXZOOM="${MAXZOOM:-15}"

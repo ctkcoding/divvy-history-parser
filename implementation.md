@@ -542,9 +542,15 @@ available in this environment), so real NYC/DC captures were not taken. Instead:
   / "does not look like HTML with ride cards" wording in `app/ingest.py`
   ("Divvy ride cards" → "ride cards"), a copy-only change.
 
-**Action item for a future session:** when portal access is available, repeat
-Phase 0 with real captures and confirm zero `parse_error` records on both NYC and
-DC before relying on the synthetic fixtures alone.
+**Update — completed with real captures:** portal access became available and real
+rips were taken and validated end to end (see "Asset builds completed" below). The
+NYC rip (10 rides, 15 distinct stations) and the DC rip (3 rides, 6 distinct
+stations) both ingest with **zero** `import_issues` rows — no `parse_error`,
+collapsed, missing-start/end, or duplicate cards — and every station name resolves
+offline against the bundled GBFS snapshots: NYC 15/15 (14 exact + `Central Park
+North & Adam Clayton Powell Blvd` via the canonical `_DIRECTIONAL_ABBREV` path) and
+DC 6/6, none left `unlocated`. The synthetic fixtures remain as CI cover; this
+real-rip result supersedes the old action item.
 
 ### City registry and workspaces
 
@@ -611,37 +617,59 @@ DC before relying on the synthetic fixtures alone.
   lat 38.7110–39.1258, lon −77.4194…−76.8255). GBFS `name` values match the
   ride-history station strings nearly verbatim (same Lyft backend).
 
-### Photon (multi-region, single index)
+### Photon (multi-region, single index — built)
 
 `scripts/filter_photon_dump.py` was generalized from a single Chicago bbox to a
 list of region bboxes drawn from `app/cities.py` (keeps places intersecting any
-region); `CHICAGO_BBOX` remains as a backwards-compatible alias. One Photon
-index serves every city with query-time biasing. `scripts/build_photon_db.sh`
-comments/echo now say multi-region. **The actual rebuild (5 GB USA dump, ~1.6 GB
-filtered JSONL, 198 MB DB) was not run here** — it needs network + disk; the
-existing Chicago-only DB keeps working for Chicago-only users until rebuilt.
+region); `CHICAGO_BBOX` remains as a backwards-compatible alias. One Photon index
+serves every city with query-time biasing.
 
-### Tiles (scripts ready, builds deferred)
+**The rebuild was run** (`scripts/build_photon_db.sh`, host, java 21 + zstd):
+downloaded the pinned `photon-dump-usa-1.0-latest.jsonl.zst` (~5.2 GB), filtered
+to the three cities' bboxes into a ~10 GB JSONL, and imported into
+`photon_data/photon_data` — **2,699,981 documents** (vs 685,677 for the old
+Chicago-only DB), **792 MB** on disk, ~140 s import. Verified with live `/api`
+queries biased to each bbox center: Chicago, NYC, and DC each return in-bbox
+results (city nodes + landmarks such as Millennium Park / Times Square /
+Washington Monument), so the single index geocodes all three cities. The scratch
+dump + filtered JSONL were deleted afterward (the `photon-1.3.0.jar` is kept); the
+pre-rebuild Chicago-only DB backup was also removed once the multi-region DB was
+verified.
 
-`scripts/build_pmtiles.sh` and `scripts/build_simple_pmtiles.sh` are now
-parameterized with `CITY=chicago|nyc|dc` (default Chicago, unchanged defaults).
-Per-city scopes:
+### Tiles (built for all three cities)
 
-| city | full bbox (z10–15) | simple z13 range | simple tiles | simple inset bbox |
-|------|--------------------|------------------|--------------|-------------------|
-| chicago | `-88.019,41.588,-87.241,42.168` | x 2094–2104, y 3038–3051 | 212 | `-87.97841562,41.64017838,-87.49521719,42.09812241` |
-| nyc | `-74.366,40.465,-73.603,41.044` | x 2408–2417, y 3072–3084 | 177 (12/35/130) | `-74.17958750,40.54730023,-73.74033438,40.97979807` |
-| dc | `-77.420,38.608,-76.666,39.187` | x 2332–2349, y 3125–3141 | 412 (25/81/306) | `-77.51943125,38.61697046,-76.72861563,39.19810535` |
+`scripts/build_pmtiles.sh` and `scripts/build_simple_pmtiles.sh` are parameterized
+with `CITY=chicago|nyc|dc` (default Chicago, unchanged defaults). The pinned
+Protomaps build is **`20261227.pmtiles`** — re-pinned because the `20261127` and
+`20261216` pins both went HTTP 404 (Protomaps rotates the build weekly; the header
+comment in `build_pmtiles.sh` documents the re-pin).
 
-The simple bbox is the tile-aligned zoom-13 range inset 1e-4°, so a single
-`pmtiles extract --bbox --minzoom=11 --maxzoom=13` yields exactly the tile count
-(verified: the formula reproduces the Chicago committed bbox and the NYC/DC
-counts 177/412). `build_simple_pmtiles.sh` verifies all z11/z12/z13 tiles present
-plus edge-adjacent/out-of-range absence. **The NYC/DC archive builds were not run
-here** (need the `pmtiles` CLI + a ~GB Protomaps download); Chicago's committed
-bundle is unchanged. `.gitignore` widened from `app/data/chicago.pmtiles` to
-`app/data/*.pmtiles` (non-recursive, so the committed `app/data/simple/` bundles
-stay tracked).
+| city | full bbox (z10–15) | full addressed tiles | simple bundle (z11–13) | simple tiles |
+|------|--------------------|----------------------|------------------------|--------------|
+| chicago | `-88.019,41.588,-87.241,42.168` | 6997 | tile-aligned inset (212-tile path) | 212 |
+| nyc | `-74.1381,40.5712,-73.7923,40.9524` | 2127 | same geographic bbox, from the local full archive | 164 |
+| dc | `-77.4594,38.671,-76.7855,39.1658` | 4989 | same geographic bbox, from the local full archive | 362 |
+
+The NYC/DC full bboxes are **service-area-derived**: the GBFS station extent plus a
+0.04° margin (NYC stations span lat 40.6112–40.9124 / lon −74.0981…−73.8323; DC
+lat 38.7110–39.1258 / lon −77.4194…−76.8255). DC's west edge (−77.4594) covers the
+Fairfax-edge station at lon −77.4194 that a rougher ~20-mile circle would miss.
+These values match the `bbox` field in `app/cities.py`, which is also the single
+source for the Photon filter/query bias. Chicago's bbox is the ~20-mile Loop
+circle's bounding box, unchanged.
+
+Chicago's simple bundle keeps the tile-aligned path: the zoom-13 tile range inset
+1e-4°, so a single `pmtiles extract --bbox --minzoom=11 --maxzoom=13` yields
+exactly 212 tiles. NYC/DC simple bundles instead extract the **same geographic
+bbox** as their full archive at z11–13 directly from the local full archive
+(`SOURCE=app/data/<city>.pmtiles` — a strict subset, no extra network);
+`build_simple_pmtiles.sh` asserts the header clamps to z11–13 and every z11 tile is
+present, and reports the z12/z13 counts. All builds were run and verified (tile
+presence via `pmtiles -q tile`, headers via `pmtiles show`): NYC full 2127
+addressed / 2122 entries / 2112 contents (5 empty lake tiles skipped), DC full
+4989/4989/4989, NYC simple 164/164/164, DC simple 362/362/362. `.gitignore` is
+`app/data/*.pmtiles` (non-recursive), so the full archives stay host-mounted /
+gitignored while the committed `app/data/simple/` bundles remain tracked.
 
 ### Packaging and smoke test
 
@@ -652,7 +680,17 @@ excludes all tiles) and adds `app.cities` to `hiddenimports`. `app/simple.py`
 server derives siblings); `_seed` sets `map_enabled=1` per city whose archive
 ships. `scripts/smoke_simple.py` byte-compares each present bundle at
 `/map/tiles/<city>.pmtiles`, asserts the served header clamps to zoom 11–13, and
-keeps the active-city `/map/tiles.pmtiles` Chicago byte-compare.
+keeps the active-city `/map/tiles.pmtiles` Chicago byte-compare — so with the NYC/
+DC bundles committed it now exercises all three cities (source-run smoke passes:
+chicago/dc/nyc headers byte-identical, active-city route serves Chicago).
+
+**Source-run fix:** `app/simple.py` did `from app import cities` *before* the
+repo-root `sys.path` bootstrap, so `python app/simple.py` — the documented
+run-from-source command and the smoke test's no-`--exe` path — failed with
+`ModuleNotFoundError: No module named 'app'`. CI never hit it because the pipeline
+smoke-tests the *frozen* binary (PyInstaller puts `_MEIPASS`, which equals the
+repo root, on `sys.path`, making the bootstrap a no-op). Fixed by moving the
+bootstrap above the `app` imports; frozen behavior is unchanged.
 
 ### Extension
 
@@ -680,3 +718,23 @@ and `test_server.py` (`city_db_path`/`city_pmtiles_path` resolution, upload-with
 city per-city DB isolation, `/city/select` switch + unknown rejection, upload
 page city picker/switcher). The `server_client` fixture cleans up per-city DBs
 beside the Chicago one. Full suite: 295 passed.
+
+### Asset builds completed — verification summary
+
+All deferred multi-city asset work is done and verified:
+
+- **NYC/DC full PMTiles archives** built (z10–15, service-area bboxes):
+  `app/data/nyc.pmtiles` (2127 tiles, ~68 MB) and `app/data/dc.pmtiles` (4989
+  tiles, ~97 MB); host-mounted/gitignored like Chicago's.
+- **NYC/DC simple bundles** committed (z11–13):
+  `app/data/simple/nyc_simple.pmtiles` (164 tiles, ~6.9 MB) and
+  `app/data/simple/dc_simple.pmtiles` (362 tiles, ~14 MB).
+- **Multi-region Photon DB** rebuilt (2,699,981 docs, 792 MB) and live-verified for
+  all three cities (see the Photon section).
+- **Real-rip validation**: NYC 10/10 rides and DC 3/3 rides ingest with zero
+  quarantine issues; all 21 distinct stations resolve offline (see Phase 0).
+- **pytest** 295 passed; the **source-run smoke test** passes and exercises all
+  three tile bundles (after the `app/simple.py` import-order fix).
+
+Chicago's archive, DB, simple bundle (212 tiles), and behavior are unchanged; NYC/DC
+are strictly additive.

@@ -49,7 +49,9 @@ def test_chicago_constants_unchanged():
 def test_bbox_text_format():
     # bbox_text is the comma-joined (minLon, minLat, maxLon, maxLat) tuple.
     assert cities.CITIES["chicago"].bbox_text == "-87.95,41.6,-87.5,42.15"
-    assert cities.CITIES["dc"].bbox_text == "-77.25,38.71,-76.83,39.13"
+    # NYC/DC bboxes are service-area derived (GBFS station extent + 0.04 margin).
+    assert cities.CITIES["nyc"].bbox_text == "-74.1381,40.5712,-73.7923,40.9524"
+    assert cities.CITIES["dc"].bbox_text == "-77.4594,38.671,-76.7855,39.1658"
 
 
 def test_ride_history_urls_are_distinct_per_system():

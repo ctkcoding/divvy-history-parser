@@ -22,6 +22,13 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+# Running from source: make the repository root importable (frozen bundles
+# already carry their resource root on sys.path, and this is a no-op then).
+# This must precede the `app` imports below so `python app/simple.py` works.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from app import cities
 
 APP_MARKER = "divvy-history"
@@ -29,12 +36,6 @@ DEFAULT_PORT = 8765
 WINDOW_TITLE = "Divvy History"
 WINDOW_SIZE = (1180, 820)
 WINDOW_MIN_SIZE = (900, 600)
-
-# Running from source: make the repository root importable (frozen bundles
-# already carry their resource root on sys.path, and this is a no-op then).
-_REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
 
 
 def _resource_root() -> Path:
