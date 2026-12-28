@@ -7,13 +7,18 @@ from app import db
 from app.aliases import assign_station, create_alias
 from app.cost import (
     COST_SETTINGS_DEFAULTS,
+    build_pricing_summary,
     cost_context,
+    cost_settings_defaults,
     load_cost_settings,
     observed_parking_share,
     save_cost_settings,
 )
 from app.ingest import ingest_html
 from app.pricing import (
+    CHICAGO,
+    DC,
+    NYC,
     TIER_LABELS,
     TIERS,
     classic_breakdown,
@@ -21,6 +26,7 @@ from app.pricing import (
     ebike_breakdown,
     ebike_ride_fee,
     expected_ride_cost,
+    get_pricing,
     parking_fee,
     tax_amount,
     unlock_fee,
@@ -73,49 +79,57 @@ def test_two_tier_constants_only():
 
 
 def test_classic_cost_boundaries():
-    assert classic_ride_fee("non_member", 5) == pytest.approx(1.00)
-    assert classic_ride_fee("annual_member", 60) == 0.0
-    assert classic_ride_fee("annual_member", 61) == pytest.approx(0.20)
-    assert classic_ride_fee("annual_member", 90) == pytest.approx(6.00)
-    assert classic_ride_fee("annual_member", 45, annual_classic_free_minutes=45) == 0.0
-    assert classic_ride_fee("annual_member", 46, annual_classic_free_minutes=45) == pytest.approx(0.20)
+    assert classic_ride_fee(CHICAGO, "non_member", 5) == pytest.approx(1.00)
+    assert classic_ride_fee(CHICAGO, "annual_member", 60) == 0.0
+    assert classic_ride_fee(CHICAGO, "annual_member", 61) == pytest.approx(0.20)
+    assert classic_ride_fee(CHICAGO, "annual_member", 90) == pytest.approx(6.00)
+    assert (
+        classic_ride_fee(CHICAGO, "annual_member", 45, annual_classic_free_minutes=45)
+        == 0.0
+    )
+    assert (
+        classic_ride_fee(CHICAGO, "annual_member", 46, annual_classic_free_minutes=45)
+        == pytest.approx(0.20)
+    )
 
-    breakdown = classic_breakdown("annual_member", 90, annual_classic_free_minutes=60)
+    breakdown = classic_breakdown(
+        CHICAGO, "annual_member", 90, annual_classic_free_minutes=60
+    )
     assert breakdown["covered_minutes"] == 60.0
     assert breakdown["charged_minutes"] == 30.0
     assert breakdown["fee"] == pytest.approx(6.00)
 
 
 def test_ebike_cap_boundaries_and_covered_window():
-    assert ebike_ride_fee("non_member", 10) == pytest.approx(4.40)
-    assert ebike_ride_fee("annual_member", 29) == pytest.approx(5.80)
-    assert ebike_ride_fee("annual_member", 30) == pytest.approx(6.00)
-    assert ebike_ride_fee("annual_member", 31) == pytest.approx(6.00)
-    assert ebike_ride_fee("annual_member", 45) == pytest.approx(6.00)
-    assert ebike_ride_fee("annual_member", 46) == pytest.approx(6.20)
-    assert ebike_ride_fee("annual_member", 50) == pytest.approx(7.00)
+    assert ebike_ride_fee(CHICAGO, "non_member", 10) == pytest.approx(4.40)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 29) == pytest.approx(5.80)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 30) == pytest.approx(6.00)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 31) == pytest.approx(6.00)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 45) == pytest.approx(6.00)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 46) == pytest.approx(6.20)
+    assert ebike_ride_fee(CHICAGO, "annual_member", 50) == pytest.approx(7.00)
 
-    breakdown_31 = ebike_breakdown("annual_member", 31)
+    breakdown_31 = ebike_breakdown(CHICAGO, "annual_member", 31)
     assert breakdown_31["covered_minutes"] == 1.0
     assert breakdown_31["fee"] == pytest.approx(6.00)
 
-    breakdown_50 = ebike_breakdown("annual_member", 50)
+    breakdown_50 = ebike_breakdown(CHICAGO, "annual_member", 50)
     assert breakdown_50["covered_minutes"] == 15.0
     assert breakdown_50["charged_minutes"] == 35.0
     assert breakdown_50["fee"] == pytest.approx(7.00)
 
 
 def test_unlock_and_parking_rates():
-    assert unlock_fee("non_member") == 1.0
-    assert unlock_fee("annual_member") == 0.0
-    assert parking_fee("non_member") == 3.0
-    assert parking_fee("annual_member") == 2.0
-    assert parking_fee("non_member", waived=True) == 0.0
+    assert unlock_fee(CHICAGO, "non_member") == 1.0
+    assert unlock_fee(CHICAGO, "annual_member") == 0.0
+    assert parking_fee(CHICAGO, "non_member") == 3.0
+    assert parking_fee(CHICAGO, "annual_member") == 2.0
+    assert parking_fee(CHICAGO, "non_member", waived=True) == 0.0
 
 
 def test_tax_and_parking_only_on_ebike():
     classic_only = expected_ride_cost(
-        "non_member", 1.0, 0.0, 10.0, 10.0, 18.75, False, 15.0, 60.0
+        CHICAGO, "non_member", 1.0, 0.0, 10.0, 10.0, 18.75, False, 15.0, 60.0
     )
     assert classic_only["parking_fee"] == 0.0
     assert classic_only["tax"] == 0.0
@@ -123,21 +137,21 @@ def test_tax_and_parking_only_on_ebike():
     assert classic_only["total"] == pytest.approx(3.00)
 
     ebike_only = expected_ride_cost(
-        "non_member", 0.0, 1.0, 10.0, 10.0, 18.75, False, 15.0, 60.0
+        CHICAGO, "non_member", 0.0, 1.0, 10.0, 10.0, 18.75, False, 15.0, 60.0
     )
     assert ebike_only["parking_fee"] == pytest.approx(0.5625)
     assert ebike_only["tax"] == pytest.approx(0.894375)
     assert ebike_only["total"] == pytest.approx(6.856875)
 
     waived = expected_ride_cost(
-        "non_member", 0.0, 1.0, 10.0, 10.0, 18.75, True, 15.0, 60.0
+        CHICAGO, "non_member", 0.0, 1.0, 10.0, 10.0, 18.75, True, 15.0, 60.0
     )
     assert waived["parking_fee"] == 0.0
     assert waived["tax"] == pytest.approx(0.81)
     assert waived["total"] == pytest.approx(6.21)
 
-    assert tax_amount("classic", 10.0, 15.0) == 0.0
-    assert tax_amount("ebike", 10.0, 15.0) == pytest.approx(1.50)
+    assert tax_amount(CHICAGO, "classic", 10.0, 15.0) == 0.0
+    assert tax_amount(CHICAGO, "ebike", 10.0, 15.0) == pytest.approx(1.50)
 
 
 def test_cost_settings_defaults_and_historical_parking_rate(memory_db):
@@ -157,6 +171,197 @@ def test_cost_settings_defaults_and_historical_parking_rate(memory_db):
     assert settings["parking_source"] == "manual"
     assert settings["tax_rate"] == pytest.approx(15.0)
     assert settings["annual_classic_free_minutes"] == pytest.approx(60.0)
+
+
+def test_get_pricing_defaults_to_chicago():
+    assert get_pricing(None) is CHICAGO
+    assert get_pricing("chicago") is CHICAGO
+    assert get_pricing("bogus") is CHICAGO
+    assert get_pricing("nyc") is NYC
+    assert get_pricing("dc") is DC
+
+
+def test_city_settings_defaults():
+    chicago = cost_settings_defaults("chicago")
+    assert chicago["cost_membership_fee"] == "143.90"
+    assert chicago["cost_tax_rate"] == "15"
+    assert chicago["annual_classic_free_minutes"] == "60"
+    assert chicago["cost_parking_share"] == "18.75"
+
+    nyc = cost_settings_defaults("nyc")
+    assert nyc["cost_membership_fee"] == "239.00"
+    assert nyc["cost_tax_rate"] == "0"
+    assert nyc["annual_classic_free_minutes"] == "45"
+    assert nyc["cost_parking_share"] == "0.00"
+
+    dc = cost_settings_defaults("dc")
+    assert dc["cost_membership_fee"] == "120.00"
+    assert dc["cost_tax_rate"] == "6"
+    assert dc["annual_classic_free_minutes"] == "45"
+    assert dc["cost_parking_share"] == "0.00"
+
+    # Non-city-dependent defaults stay shared.
+    assert nyc["cost_membership_tier"] == "non_member"
+    assert nyc["cost_bike_assumption"] == "historical"
+    assert dc["cost_projection_basis"] == "all_time"
+
+
+def test_load_cost_settings_uses_city_defaults_and_overrides(memory_db):
+    nyc = load_cost_settings(memory_db, "nyc")
+    assert nyc["membership_fee"] == pytest.approx(239.00)
+    assert nyc["tax_rate"] == pytest.approx(0.0)
+    assert nyc["annual_classic_free_minutes"] == pytest.approx(45.0)
+
+    dc = load_cost_settings(memory_db, "dc")
+    assert dc["membership_fee"] == pytest.approx(120.00)
+    assert dc["tax_rate"] == pytest.approx(6.0)
+
+    save_cost_settings(memory_db, {"cost_membership_fee": "199"}, "nyc")
+    overridden = load_cost_settings(memory_db, "nyc")
+    assert overridden["membership_fee"] == pytest.approx(199.0)
+    # Saved values stay in this database; production keeps one database per
+    # city, so another city's workspace never sees them.
+    other = db.connect(":memory:")
+    db.init_db(other)
+    try:
+        assert load_cost_settings(other, "dc")["membership_fee"] == pytest.approx(120.0)
+    finally:
+        other.close()
+
+
+def test_nyc_single_ride_rates():
+    # A $4.99 single ride includes 30 classic minutes; overage is $0.41/min.
+    assert classic_ride_fee(NYC, "non_member", 30) == 0.0
+    assert classic_ride_fee(NYC, "non_member", 31) == pytest.approx(0.41)
+    assert classic_ride_fee(NYC, "non_member", 45) == pytest.approx(6.15)
+    breakdown = classic_breakdown(NYC, "non_member", 45)
+    assert breakdown["covered_minutes"] == 30.0
+    assert breakdown["charged_minutes"] == 15.0
+
+    # Ebikes add $0.41/min on top of the unlock, from the first minute.
+    assert ebike_ride_fee(NYC, "non_member", 10) == pytest.approx(4.10)
+    assert unlock_fee(NYC, "non_member") == pytest.approx(4.99)
+
+    # Annual members: free unlock, 45 free classic minutes then $0.27/min
+    # overage (plans/pricing.md), and $0.27/min ebikes capped at $3.65 for
+    # rides of 45 minutes or less (system-wide cap effective 2027-01-19, per
+    # plans/pricing.md). The rule caps only ≤45-min rides, so longer rides
+    # pay the plain rate with no cap carryover.
+    assert unlock_fee(NYC, "annual_member") == 0.0
+    assert classic_ride_fee(NYC, "annual_member", 45) == 0.0
+    assert classic_ride_fee(NYC, "annual_member", 46) == pytest.approx(0.27)
+    assert classic_ride_fee(NYC, "annual_member", 60) == pytest.approx(4.05)
+    assert ebike_ride_fee(NYC, "annual_member", 10) == pytest.approx(2.70)
+    assert ebike_ride_fee(NYC, "annual_member", 13) == pytest.approx(3.51)
+    assert ebike_ride_fee(NYC, "annual_member", 14) == pytest.approx(3.65)
+    assert ebike_ride_fee(NYC, "annual_member", 30) == pytest.approx(3.65)
+    assert ebike_ride_fee(NYC, "annual_member", 45) == pytest.approx(3.65)
+    assert ebike_ride_fee(NYC, "annual_member", 46) == pytest.approx(12.42)
+    assert ebike_ride_fee(NYC, "annual_member", 60) == pytest.approx(16.20)
+
+    # The ceiling breakdown charges only the cap-equivalent minutes; the
+    # remainder is covered by the cap.
+    capped = ebike_breakdown(NYC, "annual_member", 20)
+    assert capped["fee"] == pytest.approx(3.65)
+    assert capped["charged_minutes"] == pytest.approx(3.65 / 0.27)
+    assert capped["covered_minutes"] == pytest.approx(20 - 3.65 / 0.27)
+    uncapped = ebike_breakdown(NYC, "annual_member", 50)
+    assert uncapped["fee"] == pytest.approx(13.50)
+    assert uncapped["charged_minutes"] == 50.0
+    assert uncapped["covered_minutes"] == 0.0
+
+    # No parking fees and no published per-ride tax.
+    assert parking_fee(NYC, "non_member") == 0.0
+    assert parking_fee(NYC, "annual_member") == 0.0
+    assert NYC.default_tax_rate_percent == 0.0
+    assert tax_amount(NYC, "ebike", 10.0, 0.0) == 0.0
+
+    # A 40-minute classic single ride: $4.99 + 10 x $0.41 = $9.09.
+    single = expected_ride_cost(NYC, "non_member", 1.0, 0.0, 40.0, 40.0, 0.0)
+    assert single["classic_ride_fee"] == pytest.approx(4.10)
+    assert single["unlock_fee"] == pytest.approx(4.99)
+    assert single["tax"] == 0.0
+    assert single["total"] == pytest.approx(9.09)
+
+
+def test_dc_single_ride_rates():
+    # Verified against captured receipts: $1 unlock + $0.15/min classic and
+    # $1 unlock + $0.35/min ebike, both charged from the first minute.
+    assert classic_ride_fee(DC, "non_member", 15) == pytest.approx(2.25)
+    assert classic_ride_fee(DC, "non_member", 60) == pytest.approx(9.00)
+    assert ebike_ride_fee(DC, "non_member", 15) == pytest.approx(5.25)
+    assert unlock_fee(DC, "non_member") == pytest.approx(1.00)
+
+    classic_receipt = expected_ride_cost(DC, "non_member", 1.0, 0.0, 15.0, 15.0, 0.0, tax_rate_percent=0.0)
+    assert classic_receipt["total"] == pytest.approx(3.25)
+    ebike_receipt = expected_ride_cost(DC, "non_member", 0.0, 1.0, 15.0, 15.0, 0.0, tax_rate_percent=0.0)
+    assert ebike_receipt["total"] == pytest.approx(6.25)
+
+    # Lock-to-rack ebike parking (plans/pricing.md): $3 non-member / $2 member,
+    # applied only through the configurable parking-use share.
+    assert parking_fee(DC, "non_member") == pytest.approx(3.0)
+    assert parking_fee(DC, "annual_member") == pytest.approx(2.0)
+    assert parking_fee(DC, "annual_member", waived=True) == 0.0
+    parked = expected_ride_cost(DC, "non_member", 0.0, 1.0, 15.0, 15.0, 100.0, tax_rate_percent=0.0)
+    assert parked["parking_fee"] == pytest.approx(3.0)
+    assert parked["total"] == pytest.approx(5.25 + 1.0 + 3.0)
+
+
+def test_dc_member_rates_and_sales_tax_scope():
+    # Annual members: free unlock, 45 free classic minutes then $0.05/min,
+    # $0.15/min ebikes from the first minute, no cap.
+    assert unlock_fee(DC, "annual_member") == 0.0
+    assert classic_ride_fee(DC, "annual_member", 45) == 0.0
+    assert classic_ride_fee(DC, "annual_member", 46) == pytest.approx(0.05)
+    assert classic_ride_fee(DC, "annual_member", 60) == pytest.approx(0.75)
+    assert ebike_ride_fee(DC, "annual_member", 15) == pytest.approx(2.25)
+    assert ebike_ride_fee(DC, "annual_member", 60) == pytest.approx(9.00)
+
+    # Sales tax applies to every modeled ride, not just e-bikes.
+    assert tax_amount(DC, "classic", 10.0, 6.0) == pytest.approx(0.60)
+    assert tax_amount(DC, "ebike", 10.0, 6.0) == pytest.approx(0.60)
+    assert tax_amount(DC, "unknown", 10.0, 6.0) == 0.0
+
+    # A 60-minute classic member ride: $0.75 fee + 6% sales tax = $0.795.
+    member_ride = expected_ride_cost(DC, "annual_member", 1.0, 0.0, 60.0, 60.0, 0.0)
+    assert member_ride["tax"] == pytest.approx(0.045)
+    assert member_ride["total"] == pytest.approx(0.795)
+
+
+def test_build_pricing_summary_covers_each_city(memory_db):
+    chicago = build_pricing_summary(CHICAGO, load_cost_settings(memory_db, "chicago"))
+    chicago_text = str(chicago)
+    assert "Non-member single ride" in chicago_text
+    assert "$1.00" in chicago_text
+    assert "$0.20/min" in chicago_text
+    assert "$0.44/min" in chicago_text
+    assert "$143.90/year" in chicago_text
+    assert "$6.00 cap" in chicago_text
+    assert "Chicago transaction tax" in chicago_text
+
+    nyc = build_pricing_summary(NYC, load_cost_settings(memory_db, "nyc"))
+    nyc_text = str(nyc)
+    assert "$4.99" in nyc_text
+    assert "first 30 minutes" in nyc_text
+    assert "$0.41/min" in nyc_text
+    assert "$0.27/min" in nyc_text
+    assert "$3.65" in nyc_text
+    assert "45 minutes or less" in nyc_text
+    assert "$239.00/year" in nyc_text
+    assert "Not charged" in nyc_text
+    assert "Manhattan" in nyc_text
+    assert "$5.40" in nyc_text
+
+    dc = build_pricing_summary(DC, load_cost_settings(memory_db, "dc"))
+    dc_text = str(dc)
+    assert "$0.15/min" in dc_text
+    assert "$0.35/min" in dc_text
+    assert "$0.05/min" in dc_text
+    assert "$120.00/year" in dc_text
+    assert "$3.00" in dc_text
+    assert "$2.00" in dc_text
+    assert "Sales tax" in dc_text
+    assert "public bike rack" in dc_text
 
 
 def test_cost_settings_validation_and_persistence(memory_db):
@@ -322,6 +527,40 @@ def test_cost_context_enriches_routes_and_totals(memory_db):
     )
     assert totals["parking"] > 0
     assert totals["tax"] > 0
+
+
+def test_cost_context_uses_nyc_pricing(memory_db):
+    ingest_html(
+        "nyc_complete.html", load_fixture("nyc_complete.html"), conn=memory_db, city="nyc"
+    )
+    context = cost_context(memory_db, "nyc")
+
+    assert context["pricing"] is NYC
+    assert context["settings"]["membership_fee"] == pytest.approx(239.0)
+    assert context["settings"]["tax_rate"] == pytest.approx(0.0)
+    assert context["settings"]["annual_classic_free_minutes"] == pytest.approx(45.0)
+
+    route = context["future_routes"][0]
+    # A 5-minute classic ride falls inside the 30 minutes included with a
+    # $4.99 single ride, so only the unlock is modeled.
+    assert route["classic_pct"] == pytest.approx(100.0)
+    assert route["ebike_pct"] == 0.0
+    assert route["modeled_per_ride_cost"] == pytest.approx(4.99)
+
+
+def test_cost_context_uses_dc_pricing(memory_db):
+    ingest_html(
+        "dc_complete.html", load_fixture("dc_complete.html"), conn=memory_db, city="dc"
+    )
+    context = cost_context(memory_db, "dc")
+
+    assert context["pricing"] is DC
+    assert context["settings"]["membership_fee"] == pytest.approx(120.0)
+    assert context["settings"]["tax_rate"] == pytest.approx(6.0)
+
+    route = context["future_routes"][0]
+    # $1 unlock + 5 x $0.15 classic fee + 6% sales tax on the modeled charge.
+    assert route["modeled_per_ride_cost"] == pytest.approx(1.855)
 
 
 def test_projection_modes_all_time_vs_after_pivot(memory_db):

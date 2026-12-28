@@ -141,6 +141,36 @@ def test_cost_page_shows_two_tiers_settings_and_totals(server_client):
     assert b"ranked by modeled annual cost" in response.data
 
 
+def test_cost_page_uses_nyc_pricing(server_client):
+    server_client.get("/city/select?city=nyc")
+    response = server_client.get("/cost")
+    assert response.status_code == 200
+    # The rate card reflects Citi Bike's published pricing.
+    assert b"Citi Bike published rates" in response.data
+    assert b"$4.99" in response.data
+    assert b"$0.27/min" in response.data
+    assert b"$3.65" in response.data
+    assert b"$239.00/year" in response.data
+    assert b"Lyft Pink All Access" in response.data
+    # Chicago-only labels and the old placeholder banner are gone.
+    assert b"Chicago transaction tax" not in response.data
+    assert b"is not modeled yet" not in response.data
+
+
+def test_cost_page_uses_dc_pricing(server_client):
+    server_client.get("/city/select?city=dc")
+    response = server_client.get("/cost")
+    assert response.status_code == 200
+    assert b"Capital Bikeshare published rates" in response.data
+    assert b"$0.15/min" in response.data
+    assert b"$0.05/min" in response.data
+    assert b"$0.35/min" in response.data
+    assert b"$120.00/year" in response.data
+    assert b"Sales tax" in response.data
+    assert b"Chicago transaction tax" not in response.data
+    assert b"is not modeled yet" not in response.data
+
+
 def test_cost_settings_post_validates_and_persists(server_client):
     response = server_client.post(
         "/cost",

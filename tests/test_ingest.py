@@ -254,3 +254,5 @@ def test_per_city_fixtures_parse_complete_cards(memory_db, fixture):
     ride = memory_db.execute("SELECT * FROM rides").fetchone()
     assert ride["start_station_raw"] is not None
     assert ride["end_station_raw"] is not None
+    # City-specific rideable image assets still parse to the shared type token.
+    assert ride["bike_type"] == "classic_v2"

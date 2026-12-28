@@ -1327,6 +1327,7 @@ def quit_app():
 @app.route("/cost", methods=["GET", "POST"])
 def cost_page():
     conn = db_conn()
+    city = active_city()
     try:
         if request.method == "POST":
             values = {
@@ -1334,7 +1335,7 @@ def cost_page():
                 for key in COST_SETTING_KEYS
             }
             try:
-                save_cost_settings(conn, values)
+                save_cost_settings(conn, values, city)
                 conn.commit()
                 flash("Cost settings saved.", "message")
             except ValueError as exc:
@@ -1344,7 +1345,7 @@ def cost_page():
 
         rebuild_routes(conn)
         conn.commit()
-        context = cost_context(conn)
+        context = cost_context(conn, city)
         page = request.args.get("page", type=int)
         sliced_routes, page_info = paginate(context["future_routes"], page)
         context["future_routes"] = sliced_routes

@@ -1,5 +1,30 @@
-from parser.ride_parser import parse_report, parse_rides
+from parser.ride_parser import BIKE_ASSET_RE, parse_report, parse_rides
 from tests.helpers import load_fixture
+
+ASSET_BASE = "https://cdn.lyft.com/static/lastmile/rideable-assets/assets-per-region"
+
+
+def test_bike_asset_names_across_city_systems():
+    # Real rideable-image asset names observed in captures for each Lyft
+    # system; the captured suffix feeds app.pricing.VEHICLE_CLASS_MAP.
+    cases = {
+        f"{ASSET_BASE}/chi/divvy_bike_classic_v2@xxxhdpi.png": "classic_v2",
+        f"{ASSET_BASE}/chi/divvy_bike_cosmo@xxxhdpi.png": "cosmo",
+        f"{ASSET_BASE}/chi/divvy_bike_electric_v2@xxxhdpi.png": "electric_v2",
+        f"{ASSET_BASE}/bkn/motivate_bike_classic_v2@xxxhdpi.png": "classic_v2",
+        f"{ASSET_BASE}/bkn/citi_bike_cosmo@xxxhdpi.png": "cosmo",
+        f"{ASSET_BASE}/dca/capital_bike_classic_v2@xxxhdpi.png": "classic_v2",
+        f"{ASSET_BASE}/dca/cabi_cosmo@xxxhdpi.png": "cosmo",
+    }
+    for src, expected in cases.items():
+        match = BIKE_ASSET_RE.search(src)
+        assert match is not None, src
+        assert match.group(1) == expected, src
+
+
+def test_unrelated_image_src_yields_no_bike_type():
+    match = BIKE_ASSET_RE.search(f"{ASSET_BASE}/bkn/lyft_logo@xxxhdpi.png")
+    assert match is None
 
 
 def test_complete_fixture_fields():

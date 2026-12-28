@@ -2,20 +2,20 @@
 {% import "_pagination.html" as pagination %}
 {% block title %}Cost{% endblock %}
 {% block content %}
-{% if active_city_key != 'chicago' %}
-<section class="card">
-  <p class="hint">
-    <strong>Pricing for {{ city.label }} ({{ city.system }}) is not modeled yet.</strong>
-    The rates below are the Chicago / Divvy defaults from <code>pricing.md</code>, shown only as
-    a placeholder. Citi Bike and Capital Bikeshare have different single-ride, member, and
-    e-bike terms; modeled numbers for {{ city.label }} ship once those rates are verified against
-    the operator's published pricing.
-  </p>
-</section>
-{% endif %}
 <section class="card">
   <h2>Annual future-ride cost</h2>
   <p class="hint">Rate rules come from <code>pricing.md</code>; parking and tax assumptions are configurable defaults. Struck routes are excluded from this future-needs/cost view.</p>
+
+  <h3>How {{ city.label }} prices rides</h3>
+  <p class="hint">{{ city.system }} published rates for the active city; the model below applies them.</p>
+  {% for section in context.pricing_summary %}
+  <h4>{{ section.heading }}</h4>
+  <table>
+    {% for row in section.rows %}
+    <tr><th>{{ row.label }}</th><td>{{ row.value }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endfor %}
 
   <h3>Settings</h3>
   <form class="row cost-settings-form" action="{{ url_for('cost_page') }}" method="post">
@@ -39,7 +39,7 @@
     <input id="cost-membership-fee" type="number" min="0" step="0.01" name="cost_membership_fee" value="{{ '%.2f'|format(context.settings.membership_fee) }}">
     <label class="visually-hidden" for="cost-include-fee">Include membership fee</label>
     <label><input id="cost-include-fee" type="checkbox" name="cost_include_membership_fee" value="1" {% if context.settings.include_membership_fee %}checked{% endif %}> Include membership fee</label>
-    <span class="hint">Standard fee $143.90; promo option $99.00.</span>
+    <span class="hint">{{ context.pricing.membership_fee_hint }}</span>
 
     <label for="cost-bike-assumption">Bike assumption</label>
     <select id="cost-bike-assumption" name="cost_bike_assumption">
@@ -72,7 +72,7 @@
     <input id="cost-parking-share" type="number" min="0" max="100" step="0.01" name="cost_parking_share" value="{{ '%.2f'|format(context.settings.parking_share) }}">
     <label><input type="checkbox" name="cost_parking_waiver" value="1" {% if context.settings.parking_waiver %}checked{% endif %}> Apply parking-fee waiver ($0 parking)</label>
 
-    <label for="cost-tax-rate">Chicago transaction tax (%)</label>
+    <label for="cost-tax-rate">{{ context.pricing.tax_label }} (%)</label>
     <input id="cost-tax-rate" type="number" min="0" max="100" step="0.01" name="cost_tax_rate" value="{{ '%.2f'|format(context.settings.tax_rate) }}">
 
     <label for="cost-multiplier">Projection multiplier</label>
@@ -89,14 +89,20 @@
     <tr><th>Upfront membership fee</th><td>{{ "$%.2f"|format(context.totals.upfront_fee) }}</td></tr>
     <tr><th>Ride fees (including unlock fees)</th><td>{{ "$%.2f"|format(context.totals.ride_fees) }}</td></tr>
     <tr><th>E-bike parking</th><td>{{ "$%.2f"|format(context.totals.parking) }}</td></tr>
-    <tr><th>Chicago transaction tax</th><td>{{ "$%.2f"|format(context.totals.tax) }}</td></tr>
+    <tr><th>{{ context.pricing.tax_label }}</th><td>{{ "$%.2f"|format(context.totals.tax) }}</td></tr>
     <tr><th>Annual total</th><td>{{ "$%.2f"|format(context.totals.annual_total) }}</td></tr>
   </table>
   <p class="hint">Totals cover {{ context.totals.active_routes }} active routes {% if context.settings.projection_basis == 'all_time' %}across the archive span ({{ context.archive_days }} days){% else %}using rides on/after {{ context.pivot_label }} ({{ context.after_days }} days){% endif %} before pagination. Upfront membership fee is included only for the annual member tier with the include toggle enabled.</p>
 
-  <p class="hint">Annual member classic bikes are free up to {{ context.settings.annual_classic_free_minutes|round(1) }} minutes, then $0.20/min. This overrides the generic 45-minute rule and is stored as a configurable setting.</p>
-  <p class="hint">Annual member e-bike rides charge $0.20/min through 30 minutes; minutes 31–45 are covered by the $6.00 cap; minutes beyond 45 cost $0.20/min.</p>
-  <p class="hint">Parking and tax apply only to e-bike rides. Modeled parking uses {{ context.effective_parking_share|round(2) }}% occurrence from the {{ context.settings.parking_source }} source; tax defaults to {{ context.settings.tax_rate|round(2) }}% Chicago transaction tax. Non-member parking is $3.00 and annual-member parking is $2.00, reduced to $0 when the waiver is enabled.</p>
+  <p class="hint">Annual member classic bikes are free up to {{ context.settings.annual_classic_free_minutes|round(1) }} minutes in {{ city.label }}, then ${{ '%.2f'|format(context.pricing.member_classic_rate_per_minute) }}/min. The free window is stored as a configurable setting.</p>
+  {% if context.pricing.ebike_cap_fee is not none and context.pricing.ebike_cap_start_minute is not none %}
+  <p class="hint">Annual member e-bike rides charge ${{ '%.2f'|format(context.pricing.ebike_member_rate_per_minute) }}/min through {{ context.pricing.ebike_cap_start_minute - 1 }} minutes; minutes {{ context.pricing.ebike_cap_start_minute }}–{{ context.pricing.ebike_cap_end_minute }} are covered by the ${{ '%.2f'|format(context.pricing.ebike_cap_fee) }} cap; minutes beyond {{ context.pricing.ebike_cap_end_minute }} cost ${{ '%.2f'|format(context.pricing.ebike_member_rate_per_minute) }}/min.</p>
+  {% elif context.pricing.ebike_cap_fee is not none %}
+  <p class="hint">Annual member e-bike rides charge ${{ '%.2f'|format(context.pricing.ebike_member_rate_per_minute) }}/min, capped at ${{ '%.2f'|format(context.pricing.ebike_cap_fee) }} for rides of {{ context.pricing.ebike_cap_end_minute }} minutes or less; the published rule caps only those rides, so longer rides charge the per-minute rate with no cap.</p>
+  {% else %}
+  <p class="hint">Annual member e-bike rides charge ${{ '%.2f'|format(context.pricing.ebike_member_rate_per_minute) }}/min from the first minute; {{ city.system }} publishes no member e-bike cap.</p>
+  {% endif %}
+  <p class="hint">Modeled parking uses {{ context.effective_parking_share|round(2) }}% occurrence from the {{ context.settings.parking_source }} source. {{ context.pricing.parking_hint }} {{ context.pricing.tax_hint }}</p>
   {% if context.observed_parking_share is not none %}
   <p class="hint">Observed parking-use rate for {{ context.observed_parking_label }}: {{ context.observed_parking_share|round(2) }}%.</p>
   {% else %}

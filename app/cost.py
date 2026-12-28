@@ -1,4 +1,9 @@
-"""Annual future-ride cost model applied to active (non-struck) routes."""
+"""Annual future-ride cost model applied to active (non-struck) routes.
+
+Rate rules come from the active city's :class:`app.pricing.CityPricing`
+profile; settings defaults that differ per city (membership fee, tax rate,
+classic free window, parking share) are layered over the shared base below.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +13,7 @@ import sqlite3
 
 from app import db
 from app import pricing
+from app.pricing import get_pricing
 from app.routes import (
     _alias_station_map,
     _endpoint_key_for_station,
@@ -37,6 +43,9 @@ COST_SETTING_KEYS = (
     "annual_classic_free_minutes",
 )
 
+# Shared base defaults (Chicago values). City-specific overrides for the
+# membership fee, tax rate, classic free window, and parking share come from
+# the city's pricing profile via ``cost_settings_defaults``.
 COST_SETTINGS_DEFAULTS = {
     "cost_membership_tier": "non_member",
     "cost_membership_fee": "143.90",
@@ -53,6 +62,27 @@ COST_SETTINGS_DEFAULTS = {
     "cost_projection_multiplier": "1.0",
     "annual_classic_free_minutes": "60",
 }
+
+# Settings keys whose defaults follow the city's pricing profile.
+CITY_DEFAULT_SETTING_KEYS = (
+    "cost_membership_fee",
+    "cost_parking_share",
+    "cost_tax_rate",
+    "annual_classic_free_minutes",
+)
+
+
+def cost_settings_defaults(city: str | None = None) -> dict[str, str]:
+    """Settings defaults for ``city``: the shared base plus profile overrides."""
+    profile = get_pricing(city)
+    defaults = dict(COST_SETTINGS_DEFAULTS)
+    defaults["cost_membership_fee"] = f"{profile.annual_membership_fee:.2f}"
+    defaults["cost_parking_share"] = f"{profile.default_parking_share_percent:.2f}"
+    defaults["cost_tax_rate"] = f"{profile.default_tax_rate_percent:g}"
+    defaults["annual_classic_free_minutes"] = (
+        f"{profile.member_default_free_minutes:g}"
+    )
+    return defaults
 
 TIER_OPTIONS = [
     {"value": "non_member", "label": pricing.TIER_LABELS["non_member"]},
@@ -87,12 +117,13 @@ def projection_basis_options(pivot_label: str) -> list[dict[str, str]]:
 
 def _parse_number(
     values: dict[str, str | None],
+    defaults: dict[str, str],
     key: str,
     label: str,
     minimum: float | None = None,
     maximum: float | None = None,
 ) -> float:
-    raw = (values.get(key) or COST_SETTINGS_DEFAULTS[key]).strip()
+    raw = (values.get(key) or defaults[key]).strip()
     try:
         number = float(raw)
     except (TypeError, ValueError) as exc:
@@ -106,67 +137,70 @@ def _parse_number(
     return number
 
 
-def validate_cost_settings(values: dict[str, str | None]) -> dict[str, str]:
+def validate_cost_settings(
+    values: dict[str, str | None], city: str | None = None
+) -> dict[str, str]:
     """Validate posted cost settings and return canonical persisted strings."""
-    tier = values.get("cost_membership_tier") or COST_SETTINGS_DEFAULTS["cost_membership_tier"]
+    defaults = cost_settings_defaults(city)
+    tier = values.get("cost_membership_tier") or defaults["cost_membership_tier"]
     if tier not in pricing.TIERS:
         raise ValueError("Choose either the non-member single ride or annual member tier.")
 
     bike_assumption = (
-        values.get("cost_bike_assumption")
-        or COST_SETTINGS_DEFAULTS["cost_bike_assumption"]
+        values.get("cost_bike_assumption") or defaults["cost_bike_assumption"]
     )
     if bike_assumption not in {"historical", "all_classic", "all_ebike", "custom"}:
         raise ValueError("Unknown bike assumption.")
 
     duration_mode = (
-        values.get("cost_duration_mode")
-        or COST_SETTINGS_DEFAULTS["cost_duration_mode"]
+        values.get("cost_duration_mode") or defaults["cost_duration_mode"]
     )
     if duration_mode not in {"historical_average", "fixed_minutes", "per_vehicle_average"}:
         raise ValueError("Unknown duration mode.")
 
     projection_basis = (
-        values.get("cost_projection_basis")
-        or COST_SETTINGS_DEFAULTS["cost_projection_basis"]
+        values.get("cost_projection_basis") or defaults["cost_projection_basis"]
     )
     if projection_basis not in {"all_time", "after_pivot"}:
         raise ValueError("Unknown projection basis.")
 
     parking_source = (
-        values.get("cost_parking_source") or COST_SETTINGS_DEFAULTS["cost_parking_source"]
+        values.get("cost_parking_source") or defaults["cost_parking_source"]
     )
     if parking_source not in {"manual", "observed"}:
         raise ValueError("Unknown parking share source.")
 
     membership_fee = _parse_number(
-        values, "cost_membership_fee", "Membership fee", minimum=0
+        values, defaults, "cost_membership_fee", "Membership fee", minimum=0
     )
     custom_percent = _parse_number(
         values,
+        defaults,
         "cost_custom_ebike_percent",
         "Custom e-bike percentage",
         minimum=0,
         maximum=100,
     )
     fixed_minutes = _parse_number(
-        values, "cost_fixed_minutes", "Fixed duration minutes", minimum=0
+        values, defaults, "cost_fixed_minutes", "Fixed duration minutes", minimum=0
     )
     parking_share = _parse_number(
         values,
+        defaults,
         "cost_parking_share",
         "Parking share",
         minimum=0,
         maximum=100,
     )
     tax_rate = _parse_number(
-        values, "cost_tax_rate", "Tax rate", minimum=0, maximum=100
+        values, defaults, "cost_tax_rate", "Tax rate", minimum=0, maximum=100
     )
     multiplier = _parse_number(
-        values, "cost_projection_multiplier", "Projection multiplier", minimum=0
+        values, defaults, "cost_projection_multiplier", "Projection multiplier", minimum=0
     )
     classic_free_minutes = _parse_number(
         values,
+        defaults,
         "annual_classic_free_minutes",
         "Annual classic free minutes",
         minimum=0,
@@ -197,24 +231,29 @@ def validate_cost_settings(values: dict[str, str | None]) -> dict[str, str]:
     }
 
 
-def save_cost_settings(conn: sqlite3.Connection, values: dict[str, str | None]) -> dict[str, str]:
+def save_cost_settings(
+    conn: sqlite3.Connection, values: dict[str, str | None], city: str | None = None
+) -> dict[str, str]:
     """Validate and persist cost settings; raises ValueError on invalid input."""
-    validated = validate_cost_settings(values)
+    validated = validate_cost_settings(values, city)
     for key, value in validated.items():
         db.set_setting(conn, key, value)
     return validated
 
 
-def load_cost_settings(conn: sqlite3.Connection) -> dict[str, object]:
-    """Read persisted settings with defaults and typed values for rendering."""
+def load_cost_settings(
+    conn: sqlite3.Connection, city: str | None = None
+) -> dict[str, object]:
+    """Read persisted settings with city defaults and typed values for rendering."""
+    defaults = cost_settings_defaults(city)
     raw = {
         key: db.get_setting(conn, key, default) or default
-        for key, default in COST_SETTINGS_DEFAULTS.items()
+        for key, default in defaults.items()
     }
     try:
-        validated = validate_cost_settings(raw)
+        validated = validate_cost_settings(raw, city)
     except ValueError:
-        validated = dict(COST_SETTINGS_DEFAULTS)
+        validated = dict(defaults)
 
     return {
         "tier": validated["cost_membership_tier"],
@@ -382,6 +421,7 @@ def _modeled_route(
     period_stats: dict[str, object],
     archive_days: int,
     pivot_label: str,
+    profile: pricing.CityPricing,
 ) -> dict[str, object]:
     projected, projection_note = _projected_rides_per_year(
         route, settings, period_stats, archive_days, pivot_label
@@ -416,6 +456,7 @@ def _modeled_route(
         classic_minutes = ebike_minutes = average_duration or 0.0
 
     cost = pricing.expected_ride_cost(
+        profile,
         tier=settings["tier"],
         classic_share=classic_share,
         ebike_share=ebike_share,
@@ -518,15 +559,147 @@ def observed_parking_share(
     return round(parking / eligible * 100, 2)
 
 
-def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
+def build_pricing_summary(
+    profile: pricing.CityPricing, settings: dict[str, object]
+) -> list[dict[str, object]]:
+    """Rate-card sections describing how the active city prices rides.
+
+    Rows use the profile's published rates plus the effective settings
+    (membership fee, classic free window, tax rate, parking share), so the
+    card always matches what the model below it applies.
+    """
+    unlock = profile.non_member_unlock_fee
+    included = profile.non_member_classic_included_minutes
+    classic_rows = [
+        {
+            "label": "Unlock fee",
+            "value": (
+                f"${unlock:.2f} — includes the first {included:g} minutes of "
+                "classic ride time"
+                if included > 0
+                else f"${unlock:.2f}"
+            ),
+        },
+        {
+            "label": "Classic bike",
+            "value": (
+                f"${profile.classic_rate_per_minute:.2f}/min after the included "
+                f"{included:g} minutes"
+                if included > 0
+                else f"${profile.classic_rate_per_minute:.2f}/min from the first minute"
+            ),
+        },
+        {
+            "label": "E-bike",
+            "value": (
+                f"${profile.ebike_non_member_rate_per_minute:.2f}/min"
+                + (" on top of the unlock fee" if unlock > 0 else "")
+                + ", charged from the first minute"
+            ),
+        },
+        {
+            "label": "E-bike parking",
+            "value": (
+                f"${profile.non_member_parking_fee:.2f} per out-of-station e-bike ride"
+                if profile.non_member_parking_fee > 0
+                else "Not charged"
+            ),
+        },
+    ]
+
+    free_minutes = float(settings["annual_classic_free_minutes"])
+    if profile.ebike_cap_fee is not None and profile.ebike_cap_start_minute is not None:
+        # Window cap (Chicago): a minute range covered by the flat cap fee.
+        ebike_member_value = (
+            f"${profile.ebike_member_rate_per_minute:.2f}/min; minutes "
+            f"{profile.ebike_cap_start_minute}–{profile.ebike_cap_end_minute} "
+            f"are covered by the ${profile.ebike_cap_fee:.2f} cap"
+        )
+    elif profile.ebike_cap_fee is not None:
+        # Ceiling cap (Citi Bike): rides up to the end minute are capped.
+        ebike_member_value = (
+            f"${profile.ebike_member_rate_per_minute:.2f}/min, capped at "
+            f"${profile.ebike_cap_fee:.2f} for rides of "
+            f"{profile.ebike_cap_end_minute} minutes or less"
+        )
+    else:
+        ebike_member_value = (
+            f"${profile.ebike_member_rate_per_minute:.2f}/min from the first minute"
+        )
+    member_rows = [
+        {
+            "label": "Membership fee",
+            "value": f"${float(settings['membership_fee']):.2f}/year (configurable)",
+        },
+        {"label": "Unlock fee", "value": "Free"},
+        {
+            "label": "Classic bike",
+            "value": (
+                f"Free up to {free_minutes:g} minutes, then "
+                f"${profile.member_classic_rate_per_minute:.2f}/min"
+            ),
+        },
+        {"label": "E-bike", "value": ebike_member_value},
+        {
+            "label": "E-bike parking",
+            "value": (
+                f"${profile.member_parking_fee:.2f} per out-of-station e-bike ride, "
+                "waived to $0 with the parking-fee waiver"
+                if profile.member_parking_fee > 0
+                else "Not charged"
+            ),
+        },
+    ]
+
+    note_rows: list[dict[str, str]] = [
+        {
+            "label": profile.tax_label,
+            "value": (
+                f"Modeled at {float(settings['tax_rate']):g}% — {profile.tax_hint}"
+            ),
+        },
+        {
+            "label": "Parking modeling",
+            "value": profile.parking_hint
+            + (
+                f" Modeled at {float(settings['parking_share']):.2f}% occurrence "
+                f"on e-bike rides from the {settings['parking_source']} source."
+                if profile.non_member_parking_fee > 0
+                else ""
+            ),
+        },
+    ]
+    note_rows.extend({"label": "Note", "value": note} for note in profile.model_notes)
+    note_rows.append(
+        {
+            "label": "Rates",
+            "value": (
+                f"Published rates verified {profile.rates_as_of}; sources and "
+                "modeling notes live in pricing.md."
+            ),
+        }
+    )
+
+    return [
+        {"heading": "Non-member single ride", "rows": classic_rows},
+        {"heading": "Annual member", "rows": member_rows},
+        {"heading": "Tax, parking, and modeling notes", "rows": note_rows},
+    ]
+
+
+def cost_context(
+    conn: sqlite3.Connection, city: str | None = None
+) -> dict[str, object]:
     """Enrich active routes with projection, bike mix, duration, and modeled cost.
 
     Totals are computed across every active route before pagination; struck routes
     are excluded via ``get_active_routes``. Bike mix, duration, and observed parking
     follow the selected projection basis and only include active route pairs.
-    Routes are ranked by modeled annual cost descending before pagination.
+    Routes are ranked by modeled annual cost descending before pagination. Rate
+    rules and settings defaults follow ``city``'s pricing profile.
     """
-    settings = load_cost_settings(conn)
+    profile = get_pricing(city)
+    settings = load_cost_settings(conn, city)
     pivot_label = get_pivot_label(conn)
     period_stats = route_period_stats(conn)
     archive_days = _archive_span_days(conn)
@@ -571,7 +744,13 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
         }
         modeled_routes.append(
             _modeled_route(
-                route, stats, effective_settings, period_stats, archive_days, pivot_label
+                route,
+                stats,
+                effective_settings,
+                period_stats,
+                archive_days,
+                pivot_label,
+                profile,
             )
         )
 
@@ -605,6 +784,8 @@ def cost_context(conn: sqlite3.Connection) -> dict[str, object]:
 
     return {
         "settings": settings,
+        "pricing": profile,
+        "pricing_summary": build_pricing_summary(profile, effective_settings),
         "tier_options": TIER_OPTIONS,
         "bike_assumption_options": BIKE_ASSUMPTION_OPTIONS,
         "duration_mode_options": DURATION_MODE_OPTIONS,

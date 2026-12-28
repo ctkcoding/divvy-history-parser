@@ -1,8 +1,10 @@
-"""Parse Divvy ride-history HTML into structured ride records.
+"""Parse bike-share ride-history HTML into structured ride records.
 
-The parser prefers stable ``data-testid`` anchors and keeps styled-components
-class fallbacks for older markup. It never writes CSV or prints rows; callers
-receive structured dictionaries and can decide how to normalize/quarantine them.
+The three supported portals (Divvy, Citi Bike, Capital Bikeshare) all serve
+the same Lyft ride-history SPA, so one parser covers every city. It prefers
+stable ``data-testid`` anchors and keeps styled-components class fallbacks for
+older markup. It never writes CSV or prints rows; callers receive structured
+dictionaries and can decide how to normalize/quarantine them.
 """
 
 from __future__ import annotations
@@ -20,6 +22,24 @@ DETAILS_CONTAINER_CLASS = "Components__DetailsCard"
 DETAILS_INFO_TESTID = "DATA_TESTID_RIDE_DETAILS_INFO"
 DETAILS_ERROR_TESTID = "DATA_TESTID_RIDE_DETAILS_ERROR"
 SHOW_MORE_TESTID = "DATA_TESTID_SHOW_MORE"
+
+# Rideable image asset names differ per Lyft system, observed in real captures:
+# Divvy uses divvy_bike_classic_v2 / divvy_bike_cosmo / divvy_bike_electric_v2,
+# Citi Bike uses motivate_bike_classic_v2 (classic) and citi_bike_cosmo
+# (ebike), and Capital Bikeshare uses capital_bike_classic_v2 (classic) and
+# cabi_cosmo (ebike). The captured suffix (classic_v2, cosmo, electric_v2) is
+# what matters; app.pricing.VEHICLE_CLASS_MAP maps it to a vehicle class.
+BIKE_ASSET_PREFIXES = (
+    "divvy_bike",
+    "citi_bike",
+    "capital_bike",
+    "capital_bikeshare",
+    "motivate_bike",
+    "cabi",
+)
+BIKE_ASSET_RE = re.compile(
+    r"(?:%s)_([A-Za-z0-9_]+)" % "|".join(BIKE_ASSET_PREFIXES)
+)
 
 
 def _normalize(text: str | None) -> str | None:
@@ -115,7 +135,7 @@ def _parse_bike(card) -> tuple[str | None, str | None]:
     src = image.get("src") if image else None
     bike_type = None
     if src:
-        match = re.search(r"divvy_bike_([A-Za-z0-9_]+)", src)
+        match = BIKE_ASSET_RE.search(src)
         if match:
             bike_type = match.group(1)
 

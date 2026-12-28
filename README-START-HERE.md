@@ -122,10 +122,10 @@ On the **Explore** step, use **Take your map with you**:
 ## 7. See your yearly riding cost
 
 The **Cost** step models your projected annual riding cost with adjustable
-assumptions (membership vs. single rides, e-bike share, parking, tax). The cost
-model is tuned for Divvy (Chicago) today; for New York City and Washington DC it
-shows the Chicago rates as a clearly flagged placeholder until those systems'
-published pricing is modeled.
+assumptions (membership vs. single rides, e-bike share, parking, tax) using the
+active city's published rates — Divvy (Chicago), Citi Bike (New York City), or
+Capital Bikeshare (Washington DC). A rate card on the page shows how your city
+prices rides, and each city workspace keeps its own saved settings.
 
 ## 8. Where your data lives
 
