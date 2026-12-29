@@ -432,6 +432,62 @@ pre {
   background: #e3e8ef;
 }
 
+/* map wrapper gives the loading overlay a positioned parent; the overlay sits
+   above the MapLibre canvas (and its controls, z-index 2) while the map boots */
+.map-wrap {
+  position: relative;
+}
+.map-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(226, 223, 218, .9);
+  border-radius: 6px;
+  transition: opacity .4s ease;
+}
+.map-loading.map-loading-done {
+  opacity: 0;
+  pointer-events: none;
+}
+.map-loading-card {
+  width: min(20rem, 80%);
+  text-align: center;
+}
+.map-loading-track {
+  position: relative;
+  height: .5rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .12);
+  overflow: hidden;
+}
+.map-loading-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 35%;
+  border-radius: 999px;
+  background: #2f5d9a;
+  animation: map-loading-slide 1.3s ease-in-out infinite;
+}
+@keyframes map-loading-slide {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+.map-loading.map-loading-complete .map-loading-bar {
+  animation: none;
+  left: 0;
+  width: 100%;
+  background: #147d3c;
+}
+.map-loading-text {
+  margin-top: .6rem;
+  font-size: .9rem;
+  color: #333;
+}
+
 /* full-screen map modes: native browser fullscreen and CSS overlay fallback */
 .map-canvas:fullscreen {
   width: 100vw;

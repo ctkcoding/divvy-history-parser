@@ -56,7 +56,7 @@ from app.routes import (
     get_routes,
     parse_endpoint_key,
     parse_ride_start_datetime,
-    rebuild_routes,
+    rebuild_routes_if_needed,
     route_period_stats,
     set_pivot_date,
     set_strike,
@@ -412,7 +412,7 @@ def explore_page():
         if view not in {"rides", "routes", "aliases", "stations"}:
             view = "rides"
 
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         geo.sync_station_locations(conn, city=active_city())
         conn.commit()
@@ -823,7 +823,7 @@ def routes_pivot():
 def patterns_page():
     conn = db_conn()
     try:
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         route_results = detect_route_windows(conn)
         global_windows = global_frequency_windows(conn)
@@ -846,7 +846,7 @@ def patterns_page():
 def review_page():
     conn = db_conn()
     try:
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         routes = get_routes(conn)
         page = request.args.get("page", type=int)
@@ -1123,7 +1123,7 @@ def map_tiles_city(city_key):
 def map_data():
     conn = db_conn()
     try:
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
 
         route_mode = request.args.get("route_mode", "station")
@@ -1262,7 +1262,7 @@ def export_kml():
     """Download stations and routes as a KML document (Google Earth/My Maps)."""
     conn = db_conn()
     try:
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         payload = export.build_kml(conn).encode("utf-8")
         return Response(
@@ -1279,7 +1279,7 @@ def export_geojson():
     """Download stations and routes as a GeoJSON FeatureCollection."""
     conn = db_conn()
     try:
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         payload = json.dumps(export.build_geojson(conn)).encode("utf-8")
         return Response(
@@ -1343,7 +1343,7 @@ def cost_page():
             page = request.form.get("page", type=int)
             return redirect(url_for("cost_page", page=page))
 
-        rebuild_routes(conn)
+        rebuild_routes_if_needed(conn)
         conn.commit()
         context = cost_context(conn, city)
         page = request.args.get("page", type=int)

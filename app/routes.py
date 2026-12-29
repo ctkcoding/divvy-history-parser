@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from datetime import datetime
@@ -12,6 +13,11 @@ TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*(AM|PM)", re.IGNORECASE)
 
 PIVOT_SETTING_KEY = "routes_pivot_date"
 DEFAULT_PIVOT_DATE = datetime(2024, 1, 1)
+
+# Signature of the inputs ``rebuild_routes`` depends on. Stored in app_settings
+# after each rebuild so read paths can skip the O(rides) rescan when nothing
+# changed (see ``rebuild_routes_if_needed``).
+ROUTES_FINGERPRINT_KEY = "routes_fingerprint"
 
 MAX_EXAMPLE_STATIONS = 3
 
@@ -496,6 +502,75 @@ def rebuild_routes(conn: sqlite3.Connection) -> None:
                 "DELETE FROM routes WHERE endpoint_a_key = ? AND endpoint_b_key = ?",
                 pair,
             )
+
+    # Record the input signature so read paths can skip this rebuild when the
+    # rides/aliases that feed it have not changed. Written in the same
+    # transaction as the route rows so the signature can never drift from the
+    # routes table.
+    set_setting(conn, ROUTES_FINGERPRINT_KEY, _routes_fingerprint(conn))
+
+
+def _routes_fingerprint(conn: sqlite3.Connection) -> str:
+    """Cheap signature of everything ``rebuild_routes`` depends on.
+
+    The routes table is a pure function of (1) the route-relevant ride columns
+    and (2) the station->alias mapping, so a matching signature proves the
+    stored routes are already current and the full rebuild can be skipped.
+
+    The ride portion aggregates ``COUNT``/``MAX(id)``/``SUM(id)`` plus a total
+    length checksum over rows with both endpoints set. Rides are insert-only on
+    these columns in this app (the sole ride UPDATE, price backfill, touches
+    other columns), so inserts and deletes always move the aggregate and the
+    checksum guards against hypothetical in-place edits. The alias portion
+    hashes the full station->alias mapping, catching assigns, reassigns, and
+    unassigns alike.
+    """
+    agg = conn.execute(
+        """
+        SELECT COUNT(*) AS n,
+               COALESCE(MAX(id), 0) AS max_id,
+               COALESCE(SUM(id), 0) AS sum_id,
+               COALESCE(
+                   SUM(
+                       LENGTH(start_station_raw) + LENGTH(end_station_raw)
+                       + LENGTH(date_raw) + LENGTH(COALESCE(start_time_raw, ''))
+                   ),
+                   0
+               ) AS len_sum
+        FROM rides
+        WHERE start_station_raw IS NOT NULL AND end_station_raw IS NOT NULL
+        """
+    ).fetchone()
+    alias_rows = conn.execute(
+        "SELECT station_raw, alias_id FROM alias_stations ORDER BY station_raw"
+    ).fetchall()
+    alias_payload = ";".join(
+        f"{row['station_raw']}={row['alias_id']}" for row in alias_rows
+    )
+    alias_hash = hashlib.sha256(alias_payload.encode("utf-8")).hexdigest()
+    return f"{agg['n']}|{agg['max_id']}|{agg['sum_id']}|{agg['len_sum']}|{alias_hash}"
+
+
+def routes_are_current(conn: sqlite3.Connection) -> bool:
+    """True when the stored routes table matches the current ride/alias state."""
+    stored = get_setting(conn, ROUTES_FINGERPRINT_KEY, None)
+    if stored is None:
+        return False
+    return stored == _routes_fingerprint(conn)
+
+
+def rebuild_routes_if_needed(conn: sqlite3.Connection) -> bool:
+    """Rebuild routes only when the input signature changed.
+
+    Returns ``True`` if a rebuild ran and ``False`` if the stored routes were
+    already current. Read paths use this to avoid an O(rides) rescan on every
+    request; mutation paths keep calling ``rebuild_routes`` directly, which
+    refreshes the stored signature.
+    """
+    if routes_are_current(conn):
+        return False
+    rebuild_routes(conn)
+    return True
 
 
 def endpoint_counts(

@@ -870,3 +870,24 @@ def test_explore_map_canvases_carry_zoom_bounds(map_client):
     # Fixture archive metadata is zoom 0-1; the canvas contract passes it on.
     assert 'data-min-zoom="0"' in html
     assert 'data-max-zoom="1"' in html
+
+
+def test_explore_enabled_map_renders_loading_overlay(map_client):
+    client, _ = map_client
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    html = client.get("/explore").get_data(as_text=True)
+    # The wrapper positions the loading card over the MapLibre canvas; the card
+    # carries the bar and the phase/counter text map.js drives.
+    assert 'class="map-wrap"' in html
+    assert 'id="map-loading"' in html
+    assert 'id="map-loading-bar"' in html
+    assert 'id="map-loading-text"' in html
+    assert "Loading map" in html
+
+
+def test_explore_disabled_map_omits_loading_overlay(map_client):
+    client, _ = map_client
+    # Map is off by default; the canvas and its overlay are skipped entirely.
+    html = client.get("/explore").get_data(as_text=True)
+    assert 'id="map-loading"' not in html
+    assert 'class="map-wrap"' not in html

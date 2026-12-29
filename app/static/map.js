@@ -85,6 +85,7 @@
   if (!canvas) return;
   if (!window.maplibregl || !window.pmtiles) {
     setStatus("Map libraries did not load; enable the map backend and reload.");
+    failLoading();
     return;
   }
 
@@ -113,6 +114,129 @@
   ];
   var statusEl = document.getElementById("map-status");
   var protocol = new pmtiles.Protocol();
+
+  // --- map loading progress overlay ---
+  // MapLibre boot, tile streaming, and ride-data loading each take a moment,
+  // leaving the canvas blank. The server-rendered overlay shows an animated
+  // bar, a live tile counter, and phase text so the wait reads as "working".
+  // Tile totals are not knowable up front (MapLibre streams tiles in waves per
+  // viewport), so the bar is an honest indeterminate indicator while the
+  // counter reports concrete progress. The overlay fades out once the map
+  // settles: no pending tile requests, ride data drawn, basemap source loaded,
+  // and a brief quiet period. A max-duration timer is a safety net so the
+  // overlay can never stay stuck over a broken map.
+  var SETTLE_QUIET_MS = 600;
+  var LOADING_MAX_MS = 30000;
+  var loadingPhaseText = "Loading map…";
+  var dataDrawn = false;
+  var loadingDone = false;
+  var tilePending = 0;
+  var tileKeysLoaded = new Set();
+  var settleTimer = null;
+  var loadingMaxTimer = null;
+
+  function loadingEls() {
+    return {
+      overlay: document.getElementById("map-loading"),
+      bar: document.getElementById("map-loading-bar"),
+      text: document.getElementById("map-loading-text")
+    };
+  }
+
+  function updateLoadingText() {
+    var els = loadingEls();
+    if (!els.text) return;
+    var count = tileKeysLoaded.size;
+    els.text.textContent =
+      loadingPhaseText + (count ? " · " + count + " tiles ready" : "");
+  }
+
+  function setLoadingPhase(text) {
+    loadingPhaseText = text;
+    updateLoadingText();
+  }
+
+  // Called synchronously when a tile request starts and when it settles. The
+  // tile key is null for non-tile (TileJSON metadata) requests, which are
+  // ignored; aborted tiles decrement the pending count without counting as
+  // loaded, and MapLibre may re-request the same key later.
+  function noteTileRequested(key) {
+    if (key == null || loadingDone) return;
+    tilePending += 1;
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    updateLoadingText();
+  }
+
+  function noteTileSettled(key, loaded) {
+    if (key == null || loadingDone) return;
+    tilePending = Math.max(0, tilePending - 1);
+    if (loaded) tileKeysLoaded.add(key);
+    updateLoadingText();
+    armSettleCheck();
+  }
+
+  function armSettleCheck() {
+    if (loadingDone) return;
+    if (settleTimer) clearTimeout(settleTimer);
+    settleTimer = setTimeout(checkSettle, SETTLE_QUIET_MS);
+  }
+
+  function checkSettle() {
+    if (loadingDone) return;
+    if (tilePending > 0) return;
+    if (!dataDrawn) return;
+    var map = currentMap;
+    if (!map || typeof map.isSourceLoaded !== "function") return;
+    if (!map.isSourceLoaded("protomaps")) return;
+    completeLoading();
+  }
+
+  function completeLoading() {
+    if (loadingDone) return;
+    loadingDone = true;
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    if (loadingMaxTimer) {
+      clearTimeout(loadingMaxTimer);
+      loadingMaxTimer = null;
+    }
+    var els = loadingEls();
+    if (!els.overlay) return;
+    els.overlay.classList.add("map-loading-complete");
+    if (els.text) els.text.textContent = "Map ready";
+    setTimeout(function () {
+      els.overlay.classList.add("map-loading-done");
+      els.overlay.setAttribute("aria-hidden", "true");
+      setTimeout(function () {
+        els.overlay.style.display = "none";
+      }, 450);
+    }, 250);
+  }
+
+  // Hide the overlay without the "ready" flourish. Used on fatal errors and as
+  // the max-duration safety net. Queries the DOM directly so it is safe to call
+  // before the rest of this block has run (e.g. the libraries-missing return).
+  function failLoading() {
+    loadingDone = true;
+    if (settleTimer) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    var overlay = document.getElementById("map-loading");
+    if (overlay) overlay.style.display = "none";
+  }
+
+  function startLoadingMaxTimer() {
+    if (loadingMaxTimer) clearTimeout(loadingMaxTimer);
+    loadingMaxTimer = setTimeout(failLoading, LOADING_MAX_MS);
+  }
+
+  startLoadingMaxTimer();
 
   // --- Tile-retrieval diagnostics (grey-area investigation; remove once the
   // root cause is confirmed). Wraps the protocol handler registered with
@@ -145,14 +269,27 @@
     return url + (parameters && parameters.type ? " [" + parameters.type + "]" : "");
   }
 
+  // Stable z/x/y key for a tile request, or null for non-tile (metadata)
+  // requests. Used to count distinct tiles for the loading overlay.
+  function tileRequestKey(parameters) {
+    var url = (parameters && parameters.url) || "";
+    var m = /(\d+)\/(\d+)\/(\d+)\/?$/.exec(url);
+    if (m) return m[1] + "/" + m[2] + "/" + m[3];
+    return null;
+  }
+
   function loggedTile(parameters, abortController) {
     var label = tileDiagLabel(parameters);
+    var tileKey = tileRequestKey(parameters);
+    noteTileRequested(tileKey);
     var out = rawTile.call(protocol, parameters, abortController);
     if (out && typeof out.then === "function") {
       out.then(function (result) {
+        var data = result && result.data;
+        var isBinary = data != null && data.byteLength != null;
+        noteTileSettled(tileKey, isBinary && data.byteLength > 0);
         try {
-          var data = result && result.data;
-          if (data != null && data.byteLength != null) {
+          if (isBinary) {
             // Binary tile payload (Uint8Array/ArrayBuffer).
             if (data.byteLength > 0) {
               tileDiag.found += 1;
@@ -175,6 +312,7 @@
           // Diagnostics must never break the map.
         }
       }, function (err) {
+        noteTileSettled(tileKey, false);
         try {
           var msg = err && err.message ? err.message : String(err);
           if (err && (err.name === "AbortError" || /abort/i.test(msg))) {
@@ -189,6 +327,8 @@
           // ignore
         }
       });
+    } else {
+      noteTileSettled(tileKey, false);
     }
     return out;
   }
@@ -587,9 +727,13 @@
           ? ""
           : ' Overlays are hidden; press "Show ride data" to draw them.')
     );
+    dataDrawn = true;
+    setLoadingPhase("Drawing routes…");
+    armSettleCheck();
   }
 
   function loadData(map) {
+    setLoadingPhase("Loading ride data…");
     var url = "/map/data.json";
     var query = ["route_mode=" + encodeURIComponent(routeMode)];
     if (endpointKey) query.push("endpoint_key=" + encodeURIComponent(endpointKey));
@@ -605,6 +749,7 @@
       })
       .catch(function (error) {
         setStatus(error.message);
+        failLoading();
       });
   }
 
@@ -648,6 +793,7 @@
     })
     .catch(function (error) {
       setStatus(error.message);
+      failLoading();
     });
 
   var mapCanvas = document.getElementById("map");

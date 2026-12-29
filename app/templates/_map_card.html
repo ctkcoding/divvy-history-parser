@@ -46,12 +46,28 @@
   <button type="button" id="map-overlays-toggle" aria-pressed="false">Show ride data</button>
 </div>
 
-<div id="map" class="map-canvas"
-     data-route-mode="{{ route_mode }}"
-     data-endpoint-key="{{ map_endpoint_key or '' }}"
-     data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"
-     data-min-zoom="{{ map_min_zoom }}"
-     data-max-zoom="{{ map_max_zoom }}"></div>
+<div class="map-wrap">
+  <div id="map" class="map-canvas"
+       data-route-mode="{{ route_mode }}"
+       data-endpoint-key="{{ map_endpoint_key or '' }}"
+       data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"
+       data-min-zoom="{{ map_min_zoom }}"
+       data-max-zoom="{{ map_max_zoom }}"></div>
+  {# Loading overlay shown while MapLibre boots, tiles stream in, and ride
+     data loads; map.js drives the bar/counter and fades it out once the map
+     settles. Server-rendered so feedback appears before any JS runs. The
+     tile counter updates frequently, so this is deliberately not a live
+     region (matching the app's other non-announcing map status); it is a
+     visual indicator whose text remains readable on navigation. #}
+  <div class="map-loading" id="map-loading">
+    <div class="map-loading-card">
+      <div class="map-loading-track" aria-hidden="true">
+        <div class="map-loading-bar" id="map-loading-bar"></div>
+      </div>
+      <div class="map-loading-text" id="map-loading-text">Loading map…</div>
+    </div>
+  </div>
+</div>
 <div id="map-status" class="hint"></div>
 {% else %}
 <p class="hint">Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.</p>

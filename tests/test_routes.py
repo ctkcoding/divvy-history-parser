@@ -5,6 +5,7 @@ from app.aliases import assign_station, create_alias
 from app.ingest import ingest_html
 from app.routes import (
     MAX_EXAMPLE_STATIONS,
+    ROUTES_FINGERPRINT_KEY,
     alias_endpoint_key,
     canonical_endpoint_pair,
     canonical_pair,
@@ -16,7 +17,9 @@ from app.routes import (
     trend_color_class,
     parse_ride_start_datetime,
     rebuild_routes,
+    rebuild_routes_if_needed,
     route_period_stats,
+    routes_are_current,
     station_endpoint_key,
     trim_routes_for_period,
 )
@@ -837,3 +840,77 @@ def test_unmapped_endpoint_examples_keep_raw_station_names(memory_db):
     assert home_home["endpoint_b_example_stations"] == [
         "Halsted St & 63rd St"
     ]
+
+
+def _insert_direct_ride(conn, dedup, date_raw, start_time_raw, start, end):
+    """Insert a ride row directly, bypassing ingest/rebuild (fingerprint tests)."""
+    import_id = conn.execute("SELECT id FROM imports LIMIT 1").fetchone()["id"]
+    conn.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, details_status, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, 'complete', ?)
+        """,
+        (import_id, date_raw, start, start_time_raw, end, dedup),
+    )
+    conn.commit()
+
+
+def test_routes_are_current_false_without_signature(memory_db):
+    setup_aliases(memory_db, "routes.html")
+    # A legacy database has routes but no stored fingerprint.
+    memory_db.execute(
+        "DELETE FROM app_settings WHERE key = ?", (ROUTES_FINGERPRINT_KEY,)
+    )
+    memory_db.commit()
+    assert routes_are_current(memory_db) is False
+
+
+def test_rebuild_routes_if_needed_skips_when_unchanged(memory_db):
+    setup_aliases(memory_db, "routes.html")
+    assert routes_are_current(memory_db) is True
+    # Nothing changed since the last rebuild, so the rescan is skipped.
+    assert rebuild_routes_if_needed(memory_db) is False
+    assert len(get_routes(memory_db)) == 2
+
+
+def test_rebuild_routes_if_needed_rebuilds_without_signature(memory_db):
+    setup_aliases(memory_db, "routes.html")
+    memory_db.execute(
+        "DELETE FROM app_settings WHERE key = ?", (ROUTES_FINGERPRINT_KEY,)
+    )
+    memory_db.commit()
+    assert rebuild_routes_if_needed(memory_db) is True
+    # The rebuild refreshed the signature; the next call skips again.
+    assert routes_are_current(memory_db) is True
+    assert rebuild_routes_if_needed(memory_db) is False
+
+
+def test_rebuild_routes_if_needed_detects_new_ride(memory_db):
+    setup_aliases(memory_db, "routes.html")
+    assert rebuild_routes_if_needed(memory_db) is False
+    _insert_direct_ride(
+        memory_db,
+        "fingerprint-new-ride",
+        "March 3, 2024",
+        "Started at 5:15 PM",
+        "Halsted St & 63rd St",
+        "Halsted St & 69th St",
+    )
+    # The ride changed the inputs, so the rebuild runs and re-signs.
+    assert rebuild_routes_if_needed(memory_db) is True
+    assert rebuild_routes_if_needed(memory_db) is False
+
+
+def test_rebuild_routes_if_needed_detects_alias_change(memory_db):
+    home, work = setup_aliases(memory_db, "routes.html")
+    assert rebuild_routes_if_needed(memory_db) is False
+    # Reassign the home station to the work alias without rebuilding.
+    memory_db.execute(
+        "UPDATE alias_stations SET alias_id = ? WHERE station_raw = ?",
+        (work, "Halsted St & 63rd St"),
+    )
+    memory_db.commit()
+    assert rebuild_routes_if_needed(memory_db) is True
+    assert rebuild_routes_if_needed(memory_db) is False
