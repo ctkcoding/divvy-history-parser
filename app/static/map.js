@@ -617,6 +617,12 @@
     .then(function (style) {
       style.sources.protomaps.url =
         "pmtiles://" + window.location.origin + "/map/tiles.pmtiles";
+      // MapLibre requires absolute resource URLs when a style object is passed
+      // directly (it cannot resolve them against a style document URL), so the
+      // relative sprite path from style.json must become absolute here.
+      if (style.sprite && style.sprite.charAt(0) === "/") {
+        style.sprite = window.location.origin + style.sprite;
+      }
       currentMap = new maplibregl.Map({
         container: "map",
         style: style,
