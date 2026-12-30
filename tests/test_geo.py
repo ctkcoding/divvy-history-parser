@@ -87,6 +87,93 @@ def test_sync_station_locations_populates_snapshot_and_preserves_manual(memory_d
     assert st_a["longitude"] == -88.5
 
 
+def _make_ride_end(memory_db, station_raw):
+    memory_db.execute(
+        """
+        UPDATE rides SET end_station_raw = ?
+        WHERE id = (SELECT id FROM rides WHERE end_station_raw IS NOT NULL LIMIT 1)
+        """,
+        (station_raw,),
+    )
+    memory_db.commit()
+
+
+def test_sync_station_locations_resolves_canonical_variants_offline(memory_db):
+    setup_home_work(memory_db)
+    # A capture-side variant of a real snapshot station that the exact pass
+    # cannot match; the canonical pass resolves it without any network call.
+    _make_ride_end(memory_db, "Morgan St & Lake St*")
+
+    geo.sync_station_locations(memory_db)
+
+    loc = geo.station_location(memory_db, "Morgan St & Lake St*")
+    assert loc is not None
+    assert loc["source"] == "divvy_snapshot"
+    assert loc["confidence"] == "canonical"
+    snapshot = geo.load_divvy_snapshot()
+    assert loc["latitude"] == snapshot["Morgan St & Lake St"]["latitude"]
+    assert loc["longitude"] == snapshot["Morgan St & Lake St"]["longitude"]
+    # The raw name no longer appears in the unlocated list.
+    unlocated = {item["station_raw"] for item in geo.unlocated_stations(memory_db)}
+    assert "Morgan St & Lake St*" not in unlocated
+
+
+def test_sync_canonical_pass_leaves_unknown_names_unlocated(memory_db):
+    setup_home_work(memory_db)
+    _make_ride_end(memory_db, "9999 Unknown Test Ave")
+
+    geo.sync_station_locations(memory_db)
+
+    assert geo.station_location(memory_db, "9999 Unknown Test Ave") is None
+    unlocated = {item["station_raw"] for item in geo.unlocated_stations(memory_db)}
+    assert "9999 Unknown Test Ave" in unlocated
+
+
+def test_sync_canonical_pass_preserves_manual_override(memory_db):
+    setup_home_work(memory_db)
+    _make_ride_end(memory_db, "Morgan St & Lake St*")
+    geo.manual_override(memory_db, "Morgan St & Lake St*", 40.5, -88.5)
+
+    geo.sync_station_locations(memory_db)
+
+    loc = geo.station_location(memory_db, "Morgan St & Lake St*")
+    assert loc["source"] == "manual"
+    assert loc["latitude"] == 40.5
+    assert loc["longitude"] == -88.5
+
+
+def test_sync_canonical_pass_resolves_prior_photon_failure(memory_db):
+    setup_home_work(memory_db)
+    _make_ride_end(memory_db, "Morgan St & Lake St*")
+    geo.mark_unlocated(
+        memory_db, "Morgan St & Lake St*", "No Chicago address match from Photon"
+    )
+
+    geo.sync_station_locations(memory_db)
+
+    loc = geo.station_location(memory_db, "Morgan St & Lake St*")
+    assert loc["source"] == "divvy_snapshot"
+    assert loc["confidence"] == "canonical"
+    assert loc["geocode_error"] is None
+
+
+def test_location_progress_counts(memory_db):
+    setup_home_work(memory_db)
+    geo.sync_station_locations(memory_db)
+    before = geo.location_progress(memory_db)
+    assert before["located"] + before["unlocated"] == before["total"]
+    assert before["total"] >= 2
+
+    # An alias member with no snapshot match adds one unlocated name.
+    far = create_alias(memory_db, "far")
+    assign_station(memory_db, far, "9999 Unknown Test Ave")
+
+    after = geo.location_progress(memory_db)
+    assert after["total"] == before["total"] + 1
+    assert after["unlocated"] == before["unlocated"] + 1
+    assert after["located"] == before["located"]
+
+
 def test_resolve_station_uses_snapshot_before_photon(memory_db):
     photon = FakePhoton(structured=feature(-87.7, 41.9))
     location = geo.resolve_station(memory_db, "Halsted St & 63rd St", photon)

@@ -1,19 +1,26 @@
 {# Explore-step Stations sub-view: the raw station strings that still need a
    location, with lookup and manual-override forms. This is the single home
-   for the unlocated UI (moved out of the map card); map.js finds the forms
-   here and null-guards them on the other views. #}
+   for the unlocated UI (moved out of the map card); stations.js (loaded only
+   on this view, independent of the map backend toggle) drives the per-row
+   lookups and the bulk "resolve all remaining" loop. The table carries
+   data-complete-text so the script can swap in the mode-aware success hint
+   when the last row resolves. #}
 <section class="card">
   <h2>Stations to map</h2>
   <p class="hint">
     Every ride's station gets a location.
     {% if simple_mode %}
-    Most resolve automatically offline from the bundled Divvy station list.
+    Most resolve automatically offline from the bundled {{ city.system }} station list.
     {% else %}
-    Exact Divvy snapshot names resolve offline; stray names use the self-hosted Photon geocoder.
+    Exact {{ city.system }} snapshot names resolve offline; stray names use the self-hosted Photon geocoder.
     {% endif %}
   </p>
 
   {% if unlocated %}
+  <p id="unlocated-progress" class="hint">
+    <span class="badge warn">{{ location_progress.unlocated }} to fix</span>
+    {{ location_progress.located }} of {{ location_progress.total }} station {{ "name is" if location_progress.total == 1 else "names are" }} located so far.
+  </p>
   <p class="hint">
     {% if simple_mode %}
     These station names still need a location. Use “Look up location” (needs internet) or enter coordinates by hand; either saves the location for every view.
@@ -21,8 +28,18 @@
     These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.
     {% endif %}
   </p>
+  <div id="unlocated-controls" class="row">
+    <button type="button" id="resolve-all-stations">
+      {% if simple_mode %}Look up all remaining{% else %}Resolve all remaining{% endif %}
+    </button>
+    <span class="hint">
+      Works one name at a time so the lookup service keeps up. Names that fail
+      stay in the table for a manual override.
+    </span>
+  </div>
   <div id="unlocated-status" class="hint"></div>
-  <table id="unlocated-table">
+  <table id="unlocated-table"
+         data-complete-text="{{ 'All station names currently have coordinates — nothing needs fixing.' if simple_mode else 'All raw locations currently have coordinates.' }}">
     <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Error</th><th>{% if simple_mode %}Location lookup{% else %}Photon lookup{% endif %}</th><th>Manual override</th></tr>
     {% for item in unlocated %}
     <tr>
@@ -46,12 +63,20 @@
     </tr>
     {% endfor %}
   </table>
+  <p id="unlocated-failure-hint" class="hint">
+    {% if simple_mode %}
+    A name that fails lookup may not match a real address — check the spelling, try again, or save coordinates by hand with the override form.
+    {% else %}
+    A name that fails Photon lookup may not match a real address — check the spelling, try again, or save coordinates by hand with the override form.
+    {% endif %}
+  </p>
   {% else %}
   <p class="hint">
+    <span class="badge ok">All located ✓</span>
     {% if simple_mode %}
-    All station names currently have coordinates — nothing needs fixing.
+    Every station name currently has coordinates — nothing needs fixing.
     {% else %}
-    All raw locations currently have coordinates.
+    Every raw location currently has coordinates.
     {% endif %}
   </p>
   {% endif %}

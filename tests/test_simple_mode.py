@@ -91,6 +91,39 @@ def test_upload_fixture_then_export(simple_server, simple_client):
     assert b"Placemark" in kml.data
 
 
+def test_simple_mode_station_walkthrough_copy(simple_server, simple_client):
+    # First visit: the intro modal and the start-here checklist both mention
+    # the Stations-to-map step.
+    home = simple_client.get("/").data
+    assert b"walks you through giving every station name a location" in home
+    assert b"fix any station names that still need a location" in home
+
+    # Upload a capture whose synthetic station names resolve to nothing.
+    response = simple_client.post(
+        "/upload",
+        data={
+            "file": (
+                io.BytesIO(load_fixture("complete.html").encode("utf-8")),
+                "complete.html",
+            )
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"Imported" in response.data
+
+    page = simple_client.get("/explore?view=stations").data
+    assert b'class="card station-banner"' in page
+    assert b"2 station names still need a location" in page
+    assert b"0 of 2 station names are located so far" in page
+    assert b"Look up all remaining" in page
+    assert b"Look up location" in page
+    assert b"self-hosted Photon" not in page
+    assert b'class="hint wizard-note"' in page
+    assert b"2 station names still unmapped" in page
+    assert b"Stations to map (2)" in page
+
+
 def test_simple_copy_and_no_photon_instantiation(simple_server, simple_client):
     page = simple_client.get("/explore?view=aliases").data
     assert b"Station groups" in page

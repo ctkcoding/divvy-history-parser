@@ -7,7 +7,7 @@
     <h2 id="intro-title">Welcome to Divvy History</h2>
     <ol class="intro-steps">
       <li><strong>Upload</strong> — Choose the HTML file the Page-HTML-Ripper extension downloaded. {% if simple_mode %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can fix them into your ride history or discard them.{% else %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can repair them into your ride history or discard them.{% endif %}</li>
-      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations, {% if simple_mode %}or as station groups like “home” and “beach.”{% else %}or as grouped station aliases like “home” and “beach.”{% endif %}</li>
+      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations, {% if simple_mode %}or as station groups like “home” and “beach.”{% else %}or as grouped station aliases like “home” and “beach.”{% endif %} A <strong>Stations to map</strong> tab walks you through giving every station name a location so your map and exports are complete.</li>
       <li><strong>Cost</strong> — See projected annual riding cost with adjustable assumptions.</li>
     </ol>
     <form method="post" action="{{ url_for('wizard_intro_dismiss') }}">
@@ -23,7 +23,7 @@
   <ol class="intro-steps">
     <li><strong>Capture your rides</strong> — Install the included browser extension (in the <code>browser-extension</code> folder of this download; the README has the exact steps), open your {{ city.system }} ride-history page ({{ city.ride_history_url }}), sign in, and click <strong>Rip All Rides</strong>. The file downloads to your Downloads folder as an HTML file named after the page.</li>
     <li><strong>Upload it</strong> — Choose that HTML file in the upload form below.</li>
-    <li><strong>Explore and export</strong> — Follow the wizard to browse rides, group stations, ignore routes you no longer need, and download your map for Google Earth.</li>
+    <li><strong>Explore and export</strong> — Follow the wizard to browse rides, group stations, fix any station names that still need a location (Stations to map), ignore routes you no longer need, and download your map for Google Earth.</li>
   </ol>
 </section>
 {% endif %}

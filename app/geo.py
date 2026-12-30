@@ -338,6 +338,31 @@ def _canonical_lookup_keys(station_raw: str) -> list[str]:
     return keys
 
 
+def _canonical_match_with_indexes(
+    indexes: tuple[dict[str, list[str]], dict[str, list[str]]],
+    station_raw: str,
+) -> str | None:
+    """Canonical match against prebuilt ``(exact, intersection)`` indexes.
+
+    Bulk callers (the canonical sync pass) build the indexes once and reuse
+    them across names; ``canonical_snapshot_match`` wraps this for one-off
+    lookups.
+    """
+    exact_index, intersection_index = indexes
+    for index, key_builder in (
+        (exact_index, lambda key: key),
+        (intersection_index, _intersection_canonical_key),
+    ):
+        for key in _canonical_lookup_keys(station_raw):
+            lookup_key = key_builder(key)
+            if not lookup_key:
+                continue
+            hits = index.get(lookup_key)
+            if hits and len(hits) == 1:
+                return hits[0]
+    return None
+
+
 def canonical_snapshot_match(
     snapshot: dict[str, dict[str, float]],
     station_raw: str,
@@ -352,19 +377,7 @@ def canonical_snapshot_match(
     """
     if not snapshot:
         return None
-    exact_index, intersection_index = _canonical_indexes(snapshot)
-    for index, key_builder in (
-        (exact_index, lambda key: key),
-        (intersection_index, _intersection_canonical_key),
-    ):
-        for key in _canonical_lookup_keys(station_raw):
-            lookup_key = key_builder(key)
-            if not lookup_key:
-                continue
-            hits = index.get(lookup_key)
-            if hits and len(hits) == 1:
-                return hits[0]
-    return None
+    return _canonical_match_with_indexes(_canonical_indexes(snapshot), station_raw)
 
 
 def _now_text() -> str:
@@ -416,16 +429,73 @@ def station_location(conn: sqlite3.Connection, station_raw: str) -> dict[str, ob
     return dict(row)
 
 
+def _sync_canonical_locations(
+    conn: sqlite3.Connection,
+    snapshot: dict[str, dict[str, float]],
+) -> int:
+    """Resolve still-unlocated names through canonical snapshot variants.
+
+    Runs after the exact pass of ``sync_station_locations`` and retries only
+    the names that still lack coordinates (Photon-located and manual rows are
+    left untouched). Unique canonical matches commit as
+    ``divvy_snapshot``/``canonical`` and clear any prior geocode error;
+    ambiguous or unknown names stay unlocated for online lookup or a manual
+    override. Returns the number of names newly resolved.
+    """
+    rows = conn.execute(
+        """
+        SELECT raw.station_raw
+        FROM (
+            SELECT start_station_raw AS station_raw FROM rides
+            WHERE start_station_raw IS NOT NULL
+            UNION
+            SELECT end_station_raw AS station_raw FROM rides
+            WHERE end_station_raw IS NOT NULL
+            UNION
+            SELECT station_raw FROM alias_stations
+        ) raw
+        LEFT JOIN station_locations sl ON sl.station_raw = raw.station_raw
+        WHERE (sl.latitude IS NULL OR sl.longitude IS NULL OR sl.station_raw IS NULL)
+          AND (sl.source IS NULL OR sl.source != 'manual')
+        """
+    ).fetchall()
+
+    indexes = _canonical_indexes(snapshot)
+    updated = 0
+    for row in rows:
+        station = normalize_station(row["station_raw"])
+        match = _canonical_match_with_indexes(indexes, station)
+        if match is None:
+            continue
+        coordinates = snapshot[match]
+        upsert_location(
+            conn,
+            station,
+            coordinates["latitude"],
+            coordinates["longitude"],
+            "divvy_snapshot",
+            "canonical",
+            None,
+        )
+        updated += 1
+    return updated
+
+
 def sync_station_locations(
     conn: sqlite3.Connection,
     snapshot: dict[str, dict[str, float]] | None = None,
     city: str | None = None,
 ) -> int:
-    """Populate exact system-snapshot matches for all raw stations in rides/aliases.
+    """Populate system-snapshot matches (exact, then canonical) for raw stations.
 
-    Manual overrides are never overwritten. Unresolved strings remain absent until
-    Photon geocoding or a manual override supplies coordinates. ``city`` selects
-    which bundled snapshot to sync against (default Chicago).
+    The exact pass matches raw names verbatim against the bundled snapshot;
+    the canonical pass then retries the still-unlocated names through
+    ``canonical_snapshot_match`` so bulk callers resolve offline variants
+    ("Morgan St & Lake St*", street-type-less intersections, qualifier and
+    comma tails) without any network access. Manual overrides are never
+    overwritten. Names that still lack coordinates remain absent until Photon
+    geocoding or a manual override supplies them. ``city`` selects which
+    bundled snapshot to sync against (default Chicago).
     """
     data = snapshot if snapshot is not None else load_station_snapshot(city)
     rows = conn.execute(
@@ -472,6 +542,8 @@ def sync_station_locations(
             (station, coordinates["latitude"], coordinates["longitude"], _now_text()),
         )
         updated += 1
+
+    updated += _sync_canonical_locations(conn, data)
     return updated
 
 
@@ -992,6 +1064,40 @@ def unlocated_stations(conn: sqlite3.Connection) -> list[dict[str, object]]:
         }
         for row in rows
     ]
+
+
+def location_progress(conn: sqlite3.Connection) -> dict[str, int]:
+    """Counts of distinct raw station names by location state.
+
+    ``total`` is every raw string appearing as a ride start/end or alias
+    member; ``located`` have coordinates; ``unlocated`` do not — the same
+    population ``unlocated_stations`` lists. Powers the Stations-to-map
+    progress header and the Explore wizard nudge.
+    """
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(
+                   CASE
+                       WHEN sl.latitude IS NOT NULL AND sl.longitude IS NOT NULL
+                       THEN 1 ELSE 0
+                   END
+               ) AS located
+        FROM (
+            SELECT start_station_raw AS station_raw FROM rides
+            WHERE start_station_raw IS NOT NULL
+            UNION
+            SELECT end_station_raw AS station_raw FROM rides
+            WHERE end_station_raw IS NOT NULL
+            UNION
+            SELECT station_raw FROM alias_stations
+        ) raw
+        LEFT JOIN station_locations sl ON sl.station_raw = raw.station_raw
+        """
+    ).fetchone()
+    total = row["total"] or 0
+    located = row["located"] or 0
+    return {"total": total, "located": located, "unlocated": total - located}
 
 
 def _endpoint_location(

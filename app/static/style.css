@@ -175,6 +175,12 @@ details.collapsible {
 .collapsible summary { cursor: pointer; font-weight: 600; }
 .collapsible summary .meta { color: var(--muted); font-weight: 400; }
 
+/* Explore station-fix banner: prominent card while unlocated names remain */
+.station-banner { border-left: 4px solid var(--warn); }
+
+/* Soft warning beside the wizard Next button (Explore with unmapped stations) */
+.wizard-note { white-space: nowrap; }
+
 /* inline control rows */
 .row {
   display: flex;

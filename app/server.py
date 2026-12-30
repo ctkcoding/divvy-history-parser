@@ -571,6 +571,7 @@ def explore_page():
             map_max_zoom=map_max_zoom,
             backend_status=backend_status,
             unlocated=geo.unlocated_stations(conn),
+            location_progress=geo.location_progress(conn),
             pivot_label=get_pivot_label(conn),
         )
     finally:

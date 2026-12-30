@@ -62,6 +62,7 @@
         {% endif %}
       </div>
       <div class="wizard-bar-side">
+        {% block wizard_note %}{% endblock %}
         {% if wizard.next %}
         <a class="wizard-next" href="{{ wizard.next.url }}">Next: {{ wizard.next.label }} &rarr;</a>
         {% else %}

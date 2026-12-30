@@ -707,6 +707,56 @@ def test_explore_stations_tab_houses_unlocated_ui(map_client):
     assert b'Stations to map</a> tab below' in rides_page
 
 
+def test_explore_unlocated_banner_progress_and_bulk_controls(map_client):
+    client, fake_manager = map_client
+    make_unlocated_endpoint(client)
+
+    page = client.get("/explore?view=stations").data
+    # The banner is prominent on the stations view and every other sub-view.
+    assert b'class="card station-banner"' in page
+    assert b"1 raw location still lacks coordinates" in page
+    assert b"Open Stations to map" in page
+    # Progress header, bulk controls, and failure guidance on the stations view.
+    assert b'id="unlocated-progress"' in page
+    assert b"2 of 3 station names are located so far" in page
+    assert b'id="resolve-all-stations"' in page
+    assert b"Resolve all remaining" in page
+    assert b'id="unlocated-failure-hint"' in page
+    # The sub-tab carries the outstanding count.
+    assert b"Stations to map (1)" in page
+    # The walkthrough script loads on the stations view regardless of the
+    # map backend toggle (this client has the map disabled).
+    assert b"stations.js" in page
+    # Soft wizard nudge beside the Next button.
+    assert b'class="hint wizard-note"' in page
+    assert b"1 raw location still unmapped" in page
+
+    rides_page = client.get("/explore").data
+    assert b'class="card station-banner"' in rides_page
+    assert b"wizard-note" in rides_page
+    assert b"Stations to map (1)" in rides_page
+    # The table, bulk controls, and walkthrough script stay on the stations view.
+    assert b'id="resolve-all-stations"' not in rides_page
+    assert b"stations.js" not in rides_page
+
+
+def test_explore_without_unlocated_hides_banner_and_bulk_controls(map_client):
+    client, fake_manager = map_client
+    # one_direction.html's stations are exact snapshot names; with the home
+    # alias assigned, everything resolves offline.
+    setup_one_direction(client)
+
+    page = client.get("/explore?view=stations").data
+    assert b'class="card station-banner"' not in page
+    assert b'id="unlocated-progress"' not in page
+    assert b'id="resolve-all-stations"' not in page
+    assert b"wizard-note" not in page
+    assert b"Stations to map</a>" in page
+    assert b"All located" in page
+    assert b"nothing needs fixing" not in page  # full-mode success wording
+    assert b"Every raw location currently has coordinates." in page
+
+
 def test_aliases_map_json_station_and_alias_focus(map_client):
     client, _ = map_client
     home_id = setup_one_direction(client)
