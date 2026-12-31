@@ -34,12 +34,15 @@ class FakePhoton:
         raise RuntimeError(f"Unsupported endpoint {endpoint}")
 
 
-def feature(longitude, latitude):
+def feature(longitude, latitude, postcode=None):
+    properties = {"name": "test"}
+    if postcode is not None:
+        properties["postcode"] = postcode
     return {
         "features": [
             {
                 "geometry": {"type": "Point", "coordinates": [longitude, latitude]},
-                "properties": {"name": "test"},
+                "properties": properties,
             }
         ]
     }
@@ -182,25 +185,31 @@ def test_resolve_station_uses_snapshot_before_photon(memory_db):
     assert photon.calls == []
 
 
-def test_resolve_station_structured_first_then_api_fallback(memory_db):
-    photon = FakePhoton(structured={"features": []}, api=feature(-87.65, 41.88))
+def test_resolve_station_api_first_then_structured_fallback(memory_db):
+    # Free-text runs first (plans/geocode_errors.md §2.4); structured is the
+    # fallback when free-text finds nothing.
+    photon = FakePhoton(structured=feature(-87.66, 41.87), api={"features": []})
     location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
     assert location["source"] == "photon"
     assert location["confidence"] == "photon"
-    assert location["latitude"] == 41.88
-    assert location["longitude"] == -87.65
-    assert [call[0] for call in photon.calls] == ["structured", "api"]
-    assert photon.calls[0][1]["housenumber"] == "1234"
-    assert photon.calls[0][1]["street"] == "N Clark St"
-    assert photon.calls[0][1]["city"] == "Chicago"
-    assert photon.calls[1][1]["q"] == "1234 N Clark St"
+    assert location["latitude"] == 41.87
+    assert location["longitude"] == -87.66
+    assert [call[0] for call in photon.calls] == ["api", "structured"]
+    assert photon.calls[0][1]["q"] == "1234 N Clark St"
+    assert photon.calls[1][1]["housenumber"] == "1234"
+    assert photon.calls[1][1]["street"] == "N Clark St"
+    assert photon.calls[1][1]["city"] == "Chicago"
 
 
-def test_resolve_station_structured_success_skips_api(memory_db):
-    photon = FakePhoton(structured=feature(-87.66, 41.87))
+def test_resolve_station_api_success_skips_structured(memory_db):
+    photon = FakePhoton(
+        structured=feature(-87.66, 41.87), api=feature(-87.65, 41.88)
+    )
     location = geo.resolve_station(memory_db, "1234 N Clark St", photon)
     assert location["source"] == "photon"
-    assert [call[0] for call in photon.calls] == ["structured"]
+    assert location["latitude"] == 41.88
+    assert location["longitude"] == -87.65
+    assert [call[0] for call in photon.calls] == ["api"]
 
 
 def test_resolve_station_failure_marks_unlocated(memory_db):
@@ -373,6 +382,133 @@ def test_parse_address_classifies_structured_and_intersections():
     intersection = geo.parse_address("Halsted St & 63rd St")
     assert intersection["mode"] == "free_text"
     assert intersection["query"] == "Halsted St & 63rd St"
+
+
+def test_parse_address_strips_comma_tail():
+    # plans/geocode_errors.md §3.1: the ", city, ST ZIP, country" tail used
+    # to leak into the structured street parameter ("N Dover St, Chicago,
+    # IL , United States"); it is stripped before splitting into fields.
+    address = geo.parse_address("4637 N Dover St, Chicago, IL 60640, United States")
+    assert address["mode"] == "structured"
+    assert address["housenumber"] == "4637"
+    assert address["street"] == "N Dover St"
+    assert address["postcode"] == "60640"
+    assert address["query"] == "4637 N Dover St"
+
+    intersection = geo.parse_address("Halsted St & 63rd St, Chicago, IL 60615")
+    assert intersection["mode"] == "free_text"
+    assert intersection["query"] == "Halsted St & 63rd St"
+    assert intersection["postcode"] == "60615"
+
+
+def test_parse_address_postcode_prefers_last_five_digit_group():
+    # A 5-digit house number is not the zip; the trailing real zip wins so
+    # the Layer-1 postcode check never rejects a good result over it (§6).
+    address = geo.parse_address("12345 W Madison St, Chicago, IL 60644")
+    assert address["postcode"] == "60644"
+    assert address["mode"] == "free_text"
+
+
+# The four suspect addresses from plans/geocode_errors.md with the free-text
+# results Photon returned for them (§2.4) — street and zip correct in every
+# case (exact for Dover/Kenmore; interpolated house numbers for Montrose and
+# Winthrop, still on the right street in the right zip).
+SUSPECT_FREE_TEXT_RESULTS = [
+    (
+        "600 W Montrose Harbor Dr, Chicago, IL 60640, United States",
+        "600 W Montrose Harbor Dr",
+        -87.633595,
+        41.965455,
+    ),
+    (
+        "4637 N Dover St, Chicago, IL 60640, United States",
+        "4637 N Dover St",
+        -87.665225,
+        41.966437,
+    ),
+    (
+        "5534 N Kenmore Ave, Chicago, IL 60640, United States",
+        "5534 N Kenmore Ave",
+        -87.656952,
+        41.982938,
+    ),
+    (
+        "5411 N Winthrop Ave, Chicago, IL 60640, United States",
+        "5411 N Winthrop Ave",
+        -87.657990,
+        41.970696,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("raw", "query", "longitude", "latitude"), SUSPECT_FREE_TEXT_RESULTS
+)
+def test_suspect_addresses_resolve_via_free_text(
+    memory_db, raw, query, longitude, latitude
+):
+    """The plans/geocode_errors.md fixtures resolve through free-text first.
+
+    Structured search matched house numbers on unrelated streets (§2.1/§2.5)
+    and is never called when free-text succeeds. Montrose Harbor 600 is not a
+    valid address (no Census TIGER range); Phase 1 commits the nearest real
+    point on the correct street in the correct zip (house 900 interpolated,
+    ~0.35 mi from the street-level truth). Failing it loudly as ``unlocated``
+    needs the Phase-2 zip registry (§5 Layer 2 / §6).
+    """
+    photon = FakePhoton(api=feature(longitude, latitude, postcode="60640"))
+    location = geo.resolve_station(memory_db, raw, photon)
+    assert [call[0] for call in photon.calls] == ["api"]
+    assert photon.calls[0][1]["q"] == query
+    assert location["source"] == "photon"
+    assert location["confidence"] == "photon"
+    assert location["latitude"] == latitude
+    assert location["longitude"] == longitude
+
+
+def test_resolve_station_structured_wrong_zip_is_rejected(memory_db):
+    # §2.1: structured search answered the Dover address with 4637 North
+    # Milwaukee Avenue (60630), 4.8 miles away. The Layer-1 postcode check
+    # must reject it instead of committing it as source='photon'.
+    photon = FakePhoton(
+        structured=feature(-87.758040, 41.965099, postcode="60630"),
+        api={"features": []},
+    )
+    location = geo.resolve_station(
+        memory_db, "4637 N Dover St, Chicago, IL 60640, United States", photon
+    )
+    assert [call[0] for call in photon.calls] == ["api", "structured"]
+    assert location["source"] == "unlocated"
+    assert location["latitude"] is None
+    assert "60630" in location["geocode_error"]
+    assert "60640" in location["geocode_error"]
+
+
+def test_resolve_station_api_wrong_zip_falls_back_to_structured(memory_db):
+    # Free-text rejected on postcode; structured passes the check and its
+    # result is committed instead.
+    photon = FakePhoton(
+        structured=feature(-87.665225, 41.966437, postcode="60640"),
+        api=feature(-87.758040, 41.965099, postcode="60630"),
+    )
+    location = geo.resolve_station(
+        memory_db, "4637 N Dover St, Chicago, IL 60640, United States", photon
+    )
+    assert location["source"] == "photon"
+    assert location["latitude"] == 41.966437
+    assert location["longitude"] == -87.665225
+
+
+def test_resolve_station_result_without_postcode_passes_check(memory_db):
+    # §5 Layer-1 gap: a hit with no postcode property is accepted even when
+    # the address carries a zip — there is nothing to compare against.
+    photon = FakePhoton(api=feature(-87.665225, 41.966437))
+    location = geo.resolve_station(
+        memory_db, "4637 N Dover St, Chicago, IL 60640, United States", photon
+    )
+    assert location["source"] == "photon"
+    assert location["latitude"] == 41.966437
+    assert [call[0] for call in photon.calls] == ["api"]
 
 
 def test_route_map_data_direction_counts_and_struck(memory_db):

@@ -411,7 +411,7 @@ def test_map_geocode_caches_photon_coordinates(map_client):
     assert payload["location"]["latitude"] == 41.88
     assert payload["location"]["longitude"] == -87.65
     assert fake_manager.calls[0] == "start"
-    assert [call[0] for call in fake_manager.calls[1:]] == ["structured"]
+    assert [call[0] for call in fake_manager.calls[1:]] == ["api"]
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -429,7 +429,7 @@ def test_map_geocode_lazy_start_only_when_backend_stopped(map_client):
     fake_manager.calls = []
     response = client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
     assert response.status_code == 200
-    assert [call[0] for call in fake_manager.calls] == ["structured"]
+    assert [call[0] for call in fake_manager.calls] == ["api"]
 
 
 def test_map_geocode_failure_becomes_unlocated(map_client):
@@ -442,7 +442,7 @@ def test_map_geocode_failure_becomes_unlocated(map_client):
     assert payload["location"]["latitude"] is None
     assert "No Chicago address match" in payload["location"]["geocode_error"]
     assert fake_manager.calls[0] == "start"
-    assert [call[0] for call in fake_manager.calls[1:]] == ["structured", "api"]
+    assert [call[0] for call in fake_manager.calls[1:]] == ["api", "structured"]
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -500,7 +500,7 @@ def test_station_lookup_commits_photon_location_for_maps(map_client):
     assert response.status_code == 200
     assert b"Saved Photon lookup" in response.data
     assert fake_manager.calls[0] == "start"
-    assert fake_manager.calls[1][0] == "structured"
+    assert fake_manager.calls[1][0] == "api"
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -535,7 +535,7 @@ def test_station_lookup_failure_commits_unlocated_error(map_client):
     assert response.status_code == 200
     assert b"Photon lookup failed" in response.data
     assert fake_manager.calls[0] == "start"
-    assert [call[0] for call in fake_manager.calls[1:3]] == ["structured", "api"]
+    assert [call[0] for call in fake_manager.calls[1:3]] == ["api", "structured"]
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -565,7 +565,7 @@ def test_station_lookup_ajax_returns_json_and_commits(map_client):
     assert payload["location"]["longitude"] == -87.65
     assert payload["message"].startswith("Saved Photon lookup")
     assert fake_manager.calls[0] == "start"
-    assert fake_manager.calls[1][0] == "structured"
+    assert fake_manager.calls[1][0] == "api"
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -594,7 +594,7 @@ def test_station_lookup_ajax_failure_returns_unlocated_json(map_client):
     assert payload["location"]["latitude"] is None
     assert "No Chicago address match" in payload["location"]["geocode_error"]
     assert payload["message"].startswith("Photon lookup failed")
-    assert [call[0] for call in fake_manager.calls[1:]] == ["structured", "api"]
+    assert [call[0] for call in fake_manager.calls[1:]] == ["api", "structured"]
 
     conn = db.connect(server.DB_PATH)
     row = conn.execute(
@@ -625,7 +625,7 @@ def test_station_lookup_lazy_start_only_when_backend_stopped(map_client):
         follow_redirects=False,
     )
     assert response.status_code == 302
-    assert [call[0] for call in fake_manager.calls] == ["structured"]
+    assert [call[0] for call in fake_manager.calls] == ["api"]
 
 
 def test_explore_enabled_shows_unlocated_and_override_form(map_client):

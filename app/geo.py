@@ -43,6 +43,19 @@ POSTCODE_RE = re.compile(r"\b(\d{5})\b")
 INTERSECTION_RE = re.compile(r"\s&\s")
 
 
+def strip_address_tail(text: str) -> str:
+    """Drop a ", city, ST ZIP, country" tail from an address-style string.
+
+    Mirrors the canonical matcher's comma-tail stripping: everything before
+    the first comma is the street address. Bundled station snapshots never
+    contain commas in station names, so a comma always starts an address
+    tail (capture-side ", Chicago, IL 60640, United States" suffixes).
+    """
+    if "," not in text:
+        return text
+    return text.split(",", 1)[0].strip()
+
+
 def normalize_station(station_raw: str) -> str:
     return normalize_station_raw(station_raw)
 
@@ -263,8 +276,8 @@ def canonicalize_station_name(
     text = re.sub(r"^public rack -\s*", "", text)
     text = text.replace("*", " ")
     text = re.sub(r"\band\b", "&", text)
-    if strip_comma_tail and "," in text:
-        text = text.split(",", 1)[0]
+    if strip_comma_tail:
+        text = strip_address_tail(text)
     if strip_qualifier and " - " in text:
         text = text.rsplit(" - ", 1)[0]
     pieces = []
@@ -576,18 +589,26 @@ def parse_address(raw: str, city: str | None = None) -> dict[str, object]:
     """Split an address-style raw string into Photon structured-search fields.
 
     Leading house numbers plus street text are structured; intersection-style
-    strings (``A & B``) fall back to free-text search. Postcodes are optional.
-    ``city`` selects the per-city Photon bias values (default Chicago).
+    strings (``A & B``) fall back to free-text search. A ", city, ST ZIP,
+    country" tail is stripped first so the street parameter stays clean
+    (plans/geocode_errors.md §3.1 — the tail used to leak into ``street`` as
+    "N Dover St, Chicago, IL , United States"). The postcode comes from the
+    last 5-digit group so a 5-digit house number is not misread as a zip
+    (§6); postcodes are optional. ``query`` is the tail-stripped text used
+    for free-text search. ``city`` selects the per-city Photon bias values
+    (default Chicago).
     """
     cfg = get_city(city)
     text = normalize_station(raw)
-    postcode_match = POSTCODE_RE.search(text)
-    postcode = postcode_match.group(1) if postcode_match else None
-    without_postcode = POSTCODE_RE.sub("", text).strip()
+    postcode_matches = POSTCODE_RE.findall(text)
+    postcode = postcode_matches[-1] if postcode_matches else None
+    street_text = strip_address_tail(text)
+    without_postcode = POSTCODE_RE.sub("", street_text).strip()
     house_match = HOUSE_NUMBER_RE.match(without_postcode)
     if house_match and not INTERSECTION_RE.search(without_postcode):
         return {
             "mode": "structured",
+            "query": street_text,
             "housenumber": house_match.group(1),
             "street": house_match.group(2).strip(),
             "city": cfg.city,
@@ -597,7 +618,7 @@ def parse_address(raw: str, city: str | None = None) -> dict[str, object]:
         }
     return {
         "mode": "free_text",
-        "query": text,
+        "query": street_text,
         "postcode": postcode,
         "countrycode": cfg.country,
     }
@@ -654,6 +675,26 @@ def extract_coordinate(response: dict[str, object]) -> tuple[float, float] | Non
     return latitude, longitude
 
 
+def extract_postcode(response: dict[str, object]) -> str | None:
+    """Pull the first feature's postcode property from a Photon JSON response.
+
+    Returns None when the feature carries no postcode property; the Layer-1
+    zip sanity check (plans/geocode_errors.md §5) only rejects when both the
+    query and the result know a postcode and they differ.
+    """
+    features = response.get("features") if isinstance(response, dict) else None
+    if not isinstance(features, list) or not features:
+        return None
+    feature = features[0]
+    properties = feature.get("properties") if isinstance(feature, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    postcode = properties.get("postcode")
+    if postcode is None:
+        return None
+    return str(postcode).strip() or None
+
+
 def resolve_station(
     conn: sqlite3.Connection,
     station_raw: str,
@@ -664,9 +705,12 @@ def resolve_station(
     """Resolve a raw station string using snapshot, Photon, then unlocated state.
 
     Resolution order: exact system-snapshot match, canonical snapshot variants,
-    structured Photon search for address-style strings, free-text Photon search
-    biased to the city, then ``unlocated``. Existing manual overrides are returned
-    untouched. ``city`` selects the snapshot + Photon bias (default Chicago).
+    free-text Photon search biased to the city, structured Photon search for
+    address-style strings as a fallback, then ``unlocated``. Photon results
+    whose postcode conflicts with the address's own zip are rejected instead
+    of committed (plans/geocode_errors.md §5 Layer 1). Existing manual
+    overrides are returned untouched. ``city`` selects the snapshot + Photon
+    bias (default Chicago).
     """
     cfg = get_city(city)
     station = normalize_station(station_raw)
@@ -716,20 +760,49 @@ def resolve_station(
         return mark_unlocated(conn, station, error)
 
     address = parse_address(station, city)
-    response = None
-    error = None
-    try:
-        if address["mode"] == "structured":
-            response = photon_manager.proxy("structured", _structured_params(address, cfg))
-            coordinate = extract_coordinate(response)
-            if coordinate is None:
-                response = photon_manager.proxy("api", _free_text_params(station, cfg))
-        else:
-            response = photon_manager.proxy("api", _free_text_params(station, cfg))
-    except Exception as exc:  # proxy failures become visible unlocated entries
-        error = str(exc)
+    query_postcode = address.get("postcode")
 
-    coordinate = extract_coordinate(response) if response is not None else None
+    def attempt(
+        endpoint: str, params: dict[str, str]
+    ) -> tuple[tuple[float, float] | None, str | None]:
+        """Run one Photon query; return ``(coordinate, error)``.
+
+        ``error`` is None on success or an empty result set, the exception
+        text on a proxy failure, or a postcode-mismatch rejection message.
+        """
+        try:
+            response = photon_manager.proxy(endpoint, params)
+        except Exception as exc:  # proxy failures become visible unlocated entries
+            return None, str(exc)
+        coordinate = extract_coordinate(response)
+        if coordinate is None:
+            return None, None
+        result_postcode = extract_postcode(response)
+        if query_postcode and result_postcode and result_postcode != query_postcode:
+            # Layer-1 zip sanity check (plans/geocode_errors.md §5): Photon's
+            # postcode parameter does not confine results, so a hit postcoded
+            # outside the address's own zip is rejected, never committed.
+            return None, (
+                f"Photon result postcode {result_postcode} does not match "
+                f"address postcode {query_postcode}"
+            )
+        return coordinate, None
+
+    # Free-text first (plans/geocode_errors.md §2.4-2.5): Photon structured
+    # search matches house numbers on arbitrary streets and effectively
+    # ignores the street name, while free-text resolves address-style names
+    # correctly. Structured search remains a postcode-gated fallback for
+    # names free-text cannot place.
+    coordinate, error = attempt("api", _free_text_params(address["query"], cfg))
+    if coordinate is None and address["mode"] == "structured":
+        structured_coordinate, structured_error = attempt(
+            "structured", _structured_params(address, cfg)
+        )
+        if structured_coordinate is not None:
+            coordinate, error = structured_coordinate, None
+        elif structured_error is not None:
+            error = structured_error
+
     if coordinate is None:
         if error is None:
             error = f"No {cfg.city} address match from Photon"
