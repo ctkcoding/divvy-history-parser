@@ -39,11 +39,20 @@
   {% else %}
   Actual station routes aggregate by raw station pairs and draw lines between station coordinates; this is the default view. Alias routes aggregate by custom aliases and draw centroid-to-centroid lines. Filtered routes show direction-specific counts alongside combined frequency. Struck routes are greyed and dashed; ride-level markers always show actual start/end addresses.
   {% endif %}
+  Line thickness and opacity can be weighted by ride frequency, and the ride-data view can switch to an activity heatmap (arrivals, departures, or both).
 </p>
 
 <div class="map-toolbar row">
   <button type="button" id="map-fullscreen" aria-pressed="false">Full screen</button>
   <button type="button" id="map-overlays-toggle" aria-pressed="false">Show ride data</button>
+  <button type="button" id="map-line-style-toggle" aria-pressed="false">Lines: by frequency</button>
+  <label class="map-activity-label" for="map-activity-mode">Ride data view</label>
+  <select id="map-activity-mode">
+    <option value="markers" selected>Ride markers</option>
+    <option value="arrivals">Arrivals heatmap</option>
+    <option value="departures">Departures heatmap</option>
+    <option value="all">All activity heatmap</option>
+  </select>
 </div>
 
 <div class="map-wrap">

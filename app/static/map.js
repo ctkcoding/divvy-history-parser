@@ -35,14 +35,36 @@
   // (e.g. the grey-area investigation) can be checked without overlay paint.
   var overlaysVisible = false;
   var overlayLayerIds = [
+    "activity-heatmap",
     "ride-end-points",
     "ride-start-points",
     "route-lines-struck",
+    "route-lines-weighted",
     "route-lines",
     "alias-member-points",
     "station-points",
     "alias-points"
   ];
+  // Toolbar state (session-only, like the overlays toggle): whether active
+  // route lines are weighted by ride frequency, and which ride-data view is
+  // drawn — per-ride markers or an activity heatmap (arrivals, departures, or
+  // both endpoints combined).
+  var lineStyleByFrequency = false;
+  var activityMode = "markers";
+  var HEAT_FILTERS = {
+    arrivals: ["==", ["get", "kind"], "ride_end"],
+    departures: ["==", ["get", "kind"], "ride_start"],
+    all: [
+      "in",
+      ["get", "kind"],
+      ["literal", ["ride_start", "ride_end"]]
+    ]
+  };
+  var HEAT_LABELS = {
+    arrivals: "arrivals heatmap",
+    departures: "departures heatmap",
+    all: "all-activity heatmap"
+  };
   var statusEl = document.getElementById("map-status");
   var protocol = new pmtiles.Protocol();
 
@@ -287,16 +309,29 @@
     if (statusEl) statusEl.textContent = text;
   }
 
+  // Visibility combines the "Show ride data" gate with the two toolbar modes:
+  // the uniform and frequency-weighted route line layers swap, and the heatmap
+  // replaces the per-ride start/end markers when a heat mode is selected.
+  function layerVisibility(layerId) {
+    if (!overlaysVisible) return "none";
+    if (layerId === "route-lines") return lineStyleByFrequency ? "none" : "visible";
+    if (layerId === "route-lines-weighted") return lineStyleByFrequency ? "visible" : "none";
+    if (layerId === "activity-heatmap") return activityMode === "markers" ? "none" : "visible";
+    if (layerId === "ride-start-points" || layerId === "ride-end-points") {
+      return activityMode === "markers" ? "visible" : "none";
+    }
+    return "visible";
+  }
+
   function applyOverlayVisibility(map) {
     overlayLayerIds.forEach(function (layerId) {
       if (map.getLayer(layerId)) {
-        map.setLayoutProperty(
-          layerId,
-          "visibility",
-          overlaysVisible ? "visible" : "none"
-        );
+        map.setLayoutProperty(layerId, "visibility", layerVisibility(layerId));
       }
     });
+    if (map.getLayer("activity-heatmap") && activityMode !== "markers") {
+      map.setFilter("activity-heatmap", HEAT_FILTERS[activityMode]);
+    }
   }
 
   function point(latitude, longitude, properties) {
@@ -369,31 +404,111 @@
     return { type: "FeatureCollection", features: features };
   }
 
+  // Canonical unordered endpoint-pair key matching the server's
+  // canonical_endpoint_pair ordering (aliases numerically first, stations
+  // casefold-alphabetically), used to relate rides to the drawn routes.
+  function endpointKeyRank(key) {
+    if (key.indexOf("alias:") === 0) {
+      return { kind: 0, value: parseInt(key.slice(6), 10) || 0 };
+    }
+    return { kind: 1, value: key.slice(8).toLowerCase() };
+  }
+
+  function pairKey(keyA, keyB) {
+    var rankA = endpointKeyRank(keyA);
+    var rankB = endpointKeyRank(keyB);
+    var aFirst;
+    if (rankA.kind !== rankB.kind) {
+      aFirst = rankA.kind < rankB.kind;
+    } else if (rankA.kind === 0) {
+      aFirst = rankA.value <= rankB.value;
+    } else {
+      aFirst = rankA.value <= rankB.value;
+    }
+    return aFirst ? keyA + "|" + keyB : keyB + "|" + keyA;
+  }
+
+  function allowedRoutePairs(data) {
+    var pairs = {};
+    (data.routes || []).forEach(function (route) {
+      if (!route.endpoint_a_key || !route.endpoint_b_key) return;
+      pairs[pairKey(route.endpoint_a_key, route.endpoint_b_key)] = true;
+    });
+    return pairs;
+  }
+
+  function ridePairKey(ride) {
+    if (routeMode === "station") {
+      return pairKey(
+        "station:" + ride.start_station_raw,
+        "station:" + ride.end_station_raw
+      );
+    }
+    if (ride.route_key && ride.route_key.length === 2) {
+      return pairKey(ride.route_key[0], ride.route_key[1]);
+    }
+    return "";
+  }
+
+  // Rides whose canonical pair is not among the drawn routes are dropped so
+  // both the per-ride markers and the activity heatmaps follow endpoint
+  // filters (route lines already do). With no endpoint filter every located
+  // ride belongs to a drawn route, so nothing is dropped.
+  function ridesForDrawnRoutes(data) {
+    var allowed = allowedRoutePairs(data);
+    return (data.rides || []).filter(function (ride) {
+      var key = ridePairKey(ride);
+      return key && allowed[key];
+    });
+  }
+
   function routeFeatures(data) {
     var features = [];
-    (data.routes || []).forEach(function (route) {
+    var routes = (data.routes || []).filter(function (route) {
+      return located(route.endpoint_a_location) && located(route.endpoint_b_location);
+    });
+    // Log-normalized frequency weight (0 = least-ridden drawn route, 1 = most)
+    // because route counts are power-law skewed; linear scaling would flatten
+    // everything but the top routes. All-equal counts get a uniform midpoint.
+    var minCount = null;
+    var maxCount = null;
+    routes.forEach(function (route) {
+      var count = route.ride_count || 0;
+      if (minCount === null || count < minCount) minCount = count;
+      if (maxCount === null || count > maxCount) maxCount = count;
+    });
+    var logMin = minCount === null ? 0 : Math.log(minCount + 1);
+    var logMax = maxCount === null ? 0 : Math.log(maxCount + 1);
+    routes.forEach(function (route) {
       var a = route.endpoint_a_location;
       var b = route.endpoint_b_location;
-      if (!located(a) || !located(b)) return;
+      var count = route.ride_count || 0;
+      var weight = 0.5;
+      if (logMax > logMin) {
+        weight = (Math.log(count + 1) - logMin) / (logMax - logMin);
+      }
       features.push(
         line(a.latitude, a.longitude, b.latitude, b.longitude, {
           route_id: route.id,
+          endpoint_a_key: route.endpoint_a_key || "",
+          endpoint_b_key: route.endpoint_b_key || "",
           endpoint_a_name: route.endpoint_a_name,
           endpoint_b_name: route.endpoint_b_name,
           ride_count: route.ride_count,
           start_count: route.start_count === undefined ? null : route.start_count,
           end_count: route.end_count === undefined ? null : route.end_count,
           struck: route.struck ? 1 : 0,
-          reason: route.reason || ""
+          reason: route.reason || "",
+          freq_weight: weight
         })
       );
     });
     return { type: "FeatureCollection", features: features };
   }
 
-  function rideFeatures(data) {
+  function rideFeatures(rides) {
     var features = [];
-    (data.rides || []).forEach(function (ride) {
+    (rides || []).forEach(function (ride) {
       if (ride.start_located) {
         features.push(
           point(ride.start_latitude, ride.start_longitude, {
@@ -505,6 +620,30 @@
   function layerDefinitions() {
     return [
       {
+        // Activity heatmap over the same ride endpoint source: arrivals use
+        // ride_end points, departures ride_start points, "all" both. The layer
+        // starts hidden; the toolbar mode select and applyOverlayVisibility
+        // control its visibility and filter.
+        id: "activity-heatmap",
+        type: "heatmap",
+        source: "rides",
+        paint: {
+          "heatmap-weight": 1,
+          "heatmap-intensity": 1,
+          "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 10, 16, 12, 20, 15, 26],
+          "heatmap-opacity": 0.85,
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0, "rgba(59, 111, 181, 0)",
+            0.3, "#3b6fb5",
+            0.6, "#e8a33d",
+            1, "#c0392b"
+          ]
+        }
+      },
+      {
         id: "ride-end-points",
         type: "circle",
         source: "rides",
@@ -554,6 +693,29 @@
         }
       },
       {
+        // Frequency-weighted active-route lines (toolbar toggle). Width and
+        // opacity scale with the log-normalized freq_weight property; the
+        // zoom stops keep the same zoom scaling as the uniform layer.
+        id: "route-lines-weighted",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "struck"], 0],
+        paint: {
+          "line-color": "#2f5d9a",
+          "line-width": [
+            "interpolate", ["linear"], ["zoom"],
+            10, ["interpolate", ["linear"], ["get", "freq_weight"], 0, 0.4, 1, 1.8],
+            12, ["interpolate", ["linear"], ["get", "freq_weight"], 0, 0.8, 1, 3.6],
+            15, ["interpolate", ["linear"], ["get", "freq_weight"], 0, 1.2, 1, 7]
+          ],
+          "line-opacity": [
+            "interpolate", ["linear"], ["zoom"],
+            10, ["interpolate", ["linear"], ["get", "freq_weight"], 0, 0.12, 1, 0.45],
+            12, ["interpolate", ["linear"], ["get", "freq_weight"], 0, 0.25, 1, 0.85]
+          ]
+        }
+      },
+      {
         id: "alias-member-points",
         type: "circle",
         source: "stations",
@@ -595,7 +757,7 @@
   function drawData(map, data) {
     var stations = stationFeatures(data);
     var routes = routeFeatures(data);
-    var rides = rideFeatures(data);
+    var rides = rideFeatures(ridesForDrawnRoutes(data));
 
     var collections = { stations: stations, routes: routes, rides: rides };
     Object.keys(collections).forEach(function (sourceId) {
@@ -632,6 +794,7 @@
       });
     }
     clickHandler("route-lines", routePopup);
+    clickHandler("route-lines-weighted", routePopup);
     clickHandler("route-lines-struck", routePopup);
     clickHandler("alias-points", stationPopup);
     clickHandler("alias-member-points", stationPopup);
@@ -654,6 +817,9 @@
         " ride endpoints, " +
         stations.features.length +
         " station markers." +
+        (overlaysVisible && activityMode !== "markers"
+          ? " Showing " + HEAT_LABELS[activityMode] + "."
+          : "") +
         (overlaysVisible
           ? ""
           : ' Overlays are hidden; press "Show ride data" to draw them.')
@@ -791,6 +957,37 @@
       if (currentMap) applyOverlayVisibility(currentMap);
     });
     updateOverlaysButton();
+  }
+
+  var lineStyleButton = document.getElementById("map-line-style-toggle");
+
+  function updateLineStyleButton() {
+    if (!lineStyleButton) return;
+    lineStyleButton.setAttribute(
+      "aria-pressed",
+      lineStyleByFrequency ? "true" : "false"
+    );
+  }
+
+  if (lineStyleButton) {
+    lineStyleButton.addEventListener("click", function () {
+      lineStyleByFrequency = !lineStyleByFrequency;
+      updateLineStyleButton();
+      if (currentMap) applyOverlayVisibility(currentMap);
+    });
+    updateLineStyleButton();
+  }
+
+  var activitySelect = document.getElementById("map-activity-mode");
+
+  if (activitySelect) {
+    activitySelect.value = activityMode;
+    activitySelect.addEventListener("change", function () {
+      var value = activitySelect.value;
+      if (!HEAT_FILTERS[value] && value !== "markers") return;
+      activityMode = value;
+      if (currentMap) applyOverlayVisibility(currentMap);
+    });
   }
 
 })();
