@@ -32,7 +32,7 @@ from flask import (
     url_for,
 )
 
-from app import cities, db, export, geo, photon, version, wizard
+from app import cities, db, export, geo, photon, version, wizard, zips
 from app.aliases import (
     assign_station,
     create_alias,
@@ -543,6 +543,11 @@ def explore_page():
         unmapped = unmapped_stations(conn)
 
         map_min_zoom, map_max_zoom = map_zoom_bounds()
+        city_key = active_city()
+        unlocated = geo.unlocated_stations(conn, city=city_key)
+        queued_unlocated = [item for item in unlocated if item.get("manual_queue")]
+        pending_unlocated = [item for item in unlocated if not item.get("manual_queue")]
+        located_stations = geo.located_stations(conn, city=city_key)
         return render_template(
             "explore.html",
             view=view,
@@ -570,7 +575,10 @@ def explore_page():
             map_min_zoom=map_min_zoom,
             map_max_zoom=map_max_zoom,
             backend_status=backend_status,
-            unlocated=geo.unlocated_stations(conn),
+            unlocated=unlocated,
+            queued_unlocated=queued_unlocated,
+            pending_unlocated=pending_unlocated,
+            located_stations=located_stations,
             location_progress=geo.location_progress(conn),
             pivot_label=get_pivot_label(conn),
         )
@@ -1181,22 +1189,51 @@ def map_data():
 
 @app.route("/stations/<station_raw>/location", methods=["POST"])
 def station_location_override(station_raw):
+    ajax = request.form.get("ajax") == "1"
     conn = db_conn()
     try:
         latitude = request.form.get("latitude", type=float)
         longitude = request.form.get("longitude", type=float)
         if latitude is None or longitude is None:
+            if ajax:
+                return jsonify({"ok": False, "error": "Enter numeric latitude and longitude."}), 400
             flash("Enter numeric latitude and longitude.", "error")
         else:
             try:
-                geo.manual_override(conn, station_raw, latitude, longitude)
+                location = geo.manual_override(conn, station_raw, latitude, longitude)
                 conn.commit()
-                flash(f"Saved manual location for '{geo.normalize_station(station_raw)}'.", "message")
+                station = geo.normalize_station(station_raw)
+                message = f"Saved manual location for '{station}'."
+                if ajax:
+                    return jsonify(
+                        {
+                            "ok": True,
+                            "station_raw": station,
+                            "location": location,
+                            "message": message,
+                        }
+                    )
+                flash(message, "message")
             except ValueError as exc:
+                if ajax:
+                    return jsonify({"ok": False, "error": str(exc)}), 400
                 flash(str(exc), "error")
     finally:
         conn.close()
     return redirect(url_for("explore_page", _anchor="map-card"))
+
+
+@app.route("/zips/<zip_code>.json")
+def zip_boundary(zip_code):
+    """Bundled ZCTA polygon/centroid/bbox for the manual pin-placement mapper."""
+    city_key = active_city()
+    info = zips.zip_info(zip_code, city_key)
+    if info is None:
+        return (
+            jsonify({"error": f"ZIP {zip_code} is not in the bundled map data."}),
+            404,
+        )
+    return jsonify({"zip": zip_code, "city": city_key, **info})
 
 
 @app.route("/stations/<station_raw>/location/lookup", methods=["POST"])
@@ -1237,6 +1274,7 @@ def station_location_lookup(station_raw):
                         "ok": ok,
                         "station_raw": station,
                         "location": location,
+                        "zip": zips.extract_zip(station_raw, active_city()),
                         "message": message,
                     }
                 )

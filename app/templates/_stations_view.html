@@ -4,7 +4,15 @@
    on this view, independent of the map backend toggle) drives the per-row
    lookups and the bulk "resolve all remaining" loop. The table carries
    data-complete-text so the script can swap in the mode-aware success hint
-   when the last row resolves. #}
+   when the last row resolves.
+
+   Zip-gate failures are queued for the manual pin-placement mapper
+   (plans/geocode_errors.md §5-§6): the #manual-queue card lists them with a
+   "Place pin on map" button, every pending unlocated row has the same pin
+   option, and a collapsed "Adjust a located station" list gives every located
+   station a small "Adjust on map" button. manual-map.js opens the offline map
+   dialog (focused on the address's bundled ZIP polygon when known) and saves
+   through the existing manual-override endpoint. #}
 <section class="card">
   <h2>Stations to map</h2>
   <p class="hint">
@@ -21,11 +29,52 @@
     <span class="badge warn">{{ location_progress.unlocated }} to fix</span>
     {{ location_progress.located }} of {{ location_progress.total }} station {{ "name is" if location_progress.total == 1 else "names are" }} located so far.
   </p>
+
+  {% if queued_unlocated %}
+  <div id="manual-queue" class="manual-queue">
+    <h3>Manual mapping queue ({{ queued_unlocated|length }})</h3>
+    <p class="hint">
+      These locations failed the ZIP-code check — the geocoder returned a point outside the address's ZIP.
+      {% if map_enabled and map_available %}
+      Use “Place pin on map” to drop the pin inside the shaded ZIP boundary; it saves a manual location for every view.
+      {% else %}
+      Enable the map backend to place their pins on the map, or enter coordinates with the override form.
+      {% endif %}
+    </p>
+    <table id="manual-queue-table">
+      <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>ZIP</th><th>Why it needs a pin</th><th>Map pin / override</th></tr>
+      {% for item in queued_unlocated %}
+      <tr>
+        <td>{{ item.station_raw }}</td>
+        <td><span class="badge">{{ item.ride_count }}</span></td>
+        <td>{{ item.zip or "—" }}</td>
+        <td class="station-error">{{ item.geocode_error }}</td>
+        <td>
+          <button type="button" class="manual-map-trigger"
+                  data-station-raw="{{ item.station_raw }}"
+                  data-name="{{ item.station_raw }}"
+                  data-zip="{{ item.zip or '' }}"
+                  data-latitude="" data-longitude="">Place pin on map</button>
+          <form class="row" action="{{ url_for('station_location_override', station_raw=item.station_raw) }}" method="post">
+            <label class="visually-hidden" for="queue-lat-{{ loop.index }}">Latitude</label>
+            <input id="queue-lat-{{ loop.index }}" name="latitude" type="number" step="any" placeholder="Latitude" required>
+            <label class="visually-hidden" for="queue-lon-{{ loop.index }}">Longitude</label>
+            <input id="queue-lon-{{ loop.index }}" name="longitude" type="number" step="any" placeholder="Longitude" required>
+            <button type="submit">Save override</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
+  {% if pending_unlocated %}
   <p class="hint">
     {% if simple_mode %}
-    These station names still need a location. Use “Look up location” (needs internet) or enter coordinates by hand; either saves the location for every view.
+    These station names still need a location. Use “Look up location” (needs internet), place a pin on the map, or enter coordinates by hand; either saves the location for every view.
     {% else %}
-    These raw station strings lack coordinates. Run a Photon lookup or set a manual override; either commits the location for every map view.
+    These raw station strings lack coordinates. Run a Photon lookup, place a pin on the map, or set a manual override; either commits the location for every map view.
     {% endif %}
   </p>
   <div id="unlocated-controls" class="row">
@@ -40,12 +89,12 @@
   <div id="unlocated-status" class="hint"></div>
   <table id="unlocated-table"
          data-complete-text="{{ 'All station names currently have coordinates — nothing needs fixing.' if simple_mode else 'All raw locations currently have coordinates.' }}">
-    <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Error</th><th>{% if simple_mode %}Location lookup{% else %}Photon lookup{% endif %}</th><th>Manual override</th></tr>
-    {% for item in unlocated %}
+    <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Error</th><th>{% if simple_mode %}Location lookup{% else %}Photon lookup{% endif %}</th><th>Manual override</th><th>Map pin</th></tr>
+    {% for item in pending_unlocated %}
     <tr>
       <td>{{ item.station_raw }}</td>
       <td><span class="badge">{{ item.ride_count }}</span></td>
-      <td>{{ item.geocode_error }}</td>
+      <td class="station-error">{{ item.geocode_error }}</td>
       <td>
         <form class="inline photon-lookup-form" action="{{ url_for('station_location_lookup', station_raw=item.station_raw) }}" method="post">
           <button type="submit">{% if simple_mode %}Look up location{% else %}Look up with Photon{% endif %}</button>
@@ -60,16 +109,24 @@
           <button type="submit">Save override</button>
         </form>
       </td>
+      <td>
+        <button type="button" class="manual-map-trigger"
+                data-station-raw="{{ item.station_raw }}"
+                data-name="{{ item.station_raw }}"
+                data-zip="{{ item.zip or '' }}"
+                data-latitude="" data-longitude="">Place pin</button>
+      </td>
     </tr>
     {% endfor %}
   </table>
   <p id="unlocated-failure-hint" class="hint">
     {% if simple_mode %}
-    A name that fails lookup may not match a real address — check the spelling, try again, or save coordinates by hand with the override form.
+    A name that fails lookup may not match a real address — check the spelling, try again, save coordinates by hand with the override form, or place the pin on the map.
     {% else %}
-    A name that fails Photon lookup may not match a real address — check the spelling, try again, or save coordinates by hand with the override form.
+    A name that fails Photon lookup may not match a real address — check the spelling, try again, save coordinates by hand with the override form, or place the pin on the map.
     {% endif %}
   </p>
+  {% endif %}
   {% else %}
   <p class="hint">
     <span class="badge ok">All located ✓</span>
@@ -80,4 +137,58 @@
     {% endif %}
   </p>
   {% endif %}
+
+  {% if located_stations %}
+  <details class="collapsible" id="located-stations">
+    <summary>Adjust a located station ({{ located_stations|length }})</summary>
+    <p class="hint">
+      {% if map_enabled and map_available %}
+      Click “Adjust on map” to move a station's pin, or edit its coordinates directly.
+      {% else %}
+      Enable the map backend to adjust locations on the map; coordinates remain editable below when a station is unlocated.
+      {% endif %}
+    </p>
+    <table>
+      <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Source</th><th>Coordinates</th><th>Map</th></tr>
+      {% for item in located_stations %}
+      <tr class="located-station-row" data-station-raw="{{ item.station_raw }}">
+        <td>{{ item.station_raw }}</td>
+        <td><span class="badge">{{ item.ride_count }}</span></td>
+        <td class="station-source">{{ item.source }}</td>
+        <td class="station-coords">{{ "%.5f"|format(item.latitude) }}, {{ "%.5f"|format(item.longitude) }}</td>
+        <td>
+          <button type="button" class="manual-map-trigger"
+                  data-station-raw="{{ item.station_raw }}"
+                  data-name="{{ item.station_raw }}"
+                  data-zip="{{ item.zip or '' }}"
+                  data-latitude="{{ item.latitude }}"
+                  data-longitude="{{ item.longitude }}">Adjust on map</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% endif %}
 </section>
+
+{% if map_enabled and map_available %}
+<dialog id="manual-map-dialog" class="map-dialog" aria-labelledby="manual-map-title">
+  <div class="map-dialog-head">
+    <h3 id="manual-map-title">Place pin on map</h3>
+    <button type="button" id="manual-map-close">Close</button>
+  </div>
+  <p id="manual-map-caption" class="hint"></p>
+  <div id="manual-map-canvas" class="map-canvas"
+       data-min-zoom="{{ map_min_zoom }}"
+       data-max-zoom="{{ map_max_zoom }}"
+       data-city-bbox="{{ city_config.bbox|join(',') }}"
+       data-city-center="{{ city_config.center|join(',') }}"></div>
+  <p id="manual-map-coords" class="hint">Click the map to place the pin.</p>
+  <div class="row">
+    <button type="button" id="manual-map-save" disabled>Save location</button>
+    <span id="manual-map-status" class="hint"></span>
+  </div>
+  <p class="attribution">Protomaps © OpenStreetMap contributors</p>
+</dialog>
+{% endif %}
+<div id="manual-map-notice" class="hint"></div>

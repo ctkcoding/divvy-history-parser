@@ -178,6 +178,18 @@ details.collapsible {
 /* Explore station-fix banner: prominent card while unlocated names remain */
 .station-banner { border-left: 4px solid var(--warn); }
 
+/* manual pin-placement queue on the Stations to map tab */
+.manual-queue {
+  margin: .8rem 0 1rem;
+  padding: .6rem .8rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--warn);
+  border-radius: 6px;
+  background: #fbf7ee;
+}
+.manual-queue h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.manual-queue table { margin-top: .4rem; }
+
 /* Soft warning beside the wizard Next button (Explore with unmapped stations) */
 .wizard-note { white-space: nowrap; }
 

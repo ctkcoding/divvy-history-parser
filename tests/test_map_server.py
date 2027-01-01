@@ -628,6 +628,111 @@ def test_station_lookup_lazy_start_only_when_backend_stopped(map_client):
     assert [call[0] for call in fake_manager.calls] == ["api"]
 
 
+def test_zip_boundary_endpoint_serves_bundled_polygon(map_client):
+    client, _ = map_client
+    response = client.get("/zips/60640.json")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["zip"] == "60640"
+    assert payload["city"] == "chicago"
+    assert len(payload["centroid"]) == 2
+    assert len(payload["bbox"]) == 4
+    assert payload["geometry"]["type"] in {"Polygon", "MultiPolygon"}
+
+    missing = client.get("/zips/99999.json")
+    assert missing.status_code == 404
+    assert "99999" in missing.get_json()["error"]
+
+
+def test_station_manual_override_ajax_returns_json_and_clears_queue(map_client):
+    client, _ = map_client
+    raw = "600 W Montrose Harbor Dr, Chicago, IL 60640"
+    make_unlocated_endpoint(client)
+    conn = db.connect(server.DB_PATH)
+    conn.execute(
+        "UPDATE rides SET end_station_raw = ? WHERE id = (SELECT id FROM rides ORDER BY id LIMIT 1)",
+        (raw,),
+    )
+    conn.execute(
+        """
+        INSERT INTO station_locations (
+            station_raw, latitude, longitude, source, confidence,
+            geocode_error, geocoded_at, manual_queue
+        ) VALUES (?, NULL, NULL, 'unlocated', 'none',
+                  'Photon result falls in ZIP 60613, not address ZIP 60640',
+                  CURRENT_TIMESTAMP, 1)
+        """,
+        (raw,),
+    )
+    conn.commit()
+    conn.close()
+
+    response = client.post(
+        "/stations/{}/location".format(quote(raw, safe="")),
+        data={"latitude": "41.963982", "longitude": "-87.638181", "ajax": "1"},
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["ok"] is True
+    assert payload["station_raw"] == raw
+    assert payload["location"]["source"] == "manual"
+    assert payload["location"]["manual_queue"] == 0
+    assert payload["message"].startswith("Saved manual location")
+
+    conn = db.connect(server.DB_PATH)
+    row = conn.execute(
+        "SELECT source, latitude, longitude, manual_queue FROM station_locations WHERE station_raw = ?",
+        (raw,),
+    ).fetchone()
+    conn.close()
+    assert row["source"] == "manual"
+    assert row["latitude"] == 41.963982
+    assert row["longitude"] == -87.638181
+    assert row["manual_queue"] == 0
+
+
+def test_explore_stations_shows_manual_queue_dialog_and_located_adjust(map_client):
+    client, _ = map_client
+    setup_one_direction(client)
+    raw = "600 W Montrose Harbor Dr, Chicago, IL 60640"
+    conn = db.connect(server.DB_PATH)
+    conn.execute(
+        """
+        UPDATE rides SET end_station_raw = ?
+        WHERE id = (SELECT id FROM rides WHERE end_station_raw IS NOT NULL LIMIT 1)
+        """,
+        (raw,),
+    )
+    conn.execute(
+        """
+        INSERT INTO station_locations (
+            station_raw, latitude, longitude, source, confidence,
+            geocode_error, geocoded_at, manual_queue
+        ) VALUES (?, NULL, NULL, 'unlocated', 'none',
+                  'Photon result falls in ZIP 60613, not address ZIP 60640',
+                  CURRENT_TIMESTAMP, 1)
+        """,
+        (raw,),
+    )
+    conn.commit()
+    conn.close()
+
+    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    page = client.get("/explore?view=stations").data
+    assert b'id="manual-queue"' in page
+    assert b"Manual mapping queue (1)" in page
+    assert b"Place pin on map" in page
+    assert b'class="manual-map-trigger"' in page
+    assert b'data-zip="60640"' in page
+    assert b'id="manual-map-dialog"' in page
+    assert b"manual-map.js" in page
+    assert b'id="located-stations"' in page
+    assert b"Adjust a located station" in page
+    assert b"Adjust on map" in page
+    # The queued row is not duplicated in the pending unlocated table.
+    assert b'id="unlocated-table"' not in page
+
+
 def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)

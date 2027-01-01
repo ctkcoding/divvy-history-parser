@@ -133,6 +133,10 @@ CREATE TABLE IF NOT EXISTS station_locations (
     confidence TEXT,
     geocode_error TEXT,
     geocoded_at TEXT,
+    -- 1 when a lookup failed the zip-code sanity gate (Layer 1 postcode
+    -- mismatch or Layer 2 ZCTA polygon check): the location is queued for the
+    -- manual pin-placement mapper (plans/geocode_errors.md §5-§6).
+    manual_queue INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -267,6 +271,17 @@ def migrate_imports_city(conn: sqlite3.Connection) -> bool:
     return True
 
 
+def migrate_station_locations_queue(conn: sqlite3.Connection) -> bool:
+    """Add the ``manual_queue`` flag to an existing station_locations table."""
+    columns = _table_columns(conn, "station_locations")
+    if not columns or "manual_queue" in columns:
+        return False
+    conn.execute(
+        "ALTER TABLE station_locations ADD COLUMN manual_queue INTEGER NOT NULL DEFAULT 0"
+    )
+    return True
+
+
 def connect(db_path=None) -> sqlite3.Connection:
     """Open SQLite with row access by column name and foreign keys enabled."""
     target = str(db_path) if db_path is not None else str(DEFAULT_DB_PATH)
@@ -288,6 +303,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     migrate_routes_table(conn)
     migrate_rides_columns(conn)
     migrate_imports_city(conn)
+    migrate_station_locations_queue(conn)
     conn.executescript(ROUTES_INDEXES)
     conn.commit()
 

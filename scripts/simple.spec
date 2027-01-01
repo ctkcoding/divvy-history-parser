@@ -26,8 +26,12 @@ block_cipher = None
 REPO_ROOT = os.path.dirname(os.path.abspath(SPECPATH))
 
 # Bundle every present station snapshot CSV (Divvy/Citi Bike/Capital Bikeshare)
-# alongside the templates/static trees.
+# and the committed ZIP (ZCTA) boundary GeoJSON files alongside the
+# templates/static trees.
 station_csvs = sorted(glob.glob(os.path.join(REPO_ROOT, "app", "data", "*_stations.csv")))
+zip_geojsons = sorted(
+    glob.glob(os.path.join(REPO_ROOT, "app", "data", "zips", "*.geojson"))
+)
 
 datas = [
     (os.path.join(REPO_ROOT, "app", "templates"), "app/templates"),
@@ -35,6 +39,8 @@ datas = [
 ]
 for csv_path in station_csvs:
     datas.append((csv_path, "app/data"))
+for zip_path in zip_geojsons:
+    datas.append((zip_path, "app/data/zips"))
 
 # pywebview injects JS bridge assets at runtime; the contrib hook only
 # collects webview/lib (Windows DLLs), so gather the js/ payload here.
@@ -65,6 +71,7 @@ hiddenimports = [
     "app.simple",
     "app.version",
     "app.wizard",
+    "app.zips",
     "parser",
     "parser.ride_parser",
     "webview",

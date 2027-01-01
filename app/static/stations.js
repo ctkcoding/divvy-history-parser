@@ -36,18 +36,23 @@
 
   // Swap the (now empty) table for the success hint and retire the bulk
   // controls; guarded so it can only run once even if the bulk loop holds
-  // detached row references afterwards.
+  // detached row references afterwards. When the manual mapping queue still
+  // has rows, keep the progress header and point at the queue instead of
+  // claiming every location is fixed.
   function markAllLocated() {
     if (tableGone) return;
     tableGone = true;
+    var queue = document.getElementById("manual-queue");
     var hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = completeText();
+    hint.textContent = queue
+      ? "All other station names have coordinates — the remaining locations are in the manual mapping queue above."
+      : completeText();
     table.parentNode.replaceChild(hint, table);
     var controls = document.getElementById("unlocated-controls");
     if (controls) controls.remove();
     var progress = document.getElementById("unlocated-progress");
-    if (progress) progress.remove();
+    if (progress && !queue) progress.remove();
     var failureHint = document.getElementById("unlocated-failure-hint");
     if (failureHint) failureHint.remove();
   }
@@ -83,6 +88,107 @@
     );
   }
 
+  // --- manual mapping queue ---
+  // A lookup that fails the zip-code gate is persisted with manual_queue=1
+  // server-side; move its row into the manual mapping queue in place so the
+  // user sees where it went without reloading.
+  function ensureManualQueue() {
+    var existing = document.getElementById("manual-queue");
+    if (existing) return existing;
+    var section = table.closest("section.card") || table.parentNode;
+    var card = document.createElement("div");
+    card.id = "manual-queue";
+    card.className = "manual-queue";
+    var heading = document.createElement("h3");
+    heading.textContent = "Manual mapping queue (0)";
+    card.appendChild(heading);
+    var hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent =
+      "These locations failed the ZIP-code check — the geocoder returned a point outside the address's ZIP. Use “Place pin on map” to drop the pin inside the shaded ZIP boundary, or enter coordinates with the override form.";
+    card.appendChild(hint);
+    var queueTable = document.createElement("table");
+    queueTable.id = "manual-queue-table";
+    var header = document.createElement("tr");
+    [
+      "Raw location",
+      "Rides",
+      "ZIP",
+      "Why it needs a pin",
+      "Map pin / override"
+    ].forEach(function (label) {
+      var th = document.createElement("th");
+      th.textContent = label;
+      header.appendChild(th);
+    });
+    queueTable.appendChild(header);
+    card.appendChild(queueTable);
+    var progress = document.getElementById("unlocated-progress");
+    if (progress && progress.parentNode === section) {
+      progress.insertAdjacentElement("afterend", card);
+    } else {
+      section.insertBefore(card, section.firstChild);
+    }
+    return card;
+  }
+
+  function updateQueueHeading(card) {
+    var heading = card.querySelector("h3");
+    if (!heading) return;
+    var queueTable = card.querySelector("table");
+    var count = queueTable
+      ? Array.prototype.filter.call(queueTable.querySelectorAll("tr"), function (tr) {
+          return tr.querySelector("td");
+        }).length
+      : 0;
+    heading.textContent = "Manual mapping queue (" + count + ")";
+  }
+
+  function moveRowToQueue(row, form, result) {
+    if (!row) return false;
+    var payload = result.payload || {};
+    var trigger = row.querySelector(".manual-map-trigger");
+    var card = ensureManualQueue();
+    var queueTable = card.querySelector("table");
+    var newRow = document.createElement("tr");
+
+    var stationCell = document.createElement("td");
+    stationCell.textContent = row.querySelector("td").textContent.trim();
+    newRow.appendChild(stationCell);
+
+    var ridesCell = document.createElement("td");
+    var ridesBadge = document.createElement("span");
+    ridesBadge.className = "badge";
+    ridesBadge.textContent = row.children[1].textContent.trim();
+    ridesCell.appendChild(ridesBadge);
+    newRow.appendChild(ridesCell);
+
+    var zip = payload.zip || (trigger && trigger.dataset.zip) || "";
+    var zipCell = document.createElement("td");
+    zipCell.textContent = zip || "—";
+    newRow.appendChild(zipCell);
+
+    var errorCell = document.createElement("td");
+    errorCell.className = "station-error";
+    errorCell.textContent = errorTextOf(result);
+    newRow.appendChild(errorCell);
+
+    var actionCell = document.createElement("td");
+    if (trigger) {
+      var button = trigger.cloneNode(true);
+      if (zip) button.dataset.zip = zip;
+      actionCell.appendChild(button);
+    }
+    var overrideForm = row.querySelector("form.row");
+    if (overrideForm) actionCell.appendChild(overrideForm.cloneNode(true));
+    newRow.appendChild(actionCell);
+
+    queueTable.appendChild(newRow);
+    updateQueueHeading(card);
+    removeRow(form);
+    return true;
+  }
+
   // --- per-row lookup ---
   var lookupForms = document.querySelectorAll(".photon-lookup-form");
   lookupForms.forEach(function (form) {
@@ -112,7 +218,14 @@
             );
             return;
           }
-          var errorCell = row ? row.children[2] : null;
+          if (payload.location && payload.location.manual_queue) {
+            moveRowToQueue(row, form, result);
+            setStatus(
+              "Queued for manual mapping: " + errorTextOf(result)
+            );
+            return;
+          }
+          var errorCell = row ? row.querySelector(".station-error") : null;
           if (errorCell) errorCell.textContent = errorTextOf(result);
           setStatus(payload.message || errorTextOf(result));
         })
@@ -205,15 +318,20 @@
             removeRow(form);
           } else {
             failed += 1;
-            var errorCell = row ? row.children[2] : null;
-            if (errorCell) {
-              errorCell.textContent = errorTextOf(result);
+            var location = payload.location || {};
+            if (location.manual_queue) {
+              moveRowToQueue(row, form, result);
+            } else {
+              var errorCell = row ? row.querySelector(".station-error") : null;
+              if (errorCell) {
+                errorCell.textContent = errorTextOf(result);
+              }
             }
           }
         })
         .catch(function (error) {
           failed += 1;
-          var errorCell = row ? row.children[2] : null;
+          var errorCell = row ? row.querySelector(".station-error") : null;
           if (errorCell) errorCell.textContent = error.message;
         })
         .then(function () {

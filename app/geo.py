@@ -9,6 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from app import zips
 from app.cities import DEFAULT_CITY, get_city
 from app.db import connect, init_db
 from app.routes import (
@@ -405,6 +406,7 @@ def upsert_location(
     source: str,
     confidence: str | None = None,
     geocode_error: str | None = None,
+    manual_queue: bool = False,
 ) -> None:
     """Store one coordinate row, preserving manual overrides unless explicitly replaced."""
     station = normalize_station(station_raw)
@@ -416,8 +418,8 @@ def upsert_location(
         """
         INSERT INTO station_locations (
             station_raw, latitude, longitude, source, confidence,
-            geocode_error, geocoded_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            geocode_error, geocoded_at, manual_queue, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(station_raw) DO UPDATE
         SET latitude = excluded.latitude,
             longitude = excluded.longitude,
@@ -425,9 +427,19 @@ def upsert_location(
             confidence = excluded.confidence,
             geocode_error = excluded.geocode_error,
             geocoded_at = excluded.geocoded_at,
+            manual_queue = excluded.manual_queue,
             updated_at = CURRENT_TIMESTAMP
         """,
-        (station, latitude, longitude, source, confidence, geocode_error, _now_text()),
+        (
+            station,
+            latitude,
+            longitude,
+            source,
+            confidence,
+            geocode_error,
+            _now_text(),
+            1 if manual_queue else 0,
+        ),
     )
 
 
@@ -549,6 +561,7 @@ def sync_station_locations(
                 confidence = 'exact',
                 geocode_error = NULL,
                 geocoded_at = excluded.geocoded_at,
+                manual_queue = 0,
                 updated_at = CURRENT_TIMESTAMP
             WHERE station_locations.source != 'manual'
             """,
@@ -560,15 +573,26 @@ def sync_station_locations(
     return updated
 
 
-def mark_unlocated(conn: sqlite3.Connection, station_raw: str, error: str) -> dict[str, object]:
-    """Flag a raw string as unlocated; manual overrides stay untouched."""
+def mark_unlocated(
+    conn: sqlite3.Connection,
+    station_raw: str,
+    error: str,
+    manual_queue: bool = False,
+) -> dict[str, object]:
+    """Flag a raw string as unlocated; manual overrides stay untouched.
+
+    ``manual_queue`` marks a location that failed the zip-code sanity gate so
+    it lands in the manual pin-placement queue (plans/geocode_errors.md §6).
+    """
     station = normalize_station(station_raw)
     existing = conn.execute(
         "SELECT source FROM station_locations WHERE station_raw = ?", (station,)
     ).fetchone()
     if existing is not None and existing["source"] == "manual":
         return station_location(conn, station) or {}
-    upsert_location(conn, station, None, None, "unlocated", "none", error)
+    upsert_location(
+        conn, station, None, None, "unlocated", "none", error, manual_queue=manual_queue
+    )
     return station_location(conn, station) or {}
 
 
@@ -600,8 +624,9 @@ def parse_address(raw: str, city: str | None = None) -> dict[str, object]:
     """
     cfg = get_city(city)
     text = normalize_station(raw)
-    postcode_matches = POSTCODE_RE.findall(text)
-    postcode = postcode_matches[-1] if postcode_matches else None
+    # Hardened zip extraction (plans/geocode_errors.md §6): prefer the last
+    # candidate in the city's bundled ZIP registry over a 5-digit house number.
+    postcode = zips.extract_zip(text, cfg.key)
     street_text = strip_address_tail(text)
     without_postcode = POSTCODE_RE.sub("", street_text).strip()
     house_match = HOUSE_NUMBER_RE.match(without_postcode)
@@ -764,40 +789,67 @@ def resolve_station(
 
     def attempt(
         endpoint: str, params: dict[str, str]
-    ) -> tuple[tuple[float, float] | None, str | None]:
-        """Run one Photon query; return ``(coordinate, error)``.
+    ) -> tuple[tuple[float, float] | None, str | None, bool]:
+        """Run one Photon query; return ``(coordinate, error, zip_gate)``.
 
         ``error`` is None on success or an empty result set, the exception
-        text on a proxy failure, or a postcode-mismatch rejection message.
+        text on a proxy failure, or a postcode/zip rejection message.
+        ``zip_gate`` is True when the result was rejected by the Layer-1
+        postcode check or the Layer-2 ZCTA polygon check, so the caller can
+        queue the location for manual pin placement.
         """
         try:
             response = photon_manager.proxy(endpoint, params)
         except Exception as exc:  # proxy failures become visible unlocated entries
-            return None, str(exc)
+            return None, str(exc), False
         coordinate = extract_coordinate(response)
         if coordinate is None:
-            return None, None
+            return None, None, False
         result_postcode = extract_postcode(response)
         if query_postcode and result_postcode and result_postcode != query_postcode:
             # Layer-1 zip sanity check (plans/geocode_errors.md §5): Photon's
             # postcode parameter does not confine results, so a hit postcoded
             # outside the address's own zip is rejected, never committed.
-            return None, (
-                f"Photon result postcode {result_postcode} does not match "
-                f"address postcode {query_postcode}"
+            return (
+                None,
+                (
+                    f"Photon result postcode {result_postcode} does not match "
+                    f"address postcode {query_postcode}"
+                ),
+                True,
             )
-        return coordinate, None
+        if query_postcode and zips.has_zip(query_postcode, cfg.key):
+            # Layer-2 zip sanity check (§5): bundled ZCTA polygons catch hits
+            # whose coordinates fall in a different ZIP (including hits that
+            # carry no postcode property at all). Points outside every bundled
+            # polygon (Lake Michigan harbor piers, simplified 1:500k edges)
+            # cannot be disproven and skip the polygon rejection.
+            latitude, longitude = coordinate
+            result_zip = zips.zip_at(latitude, longitude, cfg.key)
+            if result_zip is not None and result_zip != query_postcode:
+                return (
+                    None,
+                    (
+                        f"Photon result falls in ZIP {result_zip}, not address "
+                        f"ZIP {query_postcode}"
+                    ),
+                    True,
+                )
+        return coordinate, None, False
 
     # Free-text first (plans/geocode_errors.md §2.4-2.5): Photon structured
     # search matches house numbers on arbitrary streets and effectively
     # ignores the street name, while free-text resolves address-style names
     # correctly. Structured search remains a postcode-gated fallback for
     # names free-text cannot place.
-    coordinate, error = attempt("api", _free_text_params(address["query"], cfg))
+    coordinate, error, zip_gate_failed = attempt(
+        "api", _free_text_params(address["query"], cfg)
+    )
     if coordinate is None and address["mode"] == "structured":
-        structured_coordinate, structured_error = attempt(
+        structured_coordinate, structured_error, structured_gate = attempt(
             "structured", _structured_params(address, cfg)
         )
+        zip_gate_failed = zip_gate_failed or structured_gate
         if structured_coordinate is not None:
             coordinate, error = structured_coordinate, None
         elif structured_error is not None:
@@ -806,7 +858,9 @@ def resolve_station(
     if coordinate is None:
         if error is None:
             error = f"No {cfg.city} address match from Photon"
-        return mark_unlocated(conn, station, error)
+        return mark_unlocated(
+            conn, station, error, manual_queue=zip_gate_failed
+        )
 
     latitude, longitude = coordinate
     upsert_location(conn, station, latitude, longitude, "photon", "photon", None)
@@ -1104,12 +1158,18 @@ def alias_map_focus(
     }
 
 
-def unlocated_stations(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """Raw station strings lacking coordinates, including absent location rows."""
+def unlocated_stations(
+    conn: sqlite3.Connection, city: str | None = None
+) -> list[dict[str, object]]:
+    """Raw station strings lacking coordinates, including absent location rows.
+
+    ``manual_queue`` flags zip-gate failures queued for the manual mapper;
+    ``zip`` carries the address's extracted zip for pin-dialog framing.
+    """
     rows = conn.execute(
         """
         SELECT raw.station_raw, raw.ride_count, sl.latitude, sl.longitude,
-               sl.source, sl.geocode_error
+               sl.source, sl.geocode_error, COALESCE(sl.manual_queue, 0) AS manual_queue
         FROM (
             SELECT station_raw, COUNT(*) AS ride_count
             FROM (
@@ -1134,6 +1194,46 @@ def unlocated_stations(conn: sqlite3.Connection) -> list[dict[str, object]]:
             "ride_count": row["ride_count"],
             "source": row["source"] or "unlocated",
             "geocode_error": row["geocode_error"] or "No coordinates yet",
+            "manual_queue": bool(row["manual_queue"]),
+            "zip": zips.extract_zip(row["station_raw"], city),
+        }
+        for row in rows
+    ]
+
+
+def located_stations(
+    conn: sqlite3.Connection, city: str | None = None
+) -> list[dict[str, object]]:
+    """Raw station strings that already have coordinates, for map adjustment."""
+    rows = conn.execute(
+        """
+        SELECT raw.station_raw, raw.ride_count, sl.latitude, sl.longitude, sl.source
+        FROM (
+            SELECT station_raw, COUNT(*) AS ride_count
+            FROM (
+                SELECT start_station_raw AS station_raw FROM rides
+                WHERE start_station_raw IS NOT NULL
+                UNION ALL
+                SELECT end_station_raw AS station_raw FROM rides
+                WHERE end_station_raw IS NOT NULL
+                UNION ALL
+                SELECT station_raw FROM alias_stations
+            )
+            GROUP BY station_raw
+        ) raw
+        JOIN station_locations sl ON sl.station_raw = raw.station_raw
+        WHERE sl.latitude IS NOT NULL AND sl.longitude IS NOT NULL
+        ORDER BY raw.station_raw ASC
+        """
+    ).fetchall()
+    return [
+        {
+            "station_raw": row["station_raw"],
+            "ride_count": row["ride_count"],
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "source": row["source"],
+            "zip": zips.extract_zip(row["station_raw"], city),
         }
         for row in rows
     ]
@@ -1365,7 +1465,7 @@ def route_map_data(
         "stations": stations,
         "routes": route_items,
         "rides": _ride_rows(conn, route_ids),
-        "unlocated": unlocated_stations(conn),
+        "unlocated": unlocated_stations(conn, city=cfg.key),
         "endpoint_options": options,
         "bbox": list(cfg.bbox),
         "attribution": "Protomaps © OpenStreetMap contributors",

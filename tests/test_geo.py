@@ -500,8 +500,8 @@ def test_resolve_station_api_wrong_zip_falls_back_to_structured(memory_db):
 
 
 def test_resolve_station_result_without_postcode_passes_check(memory_db):
-    # §5 Layer-1 gap: a hit with no postcode property is accepted even when
-    # the address carries a zip — there is nothing to compare against.
+    # §5 Layer-1 gap: a hit with no postcode property passes Layer 1; Layer 2
+    # accepts it too because the coordinates sit inside the address's ZCTA.
     photon = FakePhoton(api=feature(-87.665225, 41.966437))
     location = geo.resolve_station(
         memory_db, "4637 N Dover St, Chicago, IL 60640, United States", photon
@@ -509,6 +509,75 @@ def test_resolve_station_result_without_postcode_passes_check(memory_db):
     assert location["source"] == "photon"
     assert location["latitude"] == 41.966437
     assert [call[0] for call in photon.calls] == ["api"]
+
+
+def _ride_referencing(conn, station_raw):
+    ingest_html("one_direction.html", load_fixture("one_direction.html"), conn=conn)
+    conn.execute(
+        """
+        UPDATE rides
+        SET end_station_raw = ?
+        WHERE id = (SELECT id FROM rides ORDER BY id LIMIT 1)
+        """,
+        (station_raw,),
+    )
+    conn.commit()
+
+
+def test_resolve_station_layer2_rejects_wrong_zip_polygon_and_queues(memory_db):
+    # §5 Layer-2 gap: Photon reports the address's own postcode (60640) but
+    # its coordinates land in 60630 (Milwaukee Ave). The bundled ZCTA polygon
+    # rejects the hit and queues the location for the manual pin mapper.
+    raw = "4637 N Dover St, Chicago, IL 60640, United States"
+    _ride_referencing(memory_db, raw)
+    photon = FakePhoton(
+        api=feature(-87.758040, 41.965099, postcode="60640"),
+        structured={"features": []},
+    )
+    location = geo.resolve_station(memory_db, raw, photon)
+    assert location["source"] == "unlocated"
+    assert location["manual_queue"] == 1
+    assert "60630" in location["geocode_error"]
+    assert "60640" in location["geocode_error"]
+
+    unlocated = geo.unlocated_stations(memory_db, city="chicago")
+    item = next(entry for entry in unlocated if entry["station_raw"] == raw)
+    assert item["manual_queue"] is True
+    assert item["zip"] == "60640"
+
+    # A manual pin clears the queue and moves the station to located.
+    geo.manual_override(memory_db, raw, 41.966437, -87.665225)
+    located = geo.located_stations(memory_db, city="chicago")
+    entry = next(row for row in located if row["station_raw"] == raw)
+    assert entry["source"] == "manual"
+    assert entry["latitude"] == 41.966437
+    assert geo.station_location(memory_db, raw)["manual_queue"] == 0
+
+
+def test_resolve_station_layer2_catches_hit_without_postcode(memory_db):
+    # §5 Layer-2 closes the Layer-1 gap: no postcode property on the hit, but
+    # its coordinates fall outside the address's ZCTA -> rejected + queued.
+    raw = "4637 N Dover St, Chicago, IL 60640, United States"
+    photon = FakePhoton(
+        api=feature(-87.758040, 41.965099),
+        structured={"features": []},
+    )
+    location = geo.resolve_station(memory_db, raw, photon)
+    assert location["source"] == "unlocated"
+    assert location["manual_queue"] == 1
+    assert "60630" in location["geocode_error"]
+
+
+def test_resolve_station_layer1_mismatch_queues_for_manual(memory_db):
+    photon = FakePhoton(
+        api=feature(-87.758040, 41.965099, postcode="60630"),
+        structured={"features": []},
+    )
+    location = geo.resolve_station(
+        memory_db, "4637 N Dover St, Chicago, IL 60640, United States", photon
+    )
+    assert location["source"] == "unlocated"
+    assert location["manual_queue"] == 1
 
 
 def test_route_map_data_direction_counts_and_struck(memory_db):

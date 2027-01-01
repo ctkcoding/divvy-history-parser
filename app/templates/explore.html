@@ -124,8 +124,11 @@
 {% if view == 'stations' %}
 {# The Stations-to-map walkthrough script loads independent of the map
    backend toggle: lookups commit locations for every view, and the bulk
-   loop must work even when the map (or bundled tiles) are unavailable. #}
+   loop must work even when the map (or bundled tiles) are unavailable.
+   manual-map.js adds the modal pin-placement mapper (needs map_enabled +
+   bundled tiles; without them it shows a hint beside the pin buttons). #}
 <script src="{{ url_for('static', filename='stations.js') }}" defer></script>
+<script src="{{ url_for('static', filename='manual-map.js') }}" defer></script>
 {% endif %}
 {% if view == 'aliases' %}
 <script src="{{ url_for('static', filename='alias-picker.js') }}" defer></script>
