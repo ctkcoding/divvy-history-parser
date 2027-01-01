@@ -339,16 +339,17 @@
   // --- end tile diagnostics ---
 
   // Visibility combines the "Show ride data" gate with the two toolbar modes:
-  // the uniform and frequency-weighted route line layers swap, and the heatmap
-  // replaces the per-ride start/end markers when a heat mode is selected.
+  // in markers mode the uniform and frequency-weighted route line layers swap
+  // alongside the per-ride markers; a heat mode hides all lines and dots and
+  // shows only the heatmap.
   function layerVisibility(layerId) {
     if (!overlaysVisible) return "none";
+    if (activityMode !== "markers") {
+      return layerId === "activity-heatmap" ? "visible" : "none";
+    }
+    if (layerId === "activity-heatmap") return "none";
     if (layerId === "route-lines") return lineStyleByFrequency ? "none" : "visible";
     if (layerId === "route-lines-weighted") return lineStyleByFrequency ? "visible" : "none";
-    if (layerId === "activity-heatmap") return activityMode === "markers" ? "none" : "visible";
-    if (layerId === "ride-start-points" || layerId === "ride-end-points") {
-      return activityMode === "markers" ? "visible" : "none";
-    }
     return "visible";
   }
 
@@ -994,6 +995,7 @@
 
   function updateLineStyleButton() {
     if (!lineStyleButton) return;
+    lineStyleButton.disabled = activityMode !== "markers";
     lineStyleButton.setAttribute(
       "aria-pressed",
       lineStyleByFrequency ? "true" : "false"
@@ -1017,6 +1019,7 @@
       var value = activitySelect.value;
       if (!HEAT_FILTERS[value] && value !== "markers") return;
       activityMode = value;
+      updateLineStyleButton();
       if (currentMap) applyOverlayVisibility(currentMap);
     });
   }

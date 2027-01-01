@@ -34,6 +34,15 @@
     );
   }
 
+  // A manual pin save from the map dialog reports its own message; surface it
+  // in the stations status line instead of leaving the lookup prompt there.
+  window.addEventListener("station-located", function (event) {
+    var detail = event.detail || {};
+    if (detail.location && detail.location.source === "manual" && detail.message) {
+      setStatus(detail.message);
+    }
+  });
+
   // Swap the (now empty) table for the success hint and retire the bulk
   // controls; guarded so it can only run once even if the bulk loop holds
   // detached row references afterwards. When the manual mapping queue still
@@ -211,6 +220,41 @@
             return;
           }
           if (payload.ok) {
+            var location = payload.location || {};
+            var latitude = location.latitude;
+            var longitude = location.longitude;
+            // When the pin mapper is available, let the user review the
+            // looked-up point on the map. Closing the dialog accepts the
+            // already-committed lookup; dragging the pin and saving replaces
+            // it with a manual override.
+            if (
+              typeof window.openManualPinDialog === "function" &&
+              latitude != null &&
+              longitude != null
+            ) {
+              window.openManualPinDialog({
+                stationRaw: payload.station_raw || stationName,
+                name: stationName,
+                zip: payload.zip || "",
+                latitude: latitude,
+                longitude: longitude,
+                mode: "lookup",
+                row: row,
+                trigger: form,
+                onCloseAccept: function () {
+                  setStatus(payload.message || "Saved location.");
+                  removeRow(form);
+                  window.dispatchEvent(
+                    new CustomEvent("station-located", { detail: payload })
+                  );
+                }
+              });
+              setStatus(
+                "Looked up " + stationName +
+                  " — drag the pin to adjust, or close to accept."
+              );
+              return;
+            }
             setStatus(payload.message || "Saved location.");
             removeRow(form);
             window.dispatchEvent(

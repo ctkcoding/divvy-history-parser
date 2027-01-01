@@ -9,7 +9,6 @@
   "use strict";
 
   var triggers = document.querySelectorAll(".manual-map-trigger");
-  if (!triggers.length) return;
 
   var dialog = document.getElementById("manual-map-dialog");
   var notice = document.getElementById("manual-map-notice");
@@ -70,7 +69,8 @@
 
   var currentMap = null;
   var marker = null;
-  var currentTrigger = null;
+  var currentContext = null;
+  var pendingCloseAccept = null;
   var currentPin = null;
   var clickHandlerRegistered = false;
   var stylePromise = fetch("/static/vendor/map/style.json")
@@ -232,13 +232,37 @@
     );
   }
 
-  function openMapper(trigger) {
+  // Open the pin dialog for either an existing .manual-map-trigger or a
+  // lookup result supplied by stations.js. Lookup mode pre-places the pin at
+  // the geocoded point; closing the dialog accepts that already-committed
+  // location via onCloseAccept, while dragging the pin and saving replaces it
+  // with a manual override.
+  function openMapper(options) {
     if (notice) notice.textContent = "";
-    currentTrigger = trigger;
-    var stationName = trigger.dataset.name || trigger.textContent;
-    var zip = (trigger.dataset.zip || "").trim();
-    var existingLat = trigger.dataset.latitude ? parseFloat(trigger.dataset.latitude) : null;
-    var existingLon = trigger.dataset.longitude ? parseFloat(trigger.dataset.longitude) : null;
+    var trigger = options.trigger || null;
+    currentContext = {
+      stationRaw: options.stationRaw || "",
+      name: options.name || "",
+      zip: (options.zip || "").trim(),
+      trigger: trigger,
+      row: options.row || (trigger ? trigger.closest("tr") : null),
+      lookup: options.mode === "lookup"
+    };
+    pendingCloseAccept = options.onCloseAccept || null;
+    var stationName = currentContext.name;
+    var zip = currentContext.zip;
+    var existingLat = options.latitude;
+    var existingLon = options.longitude;
+    if (existingLat === undefined || existingLat === null) {
+      existingLat = trigger && trigger.dataset.latitude
+        ? parseFloat(trigger.dataset.latitude)
+        : null;
+    }
+    if (existingLon === undefined || existingLon === null) {
+      existingLon = trigger && trigger.dataset.longitude
+        ? parseFloat(trigger.dataset.longitude)
+        : null;
+    }
     var hasExisting =
       existingLat !== null &&
       existingLon !== null &&
@@ -249,7 +273,12 @@
     if (saveButton) saveButton.disabled = true;
     setCoordsText(null, null);
     setStatus("");
-    titleEl.textContent = (hasExisting ? "Adjust location for " : "Place pin for ") + stationName;
+    titleEl.textContent =
+      (currentContext.lookup
+        ? "Confirm location for "
+        : hasExisting
+          ? "Adjust location for "
+          : "Place pin for ") + stationName;
     captionEl.textContent = "Loading map context…";
     dialog.showModal();
 
@@ -268,7 +297,16 @@
 
         return zipRequest.then(function (info) {
           setZipPolygon(map, info);
-          if (info) {
+          if (currentContext && currentContext.lookup) {
+            if (info) {
+              captionEl.textContent =
+                "ZIP " + info.zip +
+                " is shaded — pin is at the looked-up location. Drag the pin and save to adjust, or close to accept the lookup.";
+            } else {
+              captionEl.textContent =
+                "Pin is at the looked-up location. Drag the pin and save to adjust, or close to accept the lookup.";
+            }
+          } else if (info) {
             captionEl.textContent =
               "ZIP " + info.zip +
               " is shaded — click inside it (or drag the pin) to set the location.";
@@ -311,7 +349,8 @@
   }
 
   function afterSaved(payload) {
-    var row = currentTrigger ? currentTrigger.closest("tr") : null;
+    var row = currentContext ? currentContext.row : null;
+    var trigger = currentContext ? currentContext.trigger : null;
     var queueTable = document.getElementById("manual-queue-table");
     var unlocatedTable = document.getElementById("unlocated-table");
 
@@ -360,9 +399,9 @@
       }
       var sourceCell = row.querySelector(".station-source");
       if (sourceCell) sourceCell.textContent = "manual";
-      if (currentTrigger && currentPin) {
-        currentTrigger.dataset.latitude = String(currentPin.latitude);
-        currentTrigger.dataset.longitude = String(currentPin.longitude);
+      if (trigger && currentPin) {
+        trigger.dataset.latitude = String(currentPin.latitude);
+        trigger.dataset.longitude = String(currentPin.longitude);
       }
     }
 
@@ -372,8 +411,8 @@
   }
 
   function savePin() {
-    if (!currentTrigger || !currentPin) return;
-    var stationRaw = currentTrigger.dataset.stationRaw || "";
+    if (!currentContext || !currentPin) return;
+    var stationRaw = currentContext.stationRaw || "";
     if (!stationRaw) {
       setStatus("Missing station name.");
       return;
@@ -404,6 +443,7 @@
           setStatus(payload.error || payload.message || "Save failed.");
           return;
         }
+        pendingCloseAccept = null;
         afterSaved(payload);
         dialog.close();
       })
@@ -420,7 +460,14 @@
 
   triggers.forEach(function (trigger) {
     trigger.addEventListener("click", function () {
-      openMapper(trigger);
+      openMapper({
+        trigger: trigger,
+        stationRaw: trigger.dataset.stationRaw || "",
+        name: trigger.dataset.name || trigger.textContent,
+        zip: trigger.dataset.zip || "",
+        row: trigger.closest("tr"),
+        mode: trigger.dataset.latitude && trigger.dataset.longitude ? "adjust" : "place"
+      });
     });
   });
 
@@ -437,5 +484,13 @@
   });
   dialog.addEventListener("close", function () {
     if (notice) notice.textContent = "";
+    var accept = pendingCloseAccept;
+    pendingCloseAccept = null;
+    currentContext = null;
+    if (accept) accept();
   });
+
+  window.openManualPinDialog = function (options) {
+    openMapper(options || {});
+  };
 })();
