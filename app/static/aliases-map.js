@@ -9,11 +9,16 @@
 
   var dialog = document.getElementById("alias-map-dialog");
   var notice = document.getElementById("alias-map-notice");
+  var simpleMode = notice && notice.dataset.simpleMode === "1";
 
   if (!dialog) {
     triggers.forEach(function (trigger) {
       trigger.addEventListener("click", function () {
-        if (notice) {
+        if (!notice) return;
+        if (simpleMode) {
+          notice.textContent =
+            "This build doesn't include the bundled map tiles, so station maps are unavailable.";
+        } else {
           notice.innerHTML =
             "Enable the map backend on the <a href=\"/map\">Map tab</a> to view station maps.";
         }
@@ -26,8 +31,9 @@
     triggers.forEach(function (trigger) {
       trigger.addEventListener("click", function () {
         if (notice) {
-          notice.textContent =
-            "Map libraries did not load; enable the map backend and reload.";
+          notice.textContent = simpleMode
+            ? "Map libraries did not load; reload the app."
+            : "Map libraries did not load; enable the map backend and reload.";
         }
       });
     });

@@ -417,14 +417,18 @@ def explore_page():
         geo.sync_station_locations(conn, city=active_city())
         conn.commit()
 
-        enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+        map_available = map_tiles_available()
         if SIMPLE_MODE:
-            # No local Photon backend to start or stop in the simple app.
+            # The simple app has no map-backend toggle: bundled tiles mean the
+            # map is always on, even if a stale DB still says map_enabled=0.
+            enabled = map_available
             backend_status = None
-        elif enabled:
-            backend_status = get_geocoder().start()
         else:
-            backend_status = get_geocoder().stop()
+            enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
+            if enabled:
+                backend_status = get_geocoder().start()
+            else:
+                backend_status = get_geocoder().stop()
 
         route_mode = request.args.get("route_mode", "station")
         if route_mode not in {"alias", "station"}:
@@ -571,7 +575,7 @@ def explore_page():
             aliases=aliases,
             unmapped=unmapped,
             map_enabled=enabled,
-            map_available=map_tiles_available(),
+            map_available=map_available,
             map_min_zoom=map_min_zoom,
             map_max_zoom=map_max_zoom,
             backend_status=backend_status,

@@ -106,7 +106,12 @@ def _configure() -> dict[str, Path]:
 
 
 def _seed(server, tiles: dict[str, Path]) -> None:
-    """Seed ``map_enabled=1`` per city on first init when that city ships tiles."""
+    """Enable the map for every city that ships bundled tiles.
+
+    Simple mode has no map-backend toggle, so a missing or stale
+    ``map_enabled=0`` setting must never hide a bundled map. Repair it on
+    startup whenever the city's archive is present.
+    """
     from app import db
 
     for city_key, _path in tiles.items():
@@ -114,7 +119,7 @@ def _seed(server, tiles: dict[str, Path]) -> None:
         conn = db.connect(db_path)
         db.init_db(conn)
         try:
-            if db.get_setting(conn, "map_enabled") is None:
+            if db.get_setting(conn, "map_enabled") != "1":
                 db.set_setting(conn, "map_enabled", "1")
                 conn.commit()
         finally:

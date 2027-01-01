@@ -8,6 +8,7 @@ import importlib
 import io
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -135,6 +136,40 @@ def test_simple_copy_and_no_photon_instantiation(simple_server, simple_client):
     assert isinstance(simple_server.PHOTON_MANAGER, RemoteGeocoder)
 
 
+def test_simple_map_ignores_stale_disabled_setting(simple_server, simple_client):
+    # The simple app has no map-backend toggle: bundled tiles must load even
+    # when an old DB still carries map_enabled=0 (the bug that showed the
+    # misleading "enable the map backend" copy with no toggle to click).
+    simple_server.PMTILES_PATH = str(
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "data"
+        / "simple"
+        / "chicago_simple.pmtiles"
+    )
+    assert simple_client.get("/").status_code == 200
+    conn = sqlite3.connect(simple_server.DB_PATH)
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('map_enabled', '0') "
+            "ON CONFLICT(key) DO UPDATE SET value = '0'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    page = simple_client.get("/explore").data
+    assert b'id="map-card"' in page
+    assert b'id="map"' in page
+    assert b'map.js' in page
+    assert b'id="map-toast"' in page
+    assert b'data-simple-mode="1"' in page
+    assert b'data-min-zoom="11"' in page
+    assert b"Map assets are skipped" not in page
+    assert b"Enable the map backend" not in page
+    assert b"Load map backend" not in page
+
+
 def test_map_toggle_is_inert(simple_server, simple_client):
     # Touch the app first so the database file is initialized.
     assert simple_client.get("/").status_code == 200
@@ -184,6 +219,11 @@ def test_explore_without_tiles_shows_hint_card(simple_server, simple_client, tmp
     assert b'id="map-card"' not in page
     assert b'href="/explore?view=stations"' in page
     assert b"Stations to map" in page
+
+    stations = simple_client.get("/explore?view=stations").data
+    assert b'id="manual-map-notice"' in stations
+    assert b'data-simple-mode="1"' in stations
+    assert b"Enable the map backend" not in stations
 
 
 def test_full_mode_keeps_patterns_and_review():

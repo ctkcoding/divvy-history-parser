@@ -13,11 +13,16 @@
 
   var dialog = document.getElementById("manual-map-dialog");
   var notice = document.getElementById("manual-map-notice");
+  var simpleMode = notice && notice.dataset.simpleMode === "1";
 
   if (!dialog) {
     triggers.forEach(function (trigger) {
       trigger.addEventListener("click", function () {
-        if (notice) {
+        if (!notice) return;
+        if (simpleMode) {
+          notice.textContent =
+            "This build doesn't include the bundled map tiles — enter coordinates with the override form instead.";
+        } else {
           notice.innerHTML =
             "Enable the map backend on the <a href=\"/map\">Map tab</a> to place pins on the map.";
         }
@@ -30,8 +35,9 @@
     triggers.forEach(function (trigger) {
       trigger.addEventListener("click", function () {
         if (notice) {
-          notice.textContent =
-            "Map libraries did not load; enable the map backend and reload.";
+          notice.textContent = simpleMode
+            ? "Map libraries did not load; reload the app."
+            : "Map libraries did not load; enable the map backend and reload.";
         }
       });
     });

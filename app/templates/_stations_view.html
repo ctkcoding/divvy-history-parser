@@ -37,6 +37,8 @@
       These locations failed the ZIP-code check — the geocoder returned a point outside the address's ZIP.
       {% if map_enabled and map_available %}
       Use “Place pin on map” to drop the pin inside the shaded ZIP boundary; it saves a manual location for every view.
+      {% elif simple_mode %}
+      This build doesn't include the bundled map tiles — enter coordinates with the override form.
       {% else %}
       Enable the map backend to place their pins on the map, or enter coordinates with the override form.
       {% endif %}
@@ -144,6 +146,8 @@
     <p class="hint">
       {% if map_enabled and map_available %}
       Click “Adjust on map” to move a station's pin, or edit its coordinates directly.
+      {% elif simple_mode %}
+      Map pins aren't available in this build.
       {% else %}
       Enable the map backend to adjust locations on the map; coordinates remain editable below when a station is unlocated.
       {% endif %}
@@ -191,4 +195,4 @@
   <p class="attribution">Protomaps © OpenStreetMap contributors</p>
 </dialog>
 {% endif %}
-<div id="manual-map-notice" class="hint"></div>
+<div id="manual-map-notice" class="hint" data-simple-mode="{{ '1' if simple_mode else '0' }}"></div>

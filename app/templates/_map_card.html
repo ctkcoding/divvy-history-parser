@@ -61,7 +61,8 @@
        data-endpoint-key="{{ map_endpoint_key or '' }}"
        data-endpoint="{{ (selected_endpoint or '') if map_endpoint_key else '' }}"
        data-min-zoom="{{ map_min_zoom }}"
-       data-max-zoom="{{ map_max_zoom }}"></div>
+       data-max-zoom="{{ map_max_zoom }}"
+       data-simple-mode="{{ '1' if simple_mode else '0' }}"></div>
   {# Loading overlay shown while MapLibre boots, tiles stream in, and ride
      data loads; map.js drives the bar/counter and fades it out once the map
      settles. Server-rendered so feedback appears before any JS runs. The
@@ -78,8 +79,18 @@
   </div>
 </div>
 <div id="map-status" class="hint"></div>
+<div id="map-toast" class="map-toast" role="alert" hidden>
+  <span id="map-toast-text"></span>
+  <button type="button" id="map-toast-close" aria-label="Dismiss map alert">&times;</button>
+</div>
 {% else %}
-<p class="hint">Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.</p>
+<p class="hint">
+  {% if simple_mode %}
+  This build doesn't include the bundled map tiles, so the map is unavailable.
+  {% else %}
+  Map assets are skipped while the backend toggle is disabled. Enable the map backend to load MapLibre, local PMTiles, and Photon.
+  {% endif %}
+</p>
 {% endif %}
 
 {% if unlocated %}

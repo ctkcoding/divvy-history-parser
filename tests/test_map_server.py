@@ -1038,6 +1038,11 @@ def test_explore_enabled_map_renders_loading_overlay(map_client):
     assert 'id="map-loading-bar"' in html
     assert 'id="map-loading-text"' in html
     assert "Loading map" in html
+    # Errors pop a dismissible alert toast above the map.
+    assert 'id="map-toast"' in html
+    assert 'role="alert"' in html
+    assert 'id="map-toast-text"' in html
+    assert 'id="map-toast-close"' in html
 
 
 def test_explore_disabled_map_omits_loading_overlay(map_client):

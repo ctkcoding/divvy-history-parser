@@ -7,8 +7,39 @@
 
   var canvas = document.getElementById("map");
   if (!canvas) return;
+  var simpleMode = canvas.dataset.simpleMode === "1";
+  var statusEl = document.getElementById("map-status");
+  var toastEl = document.getElementById("map-toast");
+  var toastTextEl = document.getElementById("map-toast-text");
+  var toastCloseEl = document.getElementById("map-toast-close");
+
+  function showToast(message) {
+    if (!toastEl || !message) return;
+    if (toastTextEl) toastTextEl.textContent = message;
+    toastEl.hidden = false;
+  }
+
+  function hideToast() {
+    if (toastEl) toastEl.hidden = true;
+  }
+
+  function setStatus(text) {
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  function reportError(message) {
+    setStatus(message);
+    showToast(message);
+  }
+
+  if (toastCloseEl) toastCloseEl.addEventListener("click", hideToast);
+
   if (!window.maplibregl || !window.pmtiles) {
-    setStatus("Map libraries did not load; enable the map backend and reload.");
+    reportError(
+      simpleMode
+        ? "Map libraries did not load; reload the app."
+        : "Map libraries did not load; enable the map backend and reload."
+    );
     failLoading();
     return;
   }
@@ -65,7 +96,6 @@
     departures: "departures heatmap",
     all: "all-activity heatmap"
   };
-  var statusEl = document.getElementById("map-status");
   var protocol = new pmtiles.Protocol();
 
   // --- map loading progress overlay ---
@@ -186,7 +216,10 @@
 
   function startLoadingMaxTimer() {
     if (loadingMaxTimer) clearTimeout(loadingMaxTimer);
-    loadingMaxTimer = setTimeout(failLoading, LOADING_MAX_MS);
+    loadingMaxTimer = setTimeout(function () {
+      failLoading();
+      reportError("Map is taking longer than expected to finish loading.");
+    }, LOADING_MAX_MS);
   }
 
   startLoadingMaxTimer();
@@ -304,10 +337,6 @@
 
   maplibregl.addProtocol("pmtiles", loggedTile);
   // --- end tile diagnostics ---
-
-  function setStatus(text) {
-    if (statusEl) statusEl.textContent = text;
-  }
 
   // Visibility combines the "Show ride data" gate with the two toolbar modes:
   // the uniform and frequency-weighted route line layers swap, and the heatmap
@@ -845,7 +874,7 @@
         drawData(map, data);
       })
       .catch(function (error) {
-        setStatus(error.message);
+        reportError(error.message);
         failLoading();
       });
   }
@@ -879,7 +908,9 @@
         loadData(currentMap);
       });
       currentMap.on("error", function (event) {
-        if (event && event.error) setStatus("Map error: " + event.error.message);
+        if (event && event.error) {
+          reportError("Map error: " + event.error.message);
+        }
       });
       // Log the new zoom level whenever a zoom change completes (scroll, pinch,
       // double-click, +/- buttons, or programmatic setZoom/fitBounds/flyTo).
@@ -889,7 +920,7 @@
       });
     })
     .catch(function (error) {
-      setStatus(error.message);
+      reportError(error.message);
       failLoading();
     });
 
