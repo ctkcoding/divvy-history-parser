@@ -13,6 +13,9 @@
 #   to exclude it from an otherwise map-capable build.
 # - The version is stamped into app/version.py by the build scripts before
 #   this runs.
+# - The pinned open-geocode `og` binary is bundled (fetched by
+#   scripts/fetch_og.py) so downloaded city packs serve offline geocoding
+#   without Java; the geocode pack manifest rides along as data.
 
 import glob
 import os
@@ -41,6 +44,21 @@ for csv_path in station_csvs:
     datas.append((csv_path, "app/data"))
 for zip_path in zip_geojsons:
     datas.append((zip_path, "app/data/zips"))
+geocode_manifest = os.path.join(REPO_ROOT, "app", "data", "geocode_manifest.json")
+if os.path.isfile(geocode_manifest):
+    datas.append((geocode_manifest, "app/data"))
+
+# Bundle the pinned open-geocode binary for the offline geocoder. The build
+# scripts fetch it via scripts/fetch_og.py; if missing, the app falls back to
+# the public Photon geocoder.
+og_dir = os.environ.get("OG_BIN_DIR", os.path.join(REPO_ROOT, "build", "tmp", "og-bin"))
+og_name = "og.exe" if sys.platform == "win32" else "og"
+og_binary = os.path.join(og_dir, og_name)
+binaries = []
+if os.path.isfile(og_binary):
+    binaries.append((og_binary, "."))
+else:
+    print(f"WARNING: open-geocode binary not found at {og_binary}; offline geocoding will fall back to public Photon")
 
 # pywebview injects JS bridge assets at runtime; the contrib hook only
 # collects webview/lib (Windows DLLs), so gather the js/ payload here.
@@ -63,6 +81,7 @@ hiddenimports = [
     "app.geocoder",
     "app.geo",
     "app.ingest",
+    "app.open_geocode",
     "app.pricing",
     "app.periods",
     "app.photon",
@@ -80,7 +99,7 @@ hiddenimports = [
 a = Analysis(
     [os.path.join(REPO_ROOT, "app", "simple.py")],
     pathex=[REPO_ROOT],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

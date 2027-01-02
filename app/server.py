@@ -32,7 +32,7 @@ from flask import (
     url_for,
 )
 
-from app import cities, db, export, geo, photon, version, wizard, zips
+from app import cities, db, export, geo, open_geocode, photon, version, wizard, zips
 from app.aliases import (
     assign_station,
     create_alias,
@@ -135,8 +135,8 @@ def city_pmtiles_path(city: str | None = None) -> str:
 
 
 # Active geocoder. The full app lazily builds the self-hosted PhotonManager;
-# the simple app installs a RemoteGeocoder via set_geocoder(). Tests may also
-# assign PHOTON_MANAGER directly.
+# the simple app installs an OpenGeocodeGeocoder (with RemoteGeocoder fallback)
+# via set_geocoder(). Tests may also assign PHOTON_MANAGER directly.
 PHOTON_MANAGER: photon.PhotonManager | None = None
 
 
@@ -150,7 +150,7 @@ def get_geocoder():
 
 
 def set_geocoder(geocoder) -> None:
-    """Install a geocoder implementation (the simple app uses RemoteGeocoder)."""
+    """Install a geocoder implementation (the simple app uses OpenGeocodeGeocoder)."""
     global PHOTON_MANAGER
     PHOTON_MANAGER = geocoder
 
@@ -226,6 +226,10 @@ def simple_only_route(rule: str, **options):
 def _delayed_exit() -> None:
     """Stop the simple app shortly after the Quit response is delivered."""
     time.sleep(0.7)
+    try:
+        get_geocoder().cleanup()
+    except Exception:  # noqa: BLE001 - always exit after Quit
+        pass
     os._exit(0)
 
 
@@ -245,6 +249,19 @@ def _inject_city():
     key = active_city()
     cfg = cities.get_city(key)
     city_list = cities.city_list()
+    geocoder_is_local = False
+    if SIMPLE_MODE and PHOTON_MANAGER is not None:
+        checker = getattr(PHOTON_MANAGER, "local_available", None)
+        geocoder_is_local = bool(checker and checker(key))
+    if SIMPLE_MODE:
+        geocoder_label = (
+            "offline location data (with online fallback)"
+            if geocoder_is_local
+            else "online location service"
+        )
+    else:
+        geocoder_label = "self-hosted Photon geocoder"
+    pack_info = open_geocode.pack_info(key) if SIMPLE_MODE else None
     return {
         "active_city_key": key,
         "city": cfg,
@@ -252,6 +269,17 @@ def _inject_city():
         "cities": city_list,
         "city_labels": {c.key: c.label for c in city_list},
         "city_systems": {c.key: c.system for c in city_list},
+        "geocoder_label": geocoder_label,
+        "geocoder_is_local": geocoder_is_local,
+        "geocode_pack_available": geocoder_is_local,
+        "geocode_pack_info": pack_info,
+        "geocode_pack_downloadable": bool(SIMPLE_MODE and pack_info and not geocoder_is_local),
+        "geocode_pack_attribution": (
+            "Offline data: © OpenStreetMap contributors (ODbL 1.0); "
+            "engine: open-geocode (Apache-2.0)."
+            if SIMPLE_MODE
+            else ""
+        ),
     }
 
 
@@ -1286,6 +1314,40 @@ def station_location_lookup(station_raw):
     finally:
         conn.close()
     return redirect(url_for("explore_page", _anchor="map-card"))
+
+
+@simple_only_route("/geocode/pack/download", methods=["POST"])
+def geocode_pack_download():
+    """Download the active city's offline location pack (simple app only)."""
+    ajax = request.form.get("ajax") == "1"
+    city_key = request.form.get("city") or active_city()
+    if not cities.is_valid_city(city_key):
+        city_key = active_city()
+    cfg = cities.get_city(city_key)
+    geocoder = get_geocoder()
+    downloader = getattr(geocoder, "download_pack", None)
+    try:
+        if downloader is not None:
+            path = downloader(city_key)
+        else:
+            path = open_geocode.download_pack(city_key)
+    except photon.PhotonError as exc:
+        if ajax:
+            return jsonify({"ok": False, "error": str(exc)}), 502
+        flash(str(exc), "error")
+        return redirect(url_for("explore_page", view="stations"))
+    message = f"Offline locations for {cfg.label} are ready ({path.stat().st_size // (1024 * 1024)} MB)."
+    if ajax:
+        return jsonify(
+            {
+                "ok": True,
+                "city": city_key,
+                "size": path.stat().st_size,
+                "message": message,
+            }
+        )
+    flash(message, "message")
+    return redirect(url_for("explore_page", view="stations"))
 
 
 @app.route("/version")

@@ -104,11 +104,15 @@ station groups.
 
 - Most station names get their map location automatically from your system's
   station list built into the app — **no internet needed**.
+- On the **Stations to map** tab you can also download an **offline locations**
+  pack for your city once (about 24–55 MB, verified). With it installed, the
+  app answers address-style lookups and known station names offline, and uses
+  the free online service photon.komoot.io only for names it cannot resolve
+  offline. Without the pack, lookups use the online service (needs internet).
 - A few unusual names may need a lookup: click **Look up location** on the
-  "Locations that need fixing" card. That one button uses the free online
-  service photon.komoot.io, so you need internet for it. If it says the
-  service is busy, wait a minute and try again; you can also type the
-  coordinates by hand.
+  "Locations that need fixing" card. If the online service says it is busy,
+  wait a minute and try again; you can also type the coordinates by hand or
+  place the pin on the map.
 
 ## 6. Take your map to Google Earth or Google My Maps
 
@@ -150,7 +154,9 @@ macOS). To back everything up, copy that folder. The **Upload** page has an
 - **The page won't load** — the app may already be closed (you closed the
   window / clicked Quit). Open it again; it reuses the same address.
 - **Location lookup fails** — check your internet connection, or wait a
-  minute if the free service is busy.
+  minute if the free service is busy. Downloading the city's offline
+  locations pack from the Stations to map tab lets address-style lookups and
+  known station names resolve without internet.
 - **Upload says the file is too large or invalid** — use the HTML file the
   extension downloaded (not a "Save Page As" or PDF version).
 

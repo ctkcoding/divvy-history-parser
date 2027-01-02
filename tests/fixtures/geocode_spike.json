@@ -1,0 +1,232 @@
+{
+  "generated": "2027-01-01",
+  "og_version": "1.1.1",
+  "pack_schema": 12,
+  "threshold_miles": 0.25,
+  "cities": {
+    "chicago": {
+      "label": "Chicago",
+      "snapshot_names": 1234,
+      "db_unlocated_or_photon": 0,
+      "og_offline": {
+        "tested": 1234,
+        "found": 911,
+        "within_threshold": 910,
+        "threshold_miles": 0.25,
+        "coverage": 0.7374,
+        "precision_of_found": 0.9989,
+        "median_miles": 0.003,
+        "errors": []
+      },
+      "og_db_rows": {
+        "tested": 0,
+        "found": 0,
+        "within_threshold": 0,
+        "threshold_miles": 0.25,
+        "coverage": null,
+        "precision_of_found": null,
+        "median_miles": null,
+        "errors": []
+      },
+      "photon_sample": {
+        "tested": 10,
+        "found": 9,
+        "within_threshold": 7,
+        "threshold_miles": 0.25,
+        "coverage": 0.7,
+        "precision_of_found": 0.7778,
+        "median_miles": 0.036,
+        "errors": []
+      },
+      "hybrid_sample": {
+        "tested": 10,
+        "found": 9,
+        "within_threshold": 7,
+        "threshold_miles": 0.25,
+        "coverage": 0.7,
+        "precision_of_found": 0.7778,
+        "median_miles": 0.036,
+        "errors": [],
+        "offline_handled": 5,
+        "online_handled": 4
+      }
+    },
+    "nyc": {
+      "label": "New York City",
+      "snapshot_names": 2519,
+      "db_unlocated_or_photon": 0,
+      "og_offline": {
+        "tested": 2519,
+        "found": 1762,
+        "within_threshold": 1761,
+        "threshold_miles": 0.25,
+        "coverage": 0.6991,
+        "precision_of_found": 0.9994,
+        "median_miles": 0.0013,
+        "errors": []
+      },
+      "og_db_rows": {
+        "tested": 0,
+        "found": 0,
+        "within_threshold": 0,
+        "threshold_miles": 0.25,
+        "coverage": null,
+        "precision_of_found": null,
+        "median_miles": null,
+        "errors": []
+      },
+      "photon_sample": {
+        "tested": 10,
+        "found": 10,
+        "within_threshold": 10,
+        "threshold_miles": 0.25,
+        "coverage": 1.0,
+        "precision_of_found": 1.0,
+        "median_miles": 0.0015,
+        "errors": []
+      },
+      "hybrid_sample": {
+        "tested": 10,
+        "found": 10,
+        "within_threshold": 10,
+        "threshold_miles": 0.25,
+        "coverage": 1.0,
+        "precision_of_found": 1.0,
+        "median_miles": 0.0015,
+        "errors": [],
+        "offline_handled": 7,
+        "online_handled": 3
+      }
+    },
+    "dc": {
+      "label": "Washington, DC",
+      "snapshot_names": 883,
+      "db_unlocated_or_photon": 0,
+      "og_offline": {
+        "tested": 883,
+        "found": 402,
+        "within_threshold": 401,
+        "threshold_miles": 0.25,
+        "coverage": 0.4541,
+        "precision_of_found": 0.9975,
+        "median_miles": 0.0006,
+        "errors": []
+      },
+      "og_db_rows": {
+        "tested": 0,
+        "found": 0,
+        "within_threshold": 0,
+        "threshold_miles": 0.25,
+        "coverage": null,
+        "precision_of_found": null,
+        "median_miles": null,
+        "errors": []
+      },
+      "photon_sample": {
+        "tested": 10,
+        "found": 10,
+        "within_threshold": 10,
+        "threshold_miles": 0.25,
+        "coverage": 1.0,
+        "precision_of_found": 1.0,
+        "median_miles": 0.0006,
+        "errors": []
+      },
+      "hybrid_sample": {
+        "tested": 10,
+        "found": 10,
+        "within_threshold": 10,
+        "threshold_miles": 0.25,
+        "coverage": 1.0,
+        "precision_of_found": 1.0,
+        "median_miles": 0.0006,
+        "errors": [],
+        "offline_handled": 4,
+        "online_handled": 6
+      }
+    }
+  },
+  "manual_addresses": {
+    "tested": 5,
+    "og_found": 5,
+    "photon_found": 5,
+    "within_half_mile_of_each_other": 5,
+    "rows": [
+      {
+        "city": "chicago",
+        "address": "4637 N Dover St, Chicago, IL 60640, United States",
+        "og": [
+          41.9664366,
+          -87.6652252
+        ],
+        "photon": [
+          41.9664366,
+          -87.6652252
+        ],
+        "distance_miles": 0.0
+      },
+      {
+        "city": "chicago",
+        "address": "5534 N Kenmore Ave, Chicago, IL 60640, United States",
+        "og": [
+          41.9829307,
+          -87.6569574
+        ],
+        "photon": [
+          41.9829379,
+          -87.6569518
+        ],
+        "distance_miles": 0.0006
+      },
+      {
+        "city": "chicago",
+        "address": "1234 N Clark St, Chicago, IL 60610",
+        "og": [
+          41.904658133846155,
+          -87.63194632307693
+        ],
+        "photon": [
+          41.9050438,
+          -87.6314763
+        ],
+        "distance_miles": 0.036
+      },
+      {
+        "city": "nyc",
+        "address": "350 5th Ave, New York, NY 10118",
+        "og": [
+          40.7484288,
+          -73.9850334
+        ],
+        "photon": [
+          40.7484421,
+          -73.9856589
+        ],
+        "distance_miles": 0.0328
+      },
+      {
+        "city": "dc",
+        "address": "1600 Pennsylvania Ave NW, Washington, DC 20500",
+        "og": [
+          38.8973773,
+          -77.0374078
+        ],
+        "photon": [
+          38.8976387,
+          -77.0365525
+        ],
+        "distance_miles": 0.0494
+      }
+    ]
+  },
+  "gate": {
+    "passed": true,
+    "decision": "hybrid",
+    "og_mean_precision": 0.9986,
+    "og_mean_coverage": 0.6302,
+    "photon_mean_coverage": 0.9,
+    "hybrid_mean_coverage": 0.9,
+    "manual_og_found": 5,
+    "manual_tested": 5
+  }
+}

@@ -4,9 +4,9 @@
 # Run from the repo root:
 #   scripts/build_simple_macos.sh [--skip-tests] [--version 1.2.3]
 #
-# Steps: install deps -> pytest (unless --skip-tests) -> stamp version ->
-# PyInstaller onedir/.app -> ad-hoc codesign -> artifact smoke test ->
-# dist-zips/DivvyHistory-<version>-macOS.zip (app + README + extension).
+# Steps: install deps -> fetch pinned og binary -> pytest (unless --skip-tests)
+# -> stamp version -> PyInstaller onedir/.app -> ad-hoc codesign -> artifact
+# smoke test -> dist-zips/DivvyHistory-<version>-macOS.zip (app + README + extension).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +26,9 @@ while [ $# -gt 0 ]; do
 done
 
 "$PYTHON" -m pip install -r requirements.txt -r build-requirements.txt -r simple-requirements.txt
+
+# Pinned open-geocode binary for offline location packs (bundled by simple.spec).
+"$PYTHON" scripts/fetch_og.py
 
 if [ "$SKIP_TESTS" -eq 0 ]; then
   "$PYTHON" -m pytest tests

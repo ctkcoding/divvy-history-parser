@@ -236,3 +236,5 @@ dist-zips/
 
 # data backup
 photon_data_backup
+# Offline geocoder packs (built locally / downloaded from GitHub Release assets)
+app/data/geocode/

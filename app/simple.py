@@ -1,7 +1,9 @@
 """Entry point for the packaged simple Divvy History app.
 
-Runs the same Flask wizard as the containerized app but with the public
-Photon geocoder, a user-writable data folder, and no Java/Photon backend.
+Runs the same Flask wizard as the containerized app with a user-writable
+data folder and no Java/Photon backend: downloaded open-geocode packs serve
+cities offline, falling back to the public Photon geocoder when a city's
+pack is not present.
 The app opens in its own native window (system webview via pywebview:
 WKWebView on macOS, WebView2 on Windows); ``DIVVY_HEADLESS=1`` falls back
 to serving loopback-only HTTP and opening the default browser, which is
@@ -11,6 +13,7 @@ what the CI smoke test uses. Designed to run frozen under PyInstaller
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import socket
@@ -96,6 +99,7 @@ def _configure() -> dict[str, Path]:
     os.environ["DIVVY_SIMPLE_MODE"] = "1"
     data = _data_dir()
     os.environ.setdefault("DIVVY_DB_PATH", str(data / "divvy.db"))
+    os.environ.setdefault("DIVVY_GEOCODE_DIR", str(data / "geocode"))
     tiles = _bundle_tiles(_resource_root())
     if tiles:
         # Chicago's archive drives PMTILES_PATH; the server derives the other
@@ -271,8 +275,13 @@ def main() -> None:
 
     import app.server as server  # env must be set before this import
     from app.geocoder import RemoteGeocoder
+    from app.open_geocode import OpenGeocodeGeocoder
 
-    server.set_geocoder(RemoteGeocoder())
+    # Downloaded open-geocode packs serve cities offline; any city without a
+    # pack (or a build without the bundled og binary) falls back to public Photon.
+    geocoder = OpenGeocodeGeocoder(fallback=RemoteGeocoder())
+    server.set_geocoder(geocoder)
+    atexit.register(geocoder.cleanup)
     _seed(server, tiles)
 
     preferred = int(os.environ.get("DIVVY_PORT", str(DEFAULT_PORT)))
@@ -315,7 +324,12 @@ def main() -> None:
             pass
         return
 
-    # Window closed: stop hard (the Flask server runs on a daemon thread).
+    # Window closed: stop og serve subprocesses, then stop hard (the Flask
+    # server runs on a daemon thread, so atexit handlers would not run).
+    try:
+        server.get_geocoder().cleanup()
+    except Exception:  # noqa: BLE001 - always exit after the window closes
+        pass
     os._exit(0)
 
 

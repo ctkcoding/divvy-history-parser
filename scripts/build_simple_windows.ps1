@@ -3,9 +3,10 @@
 # Run from the repo root:
 #   scripts/build_simple_windows.ps1 [-SkipTests] [-Version 1.2.3]
 #
-# Steps: install deps -> pytest (unless -SkipTests) -> stamp version ->
-# PyInstaller onedir .exe (windowed; native app window) -> artifact smoke test ->
-# dist-zips\DivvyHistory-<version>-Windows.zip (app + README + extension).
+# Steps: install deps -> fetch pinned og binary -> pytest (unless -SkipTests)
+# -> stamp version -> PyInstaller onedir .exe (windowed; native app window)
+# -> artifact smoke test -> dist-zips\DivvyHistory-<version>-Windows.zip
+# (app + README + extension).
 
 param(
   [switch]$SkipTests,
@@ -24,6 +25,10 @@ if (-not $Version) {
 }
 
 & $Python -m pip install -r requirements.txt -r build-requirements.txt -r simple-requirements.txt
+
+# Pinned open-geocode binary for offline location packs (bundled by simple.spec).
+& $Python scripts/fetch_og.py
+if ($LASTEXITCODE -ne 0) { throw "open-geocode binary fetch failed" }
 
 if (-not $SkipTests) {
   & $Python -m pytest tests

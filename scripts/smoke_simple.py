@@ -3,8 +3,10 @@
 Launches a built binary (macOS: ``.app/Contents/MacOS/DivvyHistory``,
 Windows: ``.exe``) — or ``app/simple.py`` directly with ``--exe`` omitted —
 and verifies the packaged artifact end to end: version endpoint, wizard
-pages, a committed fixture upload, the KML/GeoJSON exports, and that
-Patterns/Review are absent in simple mode. Cross-platform, stdlib only.
+pages, the offline-geocoder pack card, a committed fixture upload, the
+KML/GeoJSON exports, that Patterns/Review are absent in simple mode, and
+(for ``--exe`` builds) that the pinned open-geocode ``og`` binary is bundled.
+Cross-platform, stdlib only.
 
 Used by the per-OS build scripts and the GitHub Actions pipeline.
 """
@@ -86,6 +88,37 @@ def _expect_status(url: str, expected: int) -> None:
         raise RuntimeError(f"{url} returned {status}, expected {expected}")
 
 
+def _find_bundled_og(exe: str) -> Path | None:
+    """Locate the bundled og binary beside a PyInstaller artifact."""
+    exe_path = Path(exe).resolve()
+    for base in (exe_path.parent, exe_path.parent.parent):
+        if not base.is_dir():
+            continue
+        for name in ("og", "og.exe"):
+            for candidate in base.rglob(name):
+                if candidate.is_file():
+                    return candidate
+    return None
+
+
+def _check_bundled_og(exe: str) -> None:
+    og_path = _find_bundled_og(exe)
+    if og_path is None:
+        raise RuntimeError("bundled open-geocode `og` binary is missing from the artifact")
+    result = subprocess.run(
+        [str(og_path), "--version"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if "1.1.1" not in (result.stdout or ""):
+        raise RuntimeError(
+            f"bundled og binary reported unexpected version: {result.stdout!r}"
+        )
+    print(f"[smoke] bundled og binary reports 1.1.1 ({og_path.name})")
+
+
 def _wait_for_exit(base: str, timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -155,6 +188,9 @@ def main() -> int:
     if args.no_browser:
         env["DIVVY_NO_BROWSER"] = "1"
 
+    if args.exe:
+        _check_bundled_og(args.exe)
+
     process = subprocess.Popen(
         command,
         cwd=str(REPO_ROOT),
@@ -169,6 +205,10 @@ def main() -> int:
         status, body = _get(base)
         assert status == 200, f"GET / returned {status}"
         assert b"Divvy History" in body, "Upload page missing app title"
+        status, stations = _get(f"{base}/explore?view=stations")
+        assert status == 200, f"GET stations view returned {status}"
+        assert b'id="offline-pack-card"' in stations, "offline location pack card missing"
+        assert b"OpenStreetMap contributors" in stations, "pack attribution missing"
         print("[smoke] wizard pages respond")
 
         fixture_path = Path(args.fixture)

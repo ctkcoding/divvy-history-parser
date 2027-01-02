@@ -18,11 +18,35 @@
   <p class="hint">
     Every ride's station gets a location.
     {% if simple_mode %}
-    Most resolve automatically offline from the bundled {{ city.system }} station list.
+      {% if geocoder_is_local %}
+      Most resolve automatically offline from the bundled {{ city.system }} station list; remaining names try the downloaded offline location data for {{ city.label }} first, then the online location service when needed.
+      {% else %}
+      Most resolve automatically offline from the bundled {{ city.system }} station list; remaining names use the {{ geocoder_label }} (needs internet), or download offline locations below.
+      {% endif %}
     {% else %}
     Exact {{ city.system }} snapshot names resolve offline; stray names use the self-hosted Photon geocoder.
     {% endif %}
   </p>
+
+  {% if simple_mode and geocode_pack_info %}
+  <div class="offline-pack-card" id="offline-pack-card">
+    {% if geocode_pack_available %}
+    <p class="hint"><span class="badge ok">Offline ✓</span> Offline locations for {{ city.label }} are installed ({{ (geocode_pack_info.size / 1048576)|round(0, 'ceil')|int }} MB).</p>
+    {% else %}
+    <p class="hint">
+      Download offline locations for {{ city.label }} once
+      (~{{ (geocode_pack_info.size / 1048576)|round(0, 'ceil')|int }} MB, SHA-256 verified) to look up station names without internet.
+    </p>
+    <form class="inline" id="geocode-pack-download-form"
+          action="{{ url_for('geocode_pack_download') }}" method="post">
+      <input type="hidden" name="city" value="{{ active_city_key }}">
+      <button type="submit">Download offline locations for {{ city.label }}</button>
+      <span id="geocode-pack-status" class="hint"></span>
+    </form>
+    {% endif %}
+    <p class="attribution">{{ geocode_pack_attribution }}</p>
+  </div>
+  {% endif %}
 
   {% if unlocated %}
   <p id="unlocated-progress" class="hint">
@@ -74,7 +98,11 @@
   {% if pending_unlocated %}
   <p class="hint">
     {% if simple_mode %}
-    These station names still need a location. Use “Look up location” (needs internet), place a pin on the map, or enter coordinates by hand; either saves the location for every view.
+      {% if geocoder_is_local %}
+      These station names still need a location. Use “Look up location” — it tries the downloaded offline location data for {{ city.label }} first and falls back to the online location service when needed — place a pin on the map, or enter coordinates by hand; either saves the location for every view.
+      {% else %}
+      These station names still need a location. Use “Look up location” with the {{ geocoder_label }} (needs internet), place a pin on the map, or enter coordinates by hand; either saves the location for every view.
+      {% endif %}
     {% else %}
     These raw station strings lack coordinates. Run a Photon lookup, place a pin on the map, or set a manual override; either commits the location for every map view.
     {% endif %}
@@ -84,12 +112,18 @@
       {% if simple_mode %}Look up all remaining{% else %}Resolve all remaining{% endif %}
     </button>
     <span class="hint">
+      {% if simple_mode and geocoder_is_local %}
+      Resolves one name at a time; offline data answers immediately and the online fallback
+      keeps its pace. Names that fail stay in the table for a manual override.
+      {% else %}
       Works one name at a time so the lookup service keeps up. Names that fail
       stay in the table for a manual override.
+      {% endif %}
     </span>
   </div>
   <div id="unlocated-status" class="hint"></div>
   <table id="unlocated-table"
+         data-geocoder-local="{{ '1' if geocoder_is_local else '0' }}"
          data-complete-text="{{ 'All station names currently have coordinates — nothing needs fixing.' if simple_mode else 'All raw locations currently have coordinates.' }}">
     <tr><th>{% if simple_mode %}Station name{% else %}Raw location{% endif %}</th><th>Rides</th><th>Error</th><th>{% if simple_mode %}Location lookup{% else %}Photon lookup{% endif %}</th><th>Manual override</th><th>Map pin</th></tr>
     {% for item in pending_unlocated %}
@@ -123,7 +157,7 @@
   </table>
   <p id="unlocated-failure-hint" class="hint">
     {% if simple_mode %}
-    A name that fails lookup may not match a real address — check the spelling, try again, save coordinates by hand with the override form, or place the pin on the map.
+    A name that fails lookup with the {{ geocoder_label }} may not match a real address — check the spelling, try again, save coordinates by hand with the override form, or place the pin on the map.
     {% else %}
     A name that fails Photon lookup may not match a real address — check the spelling, try again, save coordinates by hand with the override form, or place the pin on the map.
     {% endif %}

@@ -120,6 +120,7 @@ def test_simple_mode_station_walkthrough_copy(simple_server, simple_client):
     assert b"Look up all remaining" in page
     assert b"Look up location" in page
     assert b"self-hosted Photon" not in page
+    assert b'data-geocoder-local="0"' in page
     assert b'class="hint wizard-note"' in page
     assert b"2 station names still unmapped" in page
     assert b"Stations to map (2)" in page
@@ -192,8 +193,113 @@ def test_simple_only_routes_registered(simple_server):
     assert "/export.geojson" in rules
     assert "/data/open" in rules
     assert "/quit" in rules
+    assert "/geocode/pack/download" in rules
     assert "/patterns" not in rules
     assert "/review" not in rules
+
+
+def test_offline_pack_download_card_and_route(simple_server, simple_client, monkeypatch, tmp_path):
+    page = simple_client.get("/explore?view=stations").data
+    assert b'id="offline-pack-card"' in page
+    assert b'id="geocode-pack-download-form"' in page
+    assert b"Download offline locations for Chicago" in page
+    assert b"OpenStreetMap contributors" in page
+
+    downloaded = tmp_path / "chicago.ogp"
+    downloaded.write_bytes(b"pack")
+    calls = []
+
+    def fake_download(city_key):
+        calls.append(city_key)
+        return downloaded
+
+    monkeypatch.setattr(simple_server.open_geocode, "download_pack", fake_download)
+    response = simple_client.post(
+        "/geocode/pack/download", data={"ajax": "1", "city": "chicago"}
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.data)
+    assert payload["ok"] is True
+    assert payload["city"] == "chicago"
+    assert payload["size"] == 4
+    assert "Chicago" in payload["message"]
+    assert calls == ["chicago"]
+
+    # Invalid city falls back to the active city.
+    response = simple_client.post(
+        "/geocode/pack/download", data={"ajax": "1", "city": "bogus"}
+    )
+    assert response.status_code == 200
+    assert calls == ["chicago", "chicago"]
+
+    def fail_download(city_key):
+        raise simple_server.photon.PhotonError("download failed")
+
+    monkeypatch.setattr(simple_server.open_geocode, "download_pack", fail_download)
+    response = simple_client.post(
+        "/geocode/pack/download", data={"ajax": "1", "city": "chicago"}
+    )
+    assert response.status_code == 502
+    payload = json.loads(response.data)
+    assert payload == {"ok": False, "error": "download failed"}
+
+    # Native (no-JS) form fallback flashes and redirects back to the stations view.
+    response = simple_client.post(
+        "/geocode/pack/download",
+        data={"city": "chicago"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+    assert "/explore" in response.headers["Location"]
+    assert "view=stations" in response.headers["Location"]
+
+
+def test_offline_pack_installed_ui_copy(simple_server, simple_client):
+    class FakeLocalGeocoder:
+        def local_available(self, city):
+            return city == "chicago"
+
+        def status(self):
+            return {"running": True, "healthy": True}
+
+    simple_server.set_geocoder(FakeLocalGeocoder())
+    response = simple_client.post(
+        "/upload",
+        data={
+            "file": (
+                io.BytesIO(load_fixture("complete.html").encode("utf-8")),
+                "complete.html",
+            )
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert b"Imported" in response.data
+    page = simple_client.get("/explore?view=stations").data
+    assert b"Offline \xe2\x9c\x93" in page
+    assert b"Offline locations for Chicago are installed" in page
+    assert b'id="geocode-pack-download-form"' not in page
+    assert b'data-geocoder-local="1"' in page
+    assert b"downloaded offline location data for Chicago first" in page
+    assert b"online fallback" in page
+
+
+def test_delayed_exit_cleans_up_geocoder(simple_server, monkeypatch):
+    class FakeGeocoder:
+        def __init__(self):
+            self.cleaned = False
+
+        def cleanup(self):
+            self.cleaned = True
+
+    fake = FakeGeocoder()
+    simple_server.set_geocoder(fake)
+    exited = []
+    monkeypatch.setattr(simple_server.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(simple_server.os, "_exit", lambda code: exited.append(code))
+    simple_server._delayed_exit()
+    assert fake.cleaned is True
+    assert exited == [0]
 
 
 def test_data_open_uses_launcher(monkeypatch, simple_server):

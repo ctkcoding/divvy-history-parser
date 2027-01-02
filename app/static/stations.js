@@ -7,14 +7,58 @@
    - per-row "Look up" / manual-override forms (native POST fallback works
      without JS; the submit handler below adds the AJAX row removal), and
    - a bulk "Resolve all remaining" button that walks the table one name at
-     a time, so simple mode's remote geocoder throttle (1 req/s) is respected
-     and the user sees live progress. Individual failures stay in the table
-     with their error for a manual override.
+     a time, so the online fallback geocoder's 1 req/s throttle is respected
+     (downloaded offline location packs answer immediately) and the user sees
+     live progress. Individual failures stay in the table with their error
+     for a manual override.
+   - the optional offline-pack download form (simple mode), which posts to
+     /geocode/pack/download and reports progress while the pack downloads.
 
    Every successful resolution dispatches a "station-located" window event;
    map.js listens for it and refreshes drawn ride data when a map exists. */
 (function () {
   "use strict";
+
+  var packForm = document.getElementById("geocode-pack-download-form");
+  if (packForm) {
+    packForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var button = packForm.querySelector("button");
+      var status = document.getElementById("geocode-pack-status");
+      if (!button) return;
+      var originalLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = "Downloading…";
+      if (status) status.textContent = "Downloading and verifying offline locations…";
+      var city = (packForm.querySelector("input[name=city]") || {}).value || "";
+      fetch(packForm.action, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "ajax=1&city=" + encodeURIComponent(city)
+      })
+        .then(function (response) {
+          return response.json().then(function (payload) {
+            return { ok: response.ok, payload: payload };
+          });
+        })
+        .then(function (result) {
+          var payload = result.payload || {};
+          if (result.ok && payload.ok) {
+            if (status) status.textContent = payload.message || "Offline locations ready.";
+            window.setTimeout(function () { window.location.reload(); }, 600);
+            return;
+          }
+          if (status) status.textContent = payload.error || "Download failed.";
+          button.disabled = false;
+          button.textContent = originalLabel;
+        })
+        .catch(function (error) {
+          if (status) status.textContent = error.message;
+          button.disabled = false;
+          button.textContent = originalLabel;
+        });
+    });
+  }
 
   var table = document.getElementById("unlocated-table");
   var statusEl = document.getElementById("unlocated-status");
