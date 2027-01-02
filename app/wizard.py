@@ -1,10 +1,10 @@
 """Session-tracked wizard navigation for the local Divvy history app.
 
 The wizard replaces the flat tab navigation with a guided one-step-at-a-time
-flow: Upload (with the Data Cleanup section) → Explore (map plus Rides/Routes/
-Aliases sub-views) → Cost. Visited steps are tracked in the Flask session
-(signed cookie); gating is lenient — locked steps are disabled in the stepper
-UI, but their URLs still work and mark the step as visited.
+flow: Upload → Fix data (ride cards and station locations) → Explore (map plus
+Rides/Routes/Aliases sub-views) → Cost. Visited steps are tracked in the Flask
+session (signed cookie); gating is lenient — locked steps are disabled in the
+stepper UI, but their URLs still work and mark the step as visited.
 
 Patterns and Review are hidden from the wizard for now (their routes stay
 alive but unlinked); a TBD note on the Cost page explains that enabling them
@@ -29,11 +29,23 @@ WIZARD_STEPS: list[dict] = [
         "endpoints": (
             "index",
             "upload_page",
+        ),
+        "url": "index",
+    },
+    {
+        "key": "fix",
+        "label": "Fix data",
+        "endpoints": (
+            "fix_page",
             "issues_page",
             "issue_clean",
             "issue_discard",
+            "station_location_override",
+            "station_location_lookup",
+            "geocode_pack_download",
+            "fix_geocoder_retry",
         ),
-        "url": "index",
+        "url": "fix_page",
     },
     {
         "key": "explore",
@@ -53,8 +65,6 @@ WIZARD_STEPS: list[dict] = [
             "alias_mapping_confirm",
             "routes_pivot",
             "map_toggle",
-            "station_location_override",
-            "station_location_lookup",
         ),
         "url": "explore_page",
     },

@@ -1,8 +1,7 @@
-{# Explore-step Stations sub-view: the raw station strings that still need a
+{# Fix-data Stations queue: the raw station strings that still need a
    location, with lookup and manual-override forms. This is the single home
-   for the unlocated UI (moved out of the map card); stations.js (loaded only
-   on this view, independent of the map backend toggle) drives the per-row
-   lookups and the bulk "resolve all remaining" loop. The table carries
+   for the unlocated UI; stations.js drives the per-row lookups and the bulk
+   "resolve all remaining" loop. The table carries
    data-complete-text so the script can swap in the mode-aware success hint
    when the last row resolves.
 
@@ -14,7 +13,7 @@
    dialog (focused on the address's bundled ZIP polygon when known) and saves
    through the existing manual-override endpoint. #}
 <section class="card">
-  <h2>Stations to map</h2>
+  <h2>Stations needing locations</h2>
   <p class="hint">
     Every ride's station gets a location.
     {% if simple_mode %}
@@ -64,7 +63,7 @@
       {% elif simple_mode %}
       This build doesn't include the bundled map tiles — enter coordinates with the override form.
       {% else %}
-      Enable the map backend to place their pins on the map, or enter coordinates with the override form.
+      Map tiles are unavailable in this workspace, so enter coordinates with the override form instead of placing a pin.
       {% endif %}
     </p>
     <table id="manual-queue-table">
@@ -109,7 +108,7 @@
   </p>
   <div id="unlocated-controls" class="row">
     <button type="button" id="resolve-all-stations">
-      {% if simple_mode %}Look up all remaining{% else %}Resolve all remaining{% endif %}
+      Resolve all remaining
     </button>
     <span class="hint">
       {% if simple_mode and geocoder_is_local %}
@@ -183,7 +182,7 @@
       {% elif simple_mode %}
       Map pins aren't available in this build.
       {% else %}
-      Enable the map backend to adjust locations on the map; coordinates remain editable below when a station is unlocated.
+      Map tiles are unavailable in this workspace, so map pin adjustment is unavailable.
       {% endif %}
     </p>
     <table>

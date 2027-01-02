@@ -205,10 +205,21 @@ def main() -> int:
         status, body = _get(base)
         assert status == 200, f"GET / returned {status}"
         assert b"Divvy History" in body, "Upload page missing app title"
-        status, stations = _get(f"{base}/explore?view=stations")
-        assert status == 200, f"GET stations view returned {status}"
-        assert b'id="offline-pack-card"' in stations, "offline location pack card missing"
-        assert b"OpenStreetMap contributors" in stations, "pack attribution missing"
+        status, fix_page = _get(f"{base}/fix")
+        assert status == 200, f"GET fix view returned {status}"
+        assert b'id="stations"' in fix_page, "Fix data station queue missing"
+        assert b'id="offline-pack-card"' in fix_page, "offline location pack card missing"
+        assert b"OpenStreetMap contributors" in fix_page, "pack attribution missing"
+
+        status, explore_page = _get(f"{base}/explore")
+        assert status == 200, f"GET explore view returned {status}"
+        assert b"explore-filter-form" in explore_page, "Explore filter row missing"
+        assert b'href="/explore?view=stations"' not in explore_page, "legacy Stations tab returned"
+
+        status, cost_page = _get(f"{base}/cost")
+        assert status == 200, f"GET cost view returned {status}"
+        assert b"Generate cost prediction" in cost_page, "cost generation action missing"
+        assert b"More assumptions" in cost_page, "advanced cost assumptions missing"
         print("[smoke] wizard pages respond")
 
         fixture_path = Path(args.fixture)
@@ -217,6 +228,17 @@ def main() -> int:
         )
         assert status == 200 and b"Imported" in body, "Fixture upload did not import"
         print("[smoke] fixture upload imported")
+
+        status, prediction = _post(
+            f"{base}/cost",
+            b"action=generate",
+            "application/x-www-form-urlencoded",
+        )
+        assert status == 200, f"POST cost generate returned {status}"
+        assert b"Your annual prediction" in prediction, "cost prediction missing after generate"
+        assert b"Prediction basis:" in prediction, "cost prediction basis missing"
+        assert b"Low data:" in prediction, "low-data alert missing for the short fixture"
+        print("[smoke] cost prediction generated")
 
         # Fixture stations are synthetic names absent from the Divvy
         # snapshot; seed coordinates so the exports have something to place.

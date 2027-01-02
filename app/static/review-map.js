@@ -15,7 +15,7 @@
       trigger.addEventListener("click", function () {
         if (notice) {
           notice.innerHTML =
-            "Enable the map backend on the <a href=\"/map\">Map tab</a> to view route maps.";
+            "Map tiles are unavailable in this workspace, so route maps are unavailable.";
         }
       });
     });
@@ -27,7 +27,7 @@
       trigger.addEventListener("click", function () {
         if (notice) {
           notice.textContent =
-            "Map libraries did not load; enable the map backend and reload.";
+            "Map libraries did not load; reload the app.";
         }
       });
     });

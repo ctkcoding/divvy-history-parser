@@ -1,5 +1,5 @@
 {# Explore-step Rides sub-view. The import filter lives in the unified
-   filter row (explore.html); this partial renders the two data sections. #}
+   filter row (explore.html); this partial renders normalized rides only. #}
 {% import "_pagination.html" as pagination %}
 <section class="card">
   <h2>Normalized rides</h2>
@@ -48,45 +48,5 @@
   {{ pagination.pagination('explore_page', rides_page_info, view='rides', import_id=selected_import_id, label='rides') }}
   {% else %}
   <p class="hint">No normalized rides match the current filter.</p>
-  {% endif %}
-</section>
-
-<section class="card">
-  <h2>{% if simple_mode %}Cards that need fixing{% else %}Non-normalized cards{% endif %}</h2>
-  <p><span class="badge warn">{{ issues_page_info.total }} {% if simple_mode %}cards need fixing{% else %}quarantined cards{% endif %}</span></p>
-  <p class="hint">{% if simple_mode %}Cards the app could not read cleanly are listed here. Fix or discard them in the Data Cleanup section on the Upload step.{% else %}Pending and discarded quarantine records only. Cleaned issue records become rides and appear above with a cleaned badge. Repair or discard pending cards on the Upload step's Data Cleanup section.{% endif %}</p>
-
-  {% if issues %}
-  <table>
-    <tr>
-      <th>Date</th><th>Start station</th><th>Start time</th>
-      <th>End station</th><th>End time</th><th>Duration</th>
-      <th>Price</th><th>Bike</th><th>Status</th><th>Reason</th><th>Source</th>
-    </tr>
-    {% for issue in issues %}
-    <tr>
-      <td>{{ issue.preview.date_raw or '' }}</td>
-      <td>{{ issue.preview.start_station_raw or '' }}</td>
-      <td>{{ issue.preview.start_time_raw or '' }}</td>
-      <td>{{ issue.preview.end_station_raw or '' }}</td>
-      <td>{{ issue.preview.end_time_raw or '' }}</td>
-      <td>
-        {{ issue.preview.duration_raw or '' }}
-        {% if issue.preview.get('duration_minutes') is not none %}<span class="badge">{{ issue.preview.duration_minutes|round(1) }} min</span>{% endif %}
-      </td>
-      <td>
-        {{ issue.preview.price_total_raw or '' }}
-        {% if issue.preview.get('price_total') is not none %}<span class="badge">${{ issue.preview.price_total }}</span>{% endif %}
-      </td>
-      <td>{{ issue.preview.bike_id or '' }}{% if issue.preview.bike_type %} / {{ issue.preview.bike_type }}{% endif %}</td>
-      <td><span class="badge {% if issue.status == 'pending' %}warn{% endif %}">{{ issue.status }}</span></td>
-      <td>{{ issue.error_reason }}</td>
-      <td>{{ issue.filename }}</td>
-    </tr>
-    {% endfor %}
-  </table>
-  {{ pagination.pagination('explore_page', issues_page_info, view='rides', import_id=selected_import_id, label=('cards that need fixing' if simple_mode else 'quarantined cards'), page_param='issue_page') }}
-  {% else %}
-  <p class="hint">{% if simple_mode %}No cards needing fixes match the current filter.{% else %}No pending or discarded quarantine records match the current filter.{% endif %}</p>
   {% endif %}
 </section>

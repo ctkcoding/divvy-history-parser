@@ -12,6 +12,7 @@ from app.cost import (
     cost_settings_defaults,
     load_cost_settings,
     observed_parking_share,
+    prediction_basis,
     save_cost_settings,
 )
 from app.ingest import ingest_html
@@ -58,6 +59,46 @@ def route_by_names(routes, name_a, name_b):
         for route in routes
         if route["endpoint_a_name"] == name_a and route["endpoint_b_name"] == name_b
     )
+
+
+def add_dated_ride(
+    conn,
+    when,
+    start="A",
+    end="B",
+    bike="classic_v2",
+    duration=10.0,
+):
+    """Insert a complete ride at ``when`` for prediction-basis tests."""
+    row = conn.execute(
+        "SELECT id FROM imports ORDER BY id LIMIT 1"
+    ).fetchone()
+    if row is None:
+        import_id = conn.execute(
+            "INSERT INTO imports (filename, html_hash) VALUES ('basis.html', 'basis-hash')"
+        ).lastrowid
+    else:
+        import_id = row["id"]
+    seq = conn.execute("SELECT COUNT(*) FROM rides").fetchone()[0]
+    conn.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, duration_minutes, bike_type,
+            details_status, dedup_key
+        ) VALUES (?, ?, ?, 'Started at 8:00 AM', ?, ?, ?, 'complete', ?)
+        """,
+        (
+            import_id,
+            when.strftime("%B %d, %Y"),
+            start,
+            end,
+            duration,
+            bike,
+            f"basis-ride-{seq}",
+        ),
+    )
+    conn.commit()
 
 
 def test_vehicle_mapping_never_assumes_classic_for_unknown():
@@ -161,7 +202,8 @@ def test_cost_settings_defaults_and_historical_parking_rate(memory_db):
     assert COST_SETTINGS_DEFAULTS["cost_parking_source"] == "manual"
     assert COST_SETTINGS_DEFAULTS["cost_tax_rate"] == "15"
     assert COST_SETTINGS_DEFAULTS["annual_classic_free_minutes"] == "60"
-    assert COST_SETTINGS_DEFAULTS["cost_projection_multiplier"] == "1.0"
+    assert "cost_projection_basis" not in COST_SETTINGS_DEFAULTS
+    assert "cost_projection_multiplier" not in COST_SETTINGS_DEFAULTS
 
     settings = load_cost_settings(memory_db)
     assert settings["tier"] == "non_member"
@@ -203,7 +245,7 @@ def test_city_settings_defaults():
     # Non-city-dependent defaults stay shared.
     assert nyc["cost_membership_tier"] == "non_member"
     assert nyc["cost_bike_assumption"] == "historical"
-    assert dc["cost_projection_basis"] == "all_time"
+    assert "cost_projection_basis" not in dc
 
 
 def test_load_cost_settings_uses_city_defaults_and_overrides(memory_db):
@@ -379,14 +421,11 @@ def test_cost_settings_validation_and_persistence(memory_db):
             "cost_parking_source": "observed",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "15",
-            "cost_projection_basis": "after_pivot",
-            "cost_projection_multiplier": "2",
             "annual_classic_free_minutes": "60",
         },
     )
     assert saved["cost_membership_tier"] == "annual_member"
     assert db.get_setting(memory_db, "cost_membership_fee", None) == "99.00"
-    assert db.get_setting(memory_db, "cost_projection_basis", None) == "after_pivot"
     assert db.get_setting(memory_db, "cost_custom_ebike_percent", None) == "50.00"
     assert db.get_setting(memory_db, "cost_parking_source", None) == "observed"
 
@@ -396,7 +435,8 @@ def test_cost_settings_validation_and_persistence(memory_db):
     assert settings["parking_source"] == "observed"
     assert settings["custom_ebike_percent"] == pytest.approx(50.0)
     assert settings["fixed_minutes"] == pytest.approx(15.0)
-    assert settings["projection_multiplier"] == pytest.approx(2.0)
+    assert "projection_basis" not in settings
+    assert "projection_multiplier" not in settings
 
     with pytest.raises(ValueError, match="Tax rate must be at most 100"):
         save_cost_settings(memory_db, {"cost_tax_rate": "150"})
@@ -515,13 +555,10 @@ def test_observed_parking_share_filters_active_pairs_and_basis(memory_db):
     memory_db.commit()
 
     active_pairs = {("station:A", "station:B")}
-    assert observed_parking_share(memory_db, active_pairs, "all_time") == pytest.approx(
-        66.67
-    )
-    assert observed_parking_share(memory_db, active_pairs, "after_pivot") == pytest.approx(
-        50.0
-    )
-    assert observed_parking_share(memory_db) == pytest.approx(75.0)
+    # No full year: the newest partial year (2024, March 2-3) is selected alone,
+    # so the 2023 ride is ignored.
+    assert observed_parking_share(memory_db, active_pairs) == pytest.approx(50.0)
+    assert observed_parking_share(memory_db) == pytest.approx(66.67)
 
 
 def test_cost_context_enriches_routes_and_totals(memory_db):
@@ -530,10 +567,12 @@ def test_cost_context_enriches_routes_and_totals(memory_db):
 
     assert len(context["future_routes"]) == 2
     assert context["settings"]["parking_share"] == pytest.approx(18.75)
-    assert context["archive_days"] == 2
+    assert context["coverage_days"] == 3
+    assert context["basis_label"] == "2024 partial year (3 days, pro-rated)"
+    assert context["low_data_alert"] is True
 
     home_work = route_by_names(context["future_routes"], "home", "work")
-    assert home_work["projected_rides_per_year"] == pytest.approx(365.0)
+    assert home_work["projected_rides_per_year"] == pytest.approx(2 / 3 * 365, abs=0.01)
     assert home_work["classic_pct"] == pytest.approx(50.0)
     assert home_work["ebike_pct"] == pytest.approx(50.0)
     assert home_work["unknown_pct"] == 0.0
@@ -542,7 +581,7 @@ def test_cost_context_enriches_routes_and_totals(memory_db):
     assert home_work["annual_cost"] > 0
 
     home_home = route_by_names(context["future_routes"], "home", "home")
-    assert home_home["projected_rides_per_year"] == pytest.approx(182.5)
+    assert home_home["projected_rides_per_year"] == pytest.approx(1 / 3 * 365, abs=0.01)
     assert home_home["classic_pct"] == pytest.approx(100.0)
     assert home_home["ebike_pct"] == 0.0
 
@@ -590,38 +629,66 @@ def test_cost_context_uses_dc_pricing(memory_db):
     assert route["modeled_per_ride_cost"] == pytest.approx(1.855)
 
 
-def test_projection_modes_all_time_vs_after_pivot(memory_db):
-    setup_routes(memory_db)
-    all_time = cost_context(memory_db)
-    home_work = route_by_names(all_time["future_routes"], "home", "work")
-    assert home_work["projected_rides_per_year"] == pytest.approx(365.0)
-    assert home_work["projection_note"] is None
+def test_prediction_basis_uses_full_year_plus_pro_rated_partial(memory_db):
+    add_dated_ride(memory_db, datetime(2025, 1, 1))
+    add_dated_ride(memory_db, datetime(2025, 12, 31))
+    add_dated_ride(memory_db, datetime(2026, 1, 1))
+    add_dated_ride(memory_db, datetime(2026, 3, 15))
+    basis = prediction_basis(memory_db)
 
-    save_cost_settings(
-        memory_db,
-        {
-            "cost_projection_basis": "after_pivot",
-            "cost_projection_multiplier": "1",
-        },
-    )
-    after_pivot = cost_context(memory_db)
-    home_work_after = route_by_names(after_pivot["future_routes"], "home", "work")
-    assert home_work_after["projected_rides_per_year"] == pytest.approx(11.77)
-    assert home_work_after["projection_note"] is None
-
-    save_cost_settings(
-        memory_db,
-        {
-            "cost_projection_basis": "after_pivot",
-            "cost_projection_multiplier": "2",
-        },
-    )
-    doubled = cost_context(memory_db)
-    home_work_doubled = route_by_names(doubled["future_routes"], "home", "work")
-    assert home_work_doubled["projected_rides_per_year"] == pytest.approx(23.54)
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2025, 2026]
+    assert basis["snapshots"][0]["full"] is True
+    assert basis["snapshots"][1]["full"] is False
+    assert basis["snapshots"][1]["days"] == 74
+    assert basis["coverage_days"] == 365 + 74
+    assert basis["low_data_alert"] is False
+    assert "2025 full year + 2026 partial year (74 days, pro-rated) averaged" == basis["label"]
 
 
-def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
+def test_prediction_basis_ignores_short_partial_and_uses_two_full_years(memory_db):
+    add_dated_ride(memory_db, datetime(2024, 1, 1))
+    add_dated_ride(memory_db, datetime(2024, 12, 31))
+    add_dated_ride(memory_db, datetime(2025, 1, 1))
+    add_dated_ride(memory_db, datetime(2025, 12, 31))
+    add_dated_ride(memory_db, datetime(2026, 1, 20))
+    basis = prediction_basis(memory_db)
+
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2024, 2025]
+    assert all(snapshot["full"] for snapshot in basis["snapshots"])
+    assert basis["low_data_alert"] is False
+
+
+def test_prediction_basis_uses_only_partial_year_and_flags_low_data(memory_db):
+    add_dated_ride(memory_db, datetime(2024, 3, 1))
+    add_dated_ride(memory_db, datetime(2024, 3, 10))
+    basis = prediction_basis(memory_db)
+
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2024]
+    assert basis["snapshots"][0]["days"] == 10
+    assert basis["coverage_days"] == 10
+    assert basis["low_data_alert"] is True
+    assert basis["label"] == "2024 partial year (10 days, pro-rated)"
+
+
+def test_cost_context_averages_last_two_full_years(memory_db):
+    # Coverage runs Jan 1, 2024 through Dec 31, 2025, making both years full.
+    add_dated_ride(memory_db, datetime(2024, 1, 1), start="A", end="B", bike="classic_v2")
+    add_dated_ride(memory_db, datetime(2024, 12, 31), start="A", end="B", bike="classic_v2")
+    add_dated_ride(memory_db, datetime(2025, 1, 1), start="A", end="B", bike="cosmo")
+    add_dated_ride(memory_db, datetime(2025, 6, 1), start="A", end="B", bike="cosmo")
+    add_dated_ride(memory_db, datetime(2025, 12, 31), start="A", end="B", bike="classic_v2")
+    rebuild_routes(memory_db)
+    context = cost_context(memory_db)
+    route = context["future_routes"][0]
+
+    # 2024: 2 rides / 366 days x 365; 2025: 3 rides / 365 days x 365.
+    expected = (2 / 366 * 365 + 3) / 2
+    assert route["projected_rides_per_year"] == pytest.approx(expected, abs=0.01)
+    assert route["classic_pct"] == pytest.approx(60.0)
+    assert route["ebike_pct"] == pytest.approx(40.0)
+
+
+def test_older_year_routes_with_no_selected_rides_stay_visible(memory_db):
     setup_routes(memory_db)
     create_alias(memory_db, "alpha")
     create_alias(memory_db, "beta")
@@ -657,15 +724,14 @@ def test_after_pivot_routes_with_no_recent_rides_stay_visible(memory_db):
     memory_db.commit()
     rebuild_routes(memory_db)
 
-    save_cost_settings(memory_db, {"cost_projection_basis": "after_pivot"})
     context = cost_context(memory_db)
     old_route = route_by_names(context["future_routes"], "alpha", "beta")
     assert old_route["projected_rides_per_year"] == 0.0
-    assert "No rides on/after January 1, 2024" in old_route["projection_note"]
+    assert "No rides in the selected prediction years" in old_route["projection_note"]
     assert old_route["annual_cost"] == 0.0
 
 
-def test_bike_mix_and_duration_follow_projection_basis(memory_db):
+def test_bike_mix_and_duration_ignore_older_years(memory_db):
     setup_routes(memory_db)
     import_id = memory_db.execute("SELECT id FROM imports LIMIT 1").fetchone()[0]
     memory_db.execute(
@@ -683,18 +749,12 @@ def test_bike_mix_and_duration_follow_projection_basis(memory_db):
     memory_db.commit()
     rebuild_routes(memory_db)
 
-    all_time = cost_context(memory_db)
-    home_work = route_by_names(all_time["future_routes"], "home", "work")
-    assert home_work["classic_pct"] == pytest.approx(66.7)
-    assert home_work["ebike_pct"] == pytest.approx(33.3)
-    assert home_work["average_duration"] == pytest.approx(12.33, abs=0.01)
-
-    save_cost_settings(memory_db, {"cost_projection_basis": "after_pivot"})
-    after_pivot = cost_context(memory_db)
-    home_work_after = route_by_names(after_pivot["future_routes"], "home", "work")
-    assert home_work_after["classic_pct"] == pytest.approx(50.0)
-    assert home_work_after["ebike_pct"] == pytest.approx(50.0)
-    assert home_work_after["average_duration"] == pytest.approx(13.5)
+    context = cost_context(memory_db)
+    home_work = route_by_names(context["future_routes"], "home", "work")
+    # The June 2023 ride is outside the selected 2024 partial-year basis.
+    assert home_work["classic_pct"] == pytest.approx(50.0)
+    assert home_work["ebike_pct"] == pytest.approx(50.0)
+    assert home_work["average_duration"] == pytest.approx(13.5)
 
 
 def test_cost_routes_ranked_by_modeled_annual_cost(memory_db):
@@ -712,7 +772,6 @@ def test_parking_source_toggle_uses_observed_rate(memory_db):
         memory_db,
         {
             "cost_parking_source": "observed",
-            "cost_projection_basis": "all_time",
         },
     )
     observed_context = cost_context(memory_db)
@@ -735,7 +794,6 @@ def test_observed_parking_falls_back_to_manual_when_price_items_missing(memory_d
         memory_db,
         {
             "cost_parking_source": "observed",
-            "cost_projection_basis": "all_time",
         },
     )
     context = cost_context(memory_db)
@@ -817,3 +875,72 @@ def test_annual_member_upfront_fee_toggle(memory_db):
     )
     excluded = cost_context(memory_db)
     assert excluded["totals"]["upfront_fee"] == 0.0
+
+
+def test_prediction_basis_one_full_year_uses_it_alone(memory_db):
+    add_dated_ride(memory_db, datetime(2025, 1, 1))
+    add_dated_ride(memory_db, datetime(2025, 12, 31))
+    basis = prediction_basis(memory_db)
+
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2025]
+    assert basis["coverage_days"] == 365
+    assert basis["low_data_alert"] is False
+    assert basis["label"] == "2025 full year"
+
+
+def test_prediction_basis_three_full_years_uses_newest_two(memory_db):
+    add_dated_ride(memory_db, datetime(2023, 1, 1))
+    add_dated_ride(memory_db, datetime(2023, 12, 31))
+    add_dated_ride(memory_db, datetime(2024, 1, 1))
+    add_dated_ride(memory_db, datetime(2024, 12, 31))
+    add_dated_ride(memory_db, datetime(2025, 1, 1))
+    add_dated_ride(memory_db, datetime(2025, 12, 31))
+    basis = prediction_basis(memory_db)
+
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2024, 2025]
+    assert basis["coverage_days"] == 366 + 365
+    assert basis["low_data_alert"] is False
+
+
+def test_prediction_basis_only_60_day_partial_is_used_without_alert(memory_db):
+    add_dated_ride(memory_db, datetime(2025, 3, 1))
+    add_dated_ride(memory_db, datetime(2025, 4, 29))
+    basis = prediction_basis(memory_db)
+
+    assert [snapshot["year"] for snapshot in basis["snapshots"]] == [2025]
+    assert basis["snapshots"][0]["days"] == 60
+    assert basis["coverage_days"] == 60
+    assert basis["low_data_alert"] is False
+    assert basis["label"] == "2025 partial year (60 days, pro-rated)"
+
+
+def test_two_year_average_counts_absent_route_as_zero(memory_db):
+    # Coverage spans two full years: 2024 boundaries on C-D, 2025 on A-B.
+    add_dated_ride(memory_db, datetime(2024, 1, 1), start="C", end="D")
+    add_dated_ride(memory_db, datetime(2024, 12, 31), start="C", end="D")
+    add_dated_ride(memory_db, datetime(2025, 1, 1), start="A", end="B")
+    add_dated_ride(memory_db, datetime(2025, 12, 31), start="A", end="B")
+    rebuild_routes(memory_db)
+    context = cost_context(memory_db)
+
+    a_b = route_by_names(context["future_routes"], "A", "B")
+    c_d = route_by_names(context["future_routes"], "C", "D")
+    # A-B has zero annualized rides in 2024 and 2 in 2025; equal weighting.
+    assert a_b["projected_rides_per_year"] == pytest.approx(1.0, abs=0.01)
+    # C-D has 2 annualized rides in 2024 (2 / 366 x 365) and zero in 2025.
+    assert c_d["projected_rides_per_year"] == pytest.approx(
+        (2 / 366 * 365) / 2, abs=0.01
+    )
+
+
+def test_old_projection_setting_keys_are_inert(memory_db):
+    setup_routes(memory_db)
+    before = cost_context(memory_db)
+    before_route = route_by_names(before["future_routes"], "home", "work")
+    db.set_setting(memory_db, "cost_projection_basis", "after_pivot")
+    db.set_setting(memory_db, "cost_projection_multiplier", "10")
+    after = cost_context(memory_db)
+    after_route = route_by_names(after["future_routes"], "home", "work")
+    assert after_route["projected_rides_per_year"] == pytest.approx(
+        before_route["projected_rides_per_year"]
+    )

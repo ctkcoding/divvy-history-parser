@@ -93,11 +93,12 @@ def test_upload_fixture_then_export(simple_server, simple_client):
 
 
 def test_simple_mode_station_walkthrough_copy(simple_server, simple_client):
-    # First visit: the intro modal and the start-here checklist both mention
-    # the Stations-to-map step.
+    # First visit: one dismissible card explains the four-step flow.
     home = simple_client.get("/").data
-    assert b"walks you through giving every station name a location" in home
-    assert b"fix any station names that still need a location" in home
+    assert b'class="card intro-card"' in home
+    assert b"Repair ride cards that didn" in home
+    assert b"locate any station names that still need coordinates" in home
+    assert b"Cost" in home
 
     # Upload a capture whose synthetic station names resolve to nothing.
     response = simple_client.post(
@@ -113,17 +114,22 @@ def test_simple_mode_station_walkthrough_copy(simple_server, simple_client):
     )
     assert b"Imported" in response.data
 
-    page = simple_client.get("/explore?view=stations").data
-    assert b'class="card station-banner"' in page
-    assert b"2 station names still need a location" in page
+    page = simple_client.get("/fix").data
+    assert b'id="stations"' in page
+    assert b"2 station names needing locations" in page
     assert b"0 of 2 station names are located so far" in page
-    assert b"Look up all remaining" in page
+    assert b"Resolve all remaining" in page
     assert b"Look up location" in page
     assert b"self-hosted Photon" not in page
     assert b'data-geocoder-local="0"' in page
-    assert b'class="hint wizard-note"' in page
-    assert b"2 station names still unmapped" in page
-    assert b"Stations to map (2)" in page
+    assert b"wizard-note" not in page
+    assert b'class="card station-banner"' not in page
+
+    explore_page = simple_client.get("/explore").data
+    assert b'class="card status-strip"' in explore_page
+    assert b"2 station names needing locations" in explore_page
+    assert b'href="/fix"' in explore_page
+    assert b"stations.js" not in explore_page
 
 
 def test_simple_copy_and_no_photon_instantiation(simple_server, simple_client):
@@ -194,12 +200,13 @@ def test_simple_only_routes_registered(simple_server):
     assert "/data/open" in rules
     assert "/quit" in rules
     assert "/geocode/pack/download" in rules
+    assert "/fix/geocoder/retry" not in rules
     assert "/patterns" not in rules
     assert "/review" not in rules
 
 
 def test_offline_pack_download_card_and_route(simple_server, simple_client, monkeypatch, tmp_path):
-    page = simple_client.get("/explore?view=stations").data
+    page = simple_client.get("/fix").data
     assert b'id="offline-pack-card"' in page
     assert b'id="geocode-pack-download-form"' in page
     assert b"Download offline locations for Chicago" in page
@@ -250,8 +257,8 @@ def test_offline_pack_download_card_and_route(simple_server, simple_client, monk
         follow_redirects=False,
     )
     assert response.status_code == 302
-    assert "/explore" in response.headers["Location"]
-    assert "view=stations" in response.headers["Location"]
+    assert "/fix" in response.headers["Location"]
+    assert "#stations" in response.headers["Location"]
 
 
 def test_offline_pack_installed_ui_copy(simple_server, simple_client):
@@ -275,7 +282,7 @@ def test_offline_pack_installed_ui_copy(simple_server, simple_client):
         follow_redirects=True,
     )
     assert b"Imported" in response.data
-    page = simple_client.get("/explore?view=stations").data
+    page = simple_client.get("/fix").data
     assert b"Offline \xe2\x9c\x93" in page
     assert b"Offline locations for Chicago are installed" in page
     assert b'id="geocode-pack-download-form"' not in page
@@ -318,18 +325,18 @@ def test_data_open_uses_launcher(monkeypatch, simple_server):
 
 def test_explore_without_tiles_shows_hint_card(simple_server, simple_client, tmp_path):
     # A build without the bundled tile archive swaps the map card for a short
-    # hint; the Stations to map tab owns the location UI in that case.
+    # hint; Fix data still owns the location UI in that case.
     simple_server.PMTILES_PATH = str(tmp_path / "missing.pmtiles")
     page = simple_client.get("/explore").data
-    assert b"include the bundled map tiles" in page
+    assert b"doesn't include the bundled map tiles" in page
     assert b'id="map-card"' not in page
-    assert b'href="/explore?view=stations"' in page
-    assert b"Stations to map" in page
+    assert b'href="/fix"' in page
+    assert b"Stations to map" not in page
 
-    stations = simple_client.get("/explore?view=stations").data
-    assert b'id="manual-map-notice"' in stations
-    assert b'data-simple-mode="1"' in stations
-    assert b"Enable the map backend" not in stations
+    fix_page = simple_client.get("/fix").data
+    assert b'id="manual-map-notice"' in fix_page
+    assert b'data-simple-mode="1"' in fix_page
+    assert b"Enable the map backend" not in fix_page
 
 
 def test_full_mode_keeps_patterns_and_review():

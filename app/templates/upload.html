@@ -2,53 +2,59 @@
 {% block title %}Upload{% endblock %}
 {% block content %}
 {% if show_intro %}
-<dialog class="intro-dialog" open aria-labelledby="intro-title">
-  <div class="intro-card" role="document">
-    <h2 id="intro-title">Welcome to Divvy History</h2>
-    <ol class="intro-steps">
-      <li><strong>Upload</strong> — Choose the HTML file the Page-HTML-Ripper extension downloaded. {% if simple_mode %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can fix them into your ride history or discard them.{% else %}Cards that don't parse cleanly are held in the Data Cleanup section below, where you can repair them into your ride history or discard them.{% endif %}</li>
-      <li><strong>Explore</strong> — Browse your data as individual rides, as repeated routes between specific stations, {% if simple_mode %}or as station groups like “home” and “beach.”{% else %}or as grouped station aliases like “home” and “beach.”{% endif %} A <strong>Stations to map</strong> tab walks you through giving every station name a location so your map and exports are complete.</li>
-      <li><strong>Cost</strong> — See projected annual riding cost with adjustable assumptions.</li>
-    </ol>
-    <form method="post" action="{{ url_for('wizard_intro_dismiss') }}">
-      <button type="submit">Get started</button>
-    </form>
-  </div>
-</dialog>
-{% endif %}
-
-{% if simple_mode and not has_imports %}
-<section class="card">
-  <h2>Start here</h2>
+<section class="card intro-card" id="first-run">
+  <h2>{% if simple_mode %}Start here{% else %}Welcome to Divvy History{% endif %}</h2>
+  {% if simple_mode %}
+  <p class="hint">
+    Install the included browser extension (in the <code>browser-extension</code>
+    folder of this download; the README has the exact steps), open your
+    {{ city.system }} ride-history page ({{ city.ride_history_url }}), sign in,
+    and click <strong>Rip All Rides</strong>. Upload the downloaded HTML file below.
+  </p>
+  {% endif %}
   <ol class="intro-steps">
-    <li><strong>Capture your rides</strong> — Install the included browser extension (in the <code>browser-extension</code> folder of this download; the README has the exact steps), open your {{ city.system }} ride-history page ({{ city.ride_history_url }}), sign in, and click <strong>Rip All Rides</strong>. The file downloads to your Downloads folder as an HTML file named after the page.</li>
-    <li><strong>Upload it</strong> — Choose that HTML file in the upload form below.</li>
-    <li><strong>Explore and export</strong> — Follow the wizard to browse rides, group stations, fix any station names that still need a location (Stations to map), ignore routes you no longer need, and download your map for Google Earth.</li>
+    <li><strong>Upload</strong> — Choose the HTML file downloaded by the Page-HTML-Ripper extension.</li>
+    <li><strong>Fix data</strong> — Repair ride cards that didn't parse cleanly and locate any station names that still need coordinates. Everything in one queue.</li>
+    <li><strong>Explore</strong> — Filter and browse the map, individual rides, repeated routes, {% if simple_mode %}and station groups like “home” and “beach.”{% else %}and grouped station aliases like “home” and “beach.”{% endif %}</li>
+    <li><strong>Cost</strong> — Generate a projected annual riding-cost estimate from your most recent year of rides.</li>
   </ol>
+  <form method="post" action="{{ url_for('wizard_intro_dismiss') }}">
+    <button type="submit">Get started</button>
+  </form>
 </section>
 {% endif %}
 
 <section class="card">
   <h2>Upload ride history</h2>
-  <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension. Choose which bike-share system the capture came from — the import is stored in that city's workspace.</p>
+  <p class="hint">Upload the full HTML file downloaded by the Page-HTML-Ripper extension. The import is stored in the active {{ city.label }} ({{ city.system }}) workspace; use the city switcher above to change cities.</p>
   <form class="row" action="{{ url_for('upload_page') }}" method="post" enctype="multipart/form-data">
-    <label for="upload-city">City system</label>
-    <select id="upload-city" name="city" required>
-      {% for c in cities %}
-      <option value="{{ c.key }}" {% if c.key == active_city_key %}selected{% endif %}>{{ c.label }} ({{ c.system }})</option>
-      {% endfor %}
-    </select>
     <label class="pickbtn">Choose HTML file<input type="file" name="file" accept=".html,.htm" required></label>
     <button type="submit">Upload</button>
   </form>
   <p class="hint">Uploads are capped at 20 MB and validated for HTML containing ride cards.</p>
   {% if simple_mode %}
-  <p class="hint">
-    Your data lives in one folder (one database per city).
-    <form class="inline" action="{{ url_for('open_data_folder') }}" method="post">
-      <button type="submit">Open my data folder</button>
-    </form>
+  <p class="hint">Your data lives in one folder (one database per city).</p>
+  <form class="inline" action="{{ url_for('open_data_folder') }}" method="post">
+    <button type="submit">Open my data folder</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Readiness</h2>
+  <p>
+    <span class="badge ok">{{ imports|length }} {{ "import" if imports|length == 1 else "imports" }}</span>
+    {% if pending_issue_count %}
+    <span class="badge warn">{{ pending_issue_count }} ride {{ "card" if pending_issue_count == 1 else "cards" }} needing fixes</span>
+    {% endif %}
+    {% if unlocated_count %}
+    <span class="badge warn">{{ unlocated_count }} station {{ "name" if unlocated_count == 1 else "names" }} needing locations</span>
+    {% endif %}
   </p>
+  {% if pending_issue_count or unlocated_count %}
+  <p><a class="button-link" href="{{ url_for('fix_page') }}">Open Fix data &rarr;</a></p>
+  {% else %}
+  <p><a class="button-link" href="{{ url_for('explore_page') }}">Continue to Explore &rarr;</a></p>
   {% endif %}
 </section>
 
@@ -77,61 +83,5 @@
   {% else %}
   <p class="hint">No imports yet.</p>
   {% endif %}
-
-  <p class="hint">
-    <span class="badge {% if pending_issues %}warn{% endif %}">{{ pending_issues|length }} pending</span>
-    {% if simple_mode %}ride cards that need fixing. <a href="#data-cleanup">Review them</a>
-    {% else %}quarantined issues. <a href="#data-cleanup">Review issues</a>{% endif %}
-  </p>
 </section>
-
-{% if pending_issues %}
-<section class="card" id="data-cleanup">
-  <h2>Data Cleanup</h2>
-  <p class="hint">Some ride cards in your upload didn't parse perfectly, so they're held here instead of being lost. Review each card below and choose to fix it into your ride history or discard it.</p>
-
-  {% for issue in pending_issues %}
-  <div class="report">
-    <h3>{{ issue.filename }} — {{ issue.error_reason }}</h3>
-    <p>
-      <span class="badge warn">
-        {% if simple_mode %}
-          {% if issue.status == 'pending' %}Waiting to be fixed{% else %}{{ issue.status }}{% endif %}
-        {% else %}
-          Status: {{ issue.status }}
-        {% endif %}
-      </span>
-    </p>
-
-    <table class="preview">
-      <tr><th>Date</th><td>{{ issue.preview.date_raw or '' }}</td></tr>
-      <tr><th>Start station</th><td>{{ issue.preview.start_station_raw or '' }}</td></tr>
-      <tr><th>Start time</th><td>{{ issue.preview.start_time_raw or '' }}</td></tr>
-      <tr><th>End station</th><td>{{ issue.preview.end_station_raw or '' }}</td></tr>
-      <tr><th>End time</th><td>{{ issue.preview.end_time_raw or '' }}</td></tr>
-      <tr><th>Duration</th><td>{{ issue.preview.duration_raw or '' }}</td></tr>
-      <tr><th>Price</th><td>{{ issue.preview.price_total_raw or '' }}</td></tr>
-      <tr><th>Bike</th><td>{{ issue.preview.bike_id or '' }} / {{ issue.preview.bike_type or '' }}</td></tr>
-    </table>
-
-    <details>
-      <summary>Raw card HTML snippet</summary>
-      <pre>{{ issue.raw_html }}</pre>
-    </details>
-
-    <div class="actions">
-      <form class="inline" action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
-        <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>{% if simple_mode %}Fix into my ride history{% else %}Clean into ride{% endif %}</button>
-      </form>
-      <form class="inline" action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
-        <button type="submit" class="danger">Discard</button>
-      </form>
-    </div>
-    {% if 'Duplicate ride' in issue.error_reason %}
-    <p class="hint">Duplicate issues cannot be cleaned; discard them so route frequency stays correct.</p>
-    {% endif %}
-  </div>
-  {% endfor %}
-</section>
-{% endif %}
 {% endblock %}

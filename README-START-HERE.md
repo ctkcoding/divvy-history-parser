@@ -89,30 +89,35 @@ restart — Chrome is easier for everyday use)
 
 ## 4. Upload your ride history
 
-1. In the app window, make sure you're on the **Upload** step.
-2. Choose your city system (Divvy / Citi Bike / Capital Bikeshare) — the
-   import is stored in that city's workspace.
-3. Click **Choose HTML file** and pick the file from your Downloads folder.
-4. Click **Upload**. Rides that parsed cleanly become your ride history.
-   Anything the app couldn't read shows up under **Data Cleanup** — the app
-   tells you exactly what to do with each one (fix it, or discard it).
+1. In the app window, make sure you're on the **Upload** step. If you need
+   another city system (Divvy / Citi Bike / Capital Bikeshare), use the city
+   switcher near the top — the import is stored in that active city's
+   workspace.
+2. Click **Choose HTML file** and pick the file from your Downloads folder.
+3. Click **Upload**. Rides that parsed cleanly become your ride history.
+   Anything the app couldn't read shows up on the **Fix data** step, where
+   you can fix it into a ride or discard it. The Upload readiness card shows
+   how many ride cards and station names still need attention.
 
-## 5. Explore, and fix stray station names
+## 5. Fix data, then explore
 
-The **Explore** step shows your individual rides, your repeated routes, and
-station groups.
+The **Fix data** step owns two queues: ride cards needing fixes and station
+names needing locations.
 
 - Most station names get their map location automatically from your system's
   station list built into the app — **no internet needed**.
-- On the **Stations to map** tab you can also download an **offline locations**
+- On the **Fix data** step you can also download an **offline locations**
   pack for your city once (about 24–55 MB, verified). With it installed, the
   app answers address-style lookups and known station names offline, and uses
   the free online service photon.komoot.io only for names it cannot resolve
   offline. Without the pack, lookups use the online service (needs internet).
-- A few unusual names may need a lookup: click **Look up location** on the
-  "Locations that need fixing" card. If the online service says it is busy,
+- A few unusual names may need a lookup: click **Look up location** in the
+  Stations needing locations queue. If the online service says it is busy,
   wait a minute and try again; you can also type the coordinates by hand or
   place the pin on the map.
+- When the Fix data page says **Nothing to fix**, move on to **Explore**.
+  The filter row above the map controls both the map and the data views:
+  your individual rides, repeated routes, and station groups.
 
 ## 6. Take your map to Google Earth or Google My Maps
 
@@ -125,11 +130,15 @@ On the **Explore** step, use **Take your map with you**:
 
 ## 7. See your yearly riding cost
 
-The **Cost** step models your projected annual riding cost with adjustable
-assumptions (membership vs. single rides, e-bike share, parking, tax) using the
-active city's published rates — Divvy (Chicago), Citi Bike (New York City), or
-Capital Bikeshare (Washington DC). A rate card on the page shows how your city
-prices rides, and each city workspace keeps its own saved settings.
+The **Cost** step builds one annual riding-cost prediction using your newest
+full calendar year (or an average of up to two annualized years when a newer
+partial year has at least 45 days of data) and the active city's published
+rates — Divvy (Chicago), Citi Bike (New York City), or Capital Bikeshare
+(Washington DC). Set the membership, bike-mix, and parking choices, then press
+**Generate cost prediction**. Less-common settings live under **More
+assumptions**, and the rate reference sits below the result. A short data
+window shows a low-data alert, and each city workspace keeps its own saved
+settings.
 
 ## 8. Where your data lives
 
@@ -155,7 +164,7 @@ macOS). To back everything up, copy that folder. The **Upload** page has an
   window / clicked Quit). Open it again; it reuses the same address.
 - **Location lookup fails** — check your internet connection, or wait a
   minute if the free service is busy. Downloading the city's offline
-  locations pack from the Stations to map tab lets address-style lookups and
+  locations pack from the Fix data step lets address-style lookups and
   known station names resolve without internet.
 - **Upload says the file is too large or invalid** — use the HTML file the
   extension downloaded (not a "Save Page As" or PDF version).

@@ -1,4 +1,4 @@
-/* Manual pin-placement mapper for the Stations to map tab.
+/* Manual pin-placement mapper for the Fix data stations view.
    Reuses the vendored MapLibre GL JS and PMTiles assets served locally by
    Flask; no external map or geocoder requests are made. Each trigger
    (.manual-map-trigger) opens the modal map focused on the address's bundled
@@ -23,7 +23,7 @@
             "This build doesn't include the bundled map tiles — enter coordinates with the override form instead.";
         } else {
           notice.innerHTML =
-            "Enable the map backend on the <a href=\"/map\">Map tab</a> to place pins on the map.";
+            "Map tiles are unavailable in this workspace — enter coordinates with the override form instead.";
         }
       });
     });
@@ -36,7 +36,7 @@
         if (notice) {
           notice.textContent = simpleMode
             ? "Map libraries did not load; reload the app."
-            : "Map libraries did not load; enable the map backend and reload.";
+            : "Map libraries did not load; reload the app.";
         }
       });
     });

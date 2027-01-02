@@ -110,35 +110,51 @@ def test_upload_to_issues_to_cost_workflow(server_client):
     )
     review_response = server_client.get("/review")
     assert b"prefer walking" in review_response.data
+    server_client.post("/cost", data={"action": "generate"}, follow_redirects=True)
     cost_response = server_client.get("/cost")
     assert b"No active routes yet." in cost_response.data
 
     server_client.post("/review/%d/undo" % route_id, follow_redirects=True)
+    server_client.post("/cost", data={"action": "generate"}, follow_redirects=True)
     cost_response = server_client.get("/cost")
     assert b"No active routes yet." not in cost_response.data
 
 
-def test_cost_page_shows_two_tiers_settings_and_totals(server_client):
+def test_cost_page_requires_generate_then_shows_basis_and_totals(server_client):
+    upload(server_client, "routes.html")
     response = server_client.get("/cost")
     assert response.status_code == 200
+    assert b"Generate cost prediction" in response.data
+    assert b'class="primary-action cost-generate"' in response.data
+    assert b"More assumptions" in response.data
+    assert b"Ready when you are" in response.data
+    assert b"Annual totals" not in response.data
+    assert b"All non-struck rides (all-time)" not in response.data
+    assert b"Rides on/after January 1, 2024" not in response.data
+    assert b"Save settings" not in response.data
     assert b"Non-member single ride" in response.data
     assert b"Annual member" in response.data
     assert b"Day Pass" not in response.data
     assert b"D4E" not in response.data
-    assert b"All non-struck rides (all-time)" in response.data
-    assert b"Rides on/after January 1, 2024" in response.data
     assert b"Manual parking share" in response.data
     assert b"Observed active-route parking rate" in response.data
-    assert b"Annual totals" in response.data
-    assert b"Upfront membership fee" in response.data
-    assert b"Ride fees (including unlock fees)" in response.data
-    assert b"Chicago transaction tax" in response.data
-    # Hidden features carry the TBD note at the bottom of the page.
-    assert b"Patterns, Review, and the trend pivot date are hidden for now." in response.data
-    assert b"Enabling and streamlining them is TBD" in response.data
-    assert response.data.index(b"Settings") < response.data.index(b"Annual totals")
-    assert response.data.index(b"Annual totals") < response.data.index(b"Active routes")
-    assert b"ranked by modeled annual cost" in response.data
+
+    generated = server_client.post(
+        "/cost", data={"action": "generate"}, follow_redirects=True
+    )
+    assert generated.status_code == 200
+    assert b"Cost prediction generated." in generated.data
+    assert b"Your annual prediction" in generated.data
+    assert b"Prediction basis:" in generated.data
+    assert b"Low data:" in generated.data
+    assert b"Annual totals" in generated.data
+    assert b"Upfront membership fee" in generated.data
+    assert b"Ride fees (including unlock fees)" in generated.data
+    assert b"Chicago transaction tax" in generated.data
+    assert b"Patterns, Review, and the trend pivot date are hidden for now." in generated.data
+    assert generated.data.index(b"Generate cost prediction") < generated.data.index(b"Annual totals")
+    assert generated.data.index(b"Prediction basis:") < generated.data.index(b"Annual totals")
+    assert b"ranked by modeled annual cost" in generated.data
 
 
 def test_cost_page_uses_nyc_pricing(server_client):
@@ -175,6 +191,7 @@ def test_cost_settings_post_validates_and_persists(server_client):
     response = server_client.post(
         "/cost",
         data={
+            "action": "generate",
             "cost_membership_tier": "annual_member",
             "cost_membership_fee": "99",
             "cost_include_membership_fee": "1",
@@ -186,14 +203,12 @@ def test_cost_settings_post_validates_and_persists(server_client):
             "cost_parking_source": "observed",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "15",
-            "cost_projection_basis": "after_pivot",
-            "cost_projection_multiplier": "2",
             "annual_classic_free_minutes": "60",
             "page": "1",
         },
         follow_redirects=True,
     )
-    assert b"Cost settings saved." in response.data
+    assert b"Cost prediction generated." in response.data
     assert b"99.00" in response.data
     assert b"Annual member" in response.data
 
@@ -201,20 +216,21 @@ def test_cost_settings_post_validates_and_persists(server_client):
     tier = conn.execute(
         "SELECT value FROM app_settings WHERE key = 'cost_membership_tier'"
     ).fetchone()[0]
-    basis = conn.execute(
-        "SELECT value FROM app_settings WHERE key = 'cost_projection_basis'"
-    ).fetchone()[0]
     parking_source = conn.execute(
         "SELECT value FROM app_settings WHERE key = 'cost_parking_source'"
     ).fetchone()[0]
+    generated_at = conn.execute(
+        "SELECT value FROM app_settings WHERE key = 'cost_last_generated_at'"
+    ).fetchone()[0]
     conn.close()
     assert tier == "annual_member"
-    assert basis == "after_pivot"
     assert parking_source == "observed"
+    assert generated_at
 
     invalid = server_client.post(
         "/cost",
         data={
+            "action": "generate",
             "cost_membership_tier": "annual_member",
             "cost_membership_fee": "143.90",
             "cost_include_membership_fee": "1",
@@ -226,8 +242,6 @@ def test_cost_settings_post_validates_and_persists(server_client):
             "cost_parking_source": "manual",
             "cost_parking_waiver": "0",
             "cost_tax_rate": "150",
-            "cost_projection_basis": "after_pivot",
-            "cost_projection_multiplier": "1",
             "annual_classic_free_minutes": "60",
             "page": "1",
         },
@@ -241,6 +255,14 @@ def test_cost_settings_post_validates_and_persists(server_client):
     ).fetchone()[0]
     conn.close()
     assert tax_rate == "15.00"
+
+
+def test_cost_reset_clears_generated_prediction(server_client):
+    server_client.post("/cost", data={"action": "generate"}, follow_redirects=True)
+    reset = server_client.post("/cost", data={"action": "reset"}, follow_redirects=True)
+    assert b"Cost assumptions reset" in reset.data
+    assert b"Ready when you are" in reset.data
+    assert b"Annual totals" not in reset.data
 
 
 def test_alias_reassign_and_unassign_via_server(server_client):
@@ -369,9 +391,13 @@ def test_upload_validation_and_duplicate_reimport(server_client):
 
 def test_issue_page_shows_preview_raw_html_and_actions(server_client):
     upload(server_client, "error.html")
-    issues_response = server_client.get("/")
-    assert b'id="data-cleanup"' in issues_response.data
-    assert b"Data Cleanup" in issues_response.data
+    root_response = server_client.get("/")
+    assert b'id="data-cleanup"' not in root_response.data
+    assert b"1 ride card needing fixes" in root_response.data
+    assert b'href="/fix"' in root_response.data
+    issues_response = server_client.get("/fix")
+    assert b'id="ride-cards"' in issues_response.data
+    assert b"Ride cards needing fixes" in issues_response.data
     assert b"Something went wrong" in issues_response.data
     assert b"Raw card HTML snippet" in issues_response.data
     assert b"Clean into ride" in issues_response.data
@@ -383,10 +409,12 @@ def test_issue_page_shows_preview_raw_html_and_actions(server_client):
 
     cleaned_response = server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
     assert b"Issue cleaned into ride" in cleaned_response.data
-    # The cleaned issue leaves Data Cleanup and becomes a normalized ride.
+    # The cleaned issue leaves the Fix queue and becomes a normalized ride.
     assert b"Something went wrong" not in cleaned_response.data
+    assert b"Nothing to fix" in cleaned_response.data
     rides_response = server_client.get("/explore?view=rides")
     assert b">cleaned</span>" in rides_response.data
+    assert b"Non-normalized cards" not in rides_response.data
 
     conn = db.connect(server.DB_PATH)
     status = conn.execute(
@@ -770,7 +798,7 @@ def test_unassign_confirmation_migrates_strike(server_client):
     assert migrated["reason"] == "walk instead"
 
 
-def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
+def test_rides_page_shows_normalized_counts_and_aliases_without_duplicate_issues(server_client):
     upload(server_client, "routes.html")
     upload(server_client, "error.html")
     server_client.post("/aliases/create", data={"name": "home"}, follow_redirects=True)
@@ -796,18 +824,22 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
     assert response.status_code == 200
     assert b'class="subtab active" href="/explore?view=rides"' in response.data
     assert b"Normalized rides" in response.data
-    assert b"Non-normalized cards" in response.data
+    assert b"Non-normalized cards" not in response.data
+    assert b"quarantined cards" not in response.data
     assert b'<span class="badge ok">3 rides</span>' in response.data
-    assert b'<span class="badge warn">1 quarantined cards</span>' in response.data
     assert b"Halsted St &amp; 63rd St" in response.data
     assert b"Halsted St &amp; 69th St" in response.data
     assert b'<span class="badge">home</span>' in response.data
     assert b'<span class="badge">work</span>' in response.data
-    assert b"Something went wrong" in response.data
-    assert b">pending</span>" in response.data
-    assert b"routes.html" in response.data
-    assert b"error.html" in response.data
+    assert b"Something went wrong" not in response.data
     assert b"Showing: all imports" in response.data
+
+    # The pending issue lives only on Fix data.
+    fix_response = server_client.get("/fix")
+    assert b"Something went wrong" in fix_response.data
+    assert b">pending</span>" in fix_response.data
+    assert b"error.html" in fix_response.data
+    assert b'id="ride-cards"' in fix_response.data
 
     conn = db.connect(server.DB_PATH)
     error_import_id = conn.execute(
@@ -818,9 +850,9 @@ def test_rides_page_shows_raw_sections_counts_and_aliases(server_client):
     filtered_response = server_client.get("/explore?view=rides&import_id=%d" % error_import_id)
     assert filtered_response.status_code == 200
     assert b'<span class="badge ok">0 rides</span>' in filtered_response.data
-    assert b'<span class="badge warn">1 quarantined cards</span>' in filtered_response.data
     assert b"Showing: error.html" in filtered_response.data
     assert b"Halsted St &amp; 63rd St" not in filtered_response.data
+    assert b"Something went wrong" not in filtered_response.data
 
 
 def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
@@ -834,22 +866,21 @@ def test_rides_page_cleaned_issue_becomes_normalized_ride(server_client):
     server_client.post("/issues/%d/clean" % issue_id, follow_redirects=True)
     response = server_client.get("/explore?view=rides")
     assert b'<span class="badge ok">1 rides</span>' in response.data
-    assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
     assert b">cleaned</span>" in response.data
     assert b">error</span>" in response.data
-    assert b"No pending or discarded quarantine records" in response.data
+    assert b"Something went wrong" not in response.data
+    assert b"Nothing to fix" in server_client.get("/fix").data
 
 
-def test_rides_page_empty_sections(server_client):
+def test_rides_page_empty_section(server_client):
     response = server_client.get("/explore?view=rides")
     assert response.status_code == 200
     assert b'<span class="badge ok">0 rides</span>' in response.data
-    assert b'<span class="badge warn">0 quarantined cards</span>' in response.data
     assert b"No normalized rides match the current filter." in response.data
-    assert b"No pending or discarded quarantine records match the current filter." in response.data
+    assert b"quarantined cards" not in response.data
 
 
-def test_rides_page_paginates_each_section_independently(server_client):
+def test_rides_page_paginates_without_issue_section(server_client):
     upload(server_client, "routes.html")
     conn = db.connect(server.DB_PATH)
     import_id = conn.execute("SELECT id FROM imports ORDER BY id DESC LIMIT 1").fetchone()[0]
@@ -879,10 +910,12 @@ def test_rides_page_paginates_each_section_independently(server_client):
 
     response = server_client.get("/explore?view=rides&page=2&issue_page=2")
     assert response.status_code == 200
-    assert "Showing 201–205 of 205 rides".encode("utf-8") in response.data
-    assert "Showing 201–205 of 205 quarantined cards".encode("utf-8") in response.data
+    assert "Showing 201\u2013" in response.get_data(as_text=True)
+    assert "of 205 rides".encode("utf-8") in response.data
     assert b"page 2 of 2" in response.data
-    assert b"issue_page=1" in response.data
+    assert b"issue_page=1" not in response.data
+    assert b"quarantined cards" not in response.data
+    assert b"205 ride cards needing fixes" in server_client.get("/fix").data
 
 
 def test_review_strike_and_undo_preserve_page_and_anchor(server_client):
@@ -967,35 +1000,38 @@ def test_wizard_stepper_renders_with_locked_future_steps(server_client):
     # Future steps are locked (non-interactive spans) on a fresh session.
     assert b'class="step locked"' in response.data
     assert b'class="step visited"' not in response.data
-    # The auxiliary Map pill is gone; Explore and Cost are the remaining steps.
+    # The four steps are Upload, Fix data, Explore, and Cost.
+    assert b"Fix data" in response.data
+    assert b"Upload" in response.data
+    assert b"Explore" in response.data
+    assert b"Cost" in response.data
     assert b'class="step-map-link"' not in response.data
-    # No pending issues means no Data Cleanup section yet.
     assert b'id="data-cleanup"' not in response.data
     # The top row offers Next right-aligned; Upload has no Back.
     assert b'class="wizard-next wizard-next-top"' in response.data
-    assert b"Next: Explore" in response.data
+    assert b"Next: Fix data" in response.data
     assert b'class="wizard-back"' not in response.data
-    # The bottom wizard bar still renders.
     assert b'class="wizard-bar"' in response.data
-    # The first-visit intro modal renders on Upload.
-    assert b'class="intro-dialog"' in response.data
+    # One dismissible first-run card replaces the old modal and checklist.
+    assert b'class="card intro-card"' in response.data
+    assert b'class="intro-dialog"' not in response.data
     assert b"Get started" in response.data
 
 
-def test_wizard_intro_modal_dismissal(server_client):
+def test_wizard_intro_card_dismissal(server_client):
     response = server_client.get("/")
-    assert b'class="intro-dialog"' in response.data
+    assert b'class="card intro-card"' in response.data
 
     dismissed = server_client.post("/wizard/intro/dismiss", follow_redirects=True)
     assert dismissed.status_code == 200
-    assert b'class="intro-dialog"' not in dismissed.data
+    assert b'class="card intro-card"' not in dismissed.data
 
-    # Start over clears step progress but does not resurface the intro modal.
+    # Start over clears step progress but does not resurface the intro card.
     server_client.get("/explore")
     server_client.post("/wizard/reset", follow_redirects=True)
     response = server_client.get("/")
     assert b'class="step visited"' not in response.data
-    assert b'class="intro-dialog"' not in response.data
+    assert b'class="card intro-card"' not in response.data
 
 
 def test_wizard_marks_visited_steps(server_client):
@@ -1010,13 +1046,17 @@ def test_wizard_marks_visited_steps(server_client):
 def test_wizard_back_and_next_links(server_client):
     response = server_client.get("/explore")
     assert response.status_code == 200
-    # The top row mirrors the bottom bar: Back leftmost, Next rightmost.
-    assert b'class="wizard-back wizard-back-top" href="/"' in response.data
+    # Explore follows Fix data, so Back points to /fix.
+    assert b'class="wizard-back wizard-back-top" href="/fix"' in response.data
     assert b'class="wizard-next wizard-next-top" href="/cost"' in response.data
     assert b"Next: Cost" in response.data
-    # The bottom bar keeps the same links.
-    assert b'class="wizard-back" href="/"' in response.data
+    assert b'class="wizard-back" href="/fix"' in response.data
     assert b'class="wizard-next" href="/cost"' in response.data
+
+    fix_response = server_client.get("/fix")
+    assert b'class="wizard-back wizard-back-top" href="/"' in fix_response.data
+    assert b'class="wizard-next wizard-next-top" href="/explore"' in fix_response.data
+    assert b"Next: Explore" in fix_response.data
 
 
 def test_wizard_lenient_gating_allows_direct_urls(server_client):
@@ -1047,7 +1087,7 @@ def test_legacy_page_urls_redirect_into_the_wizard(server_client):
         "/rides": "/explore?view=rides",
         "/routes": "/explore?view=routes",
         "/aliases": "/explore?view=aliases",
-        "/issues": "/#data-cleanup",
+        "/issues": "/fix#ride-cards",
     }
     for url, target in cases.items():
         response = server_client.get(url)
@@ -1058,28 +1098,28 @@ def test_legacy_page_urls_redirect_into_the_wizard(server_client):
 def test_explore_page_intro_paragraph_and_subtabs(server_client):
     response = server_client.get("/explore")
     assert response.status_code == 200
-    # The intro paragraph is verbatim from the simplification notes.
-    assert (
-        b"Your data is uploaded and cleaned! Take a look at it by individual rides, "
-        b"repeated routes from specific stations, or more"
-    ) in response.data
-    # Rides is the default sub-view; all four sub-tabs render.
+    assert b"Explore your data" in response.data
+    # Rides is the default sub-view; stations moved to Fix data.
     assert b'class="subtab active" href="/explore?view=rides"' in response.data
     assert b'href="/explore?view=routes"' in response.data
     assert b'href="/explore?view=aliases"' in response.data
-    assert b'href="/explore?view=stations"' in response.data
-    assert b"Stations to map" in response.data
-    # The unified filter row carries the familiar controls with a hidden view.
+    assert b'href="/explore?view=stations"' not in response.data
+    assert b"Stations to map" not in response.data
+    # The unified filter row carries the familiar controls with a hidden view
+    # and sits above the map card.
     assert b'name="view" value="rides"' in response.data
     assert b'name="route_mode"' in response.data
     assert b'name="endpoint_key"' in response.data
     assert b'name="trend"' in response.data
     assert b'name="period"' in response.data
     assert b'name="import_id"' in response.data
-    # The pivot-date form is hidden for now.
+    assert response.data.index(b"explore-filter-form") < response.data.index(b'id="map-card"')
     assert b'name="pivot_date"' not in response.data
-    # The map card renders inside Explore.
     assert b'id="map-card"' in response.data
+    # Legacy stations URL redirects into Fix data.
+    legacy = server_client.get("/explore?view=stations")
+    assert legacy.status_code == 302
+    assert legacy.headers["Location"] == "/fix#stations"
 
     routes_response = server_client.get("/explore?view=routes")
     assert b'class="subtab active" href="/explore?view=routes"' in routes_response.data
@@ -1091,19 +1131,17 @@ def test_explore_page_intro_paragraph_and_subtabs(server_client):
 def test_scroll_restore_script_renders_on_every_page(server_client):
     # Scroll percentage preservation is wired into base.html, so every page
     # (wizard steps, explore views, hidden pages) loads the script.
-    for url in ("/", "/explore", "/explore?view=stations", "/cost"):
+    for url in ("/", "/fix", "/explore", "/cost"):
         response = server_client.get(url)
         assert response.status_code == 200
         assert b"scroll-restore.js" in response.data
 
 
 def upload_with_city(client, fixture_name, city):
+    client.get(f"/city/select?city={city}", follow_redirects=True)
     return client.post(
         "/upload",
-        data={
-            "file": (io.BytesIO(load_fixture(fixture_name).encode("utf-8")), fixture_name),
-            "city": city,
-        },
+        data={"file": (io.BytesIO(load_fixture(fixture_name).encode("utf-8")), fixture_name)},
         content_type="multipart/form-data",
         follow_redirects=True,
     )
@@ -1151,7 +1189,7 @@ def test_upload_with_city_creates_per_city_database(server_client):
     # The Chicago database is never touched — per-city databases are isolated.
     assert not Path(server.DB_PATH).exists()
 
-    # Uploading switched the active city to nyc.
+    # The header city switcher made nyc the active workspace before upload.
     with server_client.session_transaction() as sess:
         assert sess["city"] == "nyc"
 

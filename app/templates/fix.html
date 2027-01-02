@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Fix data{% endblock %}
+
+{% block extra_head %}
+{% if map_enabled %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/map/maplibre-gl.css') }}">
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Fix data</h2>
+  <p class="hint">
+    Two kinds of data-quality work live here: ride cards that didn't parse
+    cleanly, and station names that still need a location. Fixing either one
+    updates every view in the app.
+  </p>
+  {% if pending_issues or unlocated %}
+  <p>
+    {% if pending_issues %}
+    <span class="badge warn">{{ pending_issues|length }} ride {{ "card" if pending_issues|length == 1 else "cards" }} needing fixes</span>
+    {% endif %}
+    {% if unlocated %}
+    <span class="badge warn">{{ unlocated|length }} station {{ "name" if unlocated|length == 1 else "names" }} needing locations</span>
+    {% endif %}
+  </p>
+  {% else %}
+  <p><span class="badge ok">Nothing to fix ✓</span></p>
+  <p><a class="button-link" href="{{ url_for('explore_page') }}">Continue to Explore &rarr;</a></p>
+  {% endif %}
+</section>
+
+{% if pending_issues %}
+<section class="card" id="ride-cards">
+  <h2>Ride cards needing fixes</h2>
+  <p class="hint">Some ride cards in your upload didn't parse perfectly, so they're held here instead of being lost. Review each card and choose to fix it into your ride history or discard it.</p>
+
+  {% for issue in pending_issues %}
+  <div class="report">
+    <h3>{{ issue.filename }} — {{ issue.error_reason }}</h3>
+    <p>
+      <span class="badge warn">{{ issue.status }}</span>
+    </p>
+
+    <table class="preview">
+      <tr><th>Date</th><td>{{ issue.preview.date_raw or '' }}</td></tr>
+      <tr><th>Start station</th><td>{{ issue.preview.start_station_raw or '' }}</td></tr>
+      <tr><th>Start time</th><td>{{ issue.preview.start_time_raw or '' }}</td></tr>
+      <tr><th>End station</th><td>{{ issue.preview.end_station_raw or '' }}</td></tr>
+      <tr><th>End time</th><td>{{ issue.preview.end_time_raw or '' }}</td></tr>
+      <tr><th>Duration</th><td>{{ issue.preview.duration_raw or '' }}</td></tr>
+      <tr><th>Price</th><td>{{ issue.preview.price_total_raw or '' }}</td></tr>
+      <tr><th>Bike</th><td>{{ issue.preview.bike_id or '' }} / {{ issue.preview.bike_type or '' }}</td></tr>
+    </table>
+
+    <details>
+      <summary>Raw card HTML snippet</summary>
+      <pre>{{ issue.raw_html }}</pre>
+    </details>
+
+    <div class="actions">
+      <form class="inline" action="{{ url_for('issue_clean', issue_id=issue.id) }}" method="post">
+        <button type="submit" {% if 'Duplicate ride' in issue.error_reason %}disabled{% endif %}>{% if simple_mode %}Fix into my ride history{% else %}Clean into ride{% endif %}</button>
+      </form>
+      <form class="inline" action="{{ url_for('issue_discard', issue_id=issue.id) }}" method="post">
+        <button type="submit" class="danger">Discard</button>
+      </form>
+    </div>
+    {% if 'Duplicate ride' in issue.error_reason %}
+    <p class="hint">Duplicate issues cannot be cleaned; discard them so route frequency stays correct.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<div id="stations">
+{% include "_stations_view.html" %}
+</div>
+
+{% if not simple_mode %}
+<details class="collapsible">
+  <summary>Location service status</summary>
+  {% if backend_status and backend_status.running %}
+  <p class="hint">The local Photon service is running{% if backend_status.healthy %} and healthy{% else %} but unhealthy{% endif %}. Lookups start it automatically when needed.</p>
+  {% else %}
+  <p class="hint">The local Photon service is stopped. Lookups start it automatically when needed.</p>
+  {% endif %}
+  {% if backend_status and backend_status.error %}
+  <p class="hint">{{ backend_status.error }}</p>
+  {% endif %}
+  <form class="inline" action="{{ url_for('fix_geocoder_retry') }}" method="post">
+    <button type="submit">Retry location service</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if map_enabled %}
+<script src="{{ url_for('static', filename='vendor/map/pmtiles.js') }}"></script>
+<script src="{{ url_for('static', filename='vendor/map/maplibre-gl.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='stations.js') }}" defer></script>
+<script src="{{ url_for('static', filename='manual-map.js') }}" defer></script>
+{% endblock %}

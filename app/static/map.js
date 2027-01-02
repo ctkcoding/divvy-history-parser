@@ -44,7 +44,7 @@
     return;
   }
 
-  // stations.js (Explore's Stations to map view) resolves station names and
+  // stations.js (Fix data stations view) resolves station names and
   // announces each success here; refresh the drawn ride data when a map
   // exists so newly located stations appear without a page reload.
   window.addEventListener("station-located", function () {

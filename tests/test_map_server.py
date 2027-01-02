@@ -146,18 +146,22 @@ def make_unlocated_endpoint(client):
     conn.close()
 
 
-def test_explore_disabled_map_skips_assets_and_shows_attribution(map_client):
+def test_explore_unavailable_map_skips_assets(map_client):
     client, fake_manager = map_client
-    response = client.get("/explore")
+    original = server.PMTILES_PATH
+    server.PMTILES_PATH = str(Path(__file__).resolve().parent / "tmp" / "missing.pmtiles")
+    try:
+        response = client.get("/explore")
+    finally:
+        server.PMTILES_PATH = original
     assert response.status_code == 200
-    assert b"Protomaps \xc2\xa9 OpenStreetMap contributors" in response.data
     assert b"vendor/map/maplibre-gl.css" not in response.data
     assert b"vendor/map/maplibre-gl.js" not in response.data
     assert b"vendor/map/pmtiles.js" not in response.data
-    assert b"Map assets are skipped" in response.data
-    # map.js is gated behind the backend toggle like the other map assets.
+    assert b"Map tiles are unavailable" in response.data
     assert b"map.js" not in response.data
-    assert fake_manager.calls == ["stop"]
+    # The map no longer starts or stops the geocoder just to render a page.
+    assert fake_manager.calls == []
 
 
 def test_hidden_pages_render_stepper_without_wizard_bar(map_client):
@@ -173,23 +177,17 @@ def test_hidden_pages_render_stepper_without_wizard_bar(map_client):
     assert shim.headers["Location"].endswith("/explore#map-card")
 
 
-def test_map_toggle_enable_starts_backend_and_loads_assets(map_client):
+def test_explore_map_loads_assets_without_a_toggle(map_client):
     client, fake_manager = map_client
-    response = client.post(
-        "/map/toggle", data={"map_enabled": "1"}, follow_redirects=True
-    )
+    response = client.get("/explore")
     assert response.status_code == 200
-    assert "start" in fake_manager.calls
     assert b"vendor/map/maplibre-gl.css" in response.data
     assert b"vendor/map/maplibre-gl.js" in response.data
     assert b"vendor/map/pmtiles.js" in response.data
     assert b"map.js" in response.data
     assert b"Protomaps \xc2\xa9 OpenStreetMap contributors" in response.data
-    assert b"running and healthy" in response.data
-
-    conn = db.connect(server.DB_PATH)
-    assert db.get_setting(conn, server.MAP_ENABLED_KEY, "0") == "1"
-    conn.close()
+    assert b"Load map backend" not in response.data
+    assert fake_manager.calls == []
 
 
 def test_map_toggle_disable_stops_backend(map_client):
@@ -321,9 +319,14 @@ def test_explore_defaults_to_station_mode_and_offers_fullscreen(map_client):
     assert all(route["endpoint_a_location"]["kind"] == "station" for route in payload["routes"])
 
 
-def test_explore_disabled_map_skips_fullscreen_control(map_client):
+def test_explore_unavailable_map_skips_fullscreen_control(map_client):
     client, _ = map_client
-    response = client.get("/explore")
+    original = server.PMTILES_PATH
+    server.PMTILES_PATH = str(Path(__file__).resolve().parent / "tmp" / "missing.pmtiles")
+    try:
+        response = client.get("/explore")
+    finally:
+        server.PMTILES_PATH = original
     assert response.status_code == 200
     assert b'id="map-fullscreen"' not in response.data
 
@@ -718,7 +721,7 @@ def test_explore_stations_shows_manual_queue_dialog_and_located_adjust(map_clien
     conn.close()
 
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
-    page = client.get("/explore?view=stations").data
+    page = client.get("/fix").data
     assert b'id="manual-queue"' in page
     assert b"Manual mapping queue (1)" in page
     assert b"Place pin on map" in page
@@ -755,7 +758,7 @@ def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     fake_manager.proxy_result = {"features": []}
     client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
     client.post("/map/geocode", data={"station_raw": "1234 N Clark St"})
-    response = client.get("/explore?view=stations")
+    response = client.get("/fix")
     assert response.status_code == 200
     assert b"1234 N Clark St" in response.data
     assert b"Manual override" in response.data
@@ -767,7 +770,7 @@ def test_explore_enabled_shows_unlocated_and_override_form(map_client):
     assert b"Address lookup" not in response.data
 
 
-def test_explore_stations_tab_houses_unlocated_ui(map_client):
+def test_fix_step_houses_unlocated_ui_and_explore_links_once(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)
 
@@ -786,80 +789,61 @@ def test_explore_stations_tab_houses_unlocated_ui(map_client):
     conn.commit()
     conn.close()
 
-    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
+    fix_page = client.get("/fix").data
+    assert b'id="unlocated-table"' in fix_page
+    assert b'id="unlocated-status"' in fix_page
+    assert b"1234 N Clark St" in fix_page
+    assert b"photon-lookup-form" in fix_page
 
-    # The Stations to map tab is offered on every sub-view.
-    for view in ("rides", "routes", "aliases", "stations"):
+    # Explore no longer owns the fix UI. It shows one compact status strip.
+    for view in ("rides", "routes", "aliases"):
         page = client.get(f"/explore?view={view}").data
-        assert b'href="/explore?view=stations"' in page
-        assert b"Stations to map" in page
-
-    # The unlocated table and its forms live only on the stations view.
-    stations_page = client.get("/explore?view=stations").data
-    assert b'id="unlocated-table"' in stations_page
-    assert b'id="unlocated-status"' in stations_page
-    assert b"1234 N Clark St" in stations_page
-    assert b"photon-lookup-form" in stations_page
-
-    rides_page = client.get("/explore").data
-    assert b'id="unlocated-table"' not in rides_page
-    assert b'id="unlocated-status"' not in rides_page
-    assert b"Unlocated locations" not in rides_page
-    assert b"Locations that need fixing" not in rides_page
-
-    # The map card points at the tab instead of duplicating the table.
-    assert b"unlocated raw location" in rides_page
-    assert b'Stations to map</a> tab below' in rides_page
+        assert b'id="unlocated-table"' not in page
+        assert b'id="unlocated-status"' not in page
+        assert b"stations.js" not in page
+        assert b'class="card status-strip"' in page
+        assert b'href="/fix"' in page
+        assert b"station name needing locations" in page
+        assert b"wizard-note" not in page
 
 
-def test_explore_unlocated_banner_progress_and_bulk_controls(map_client):
+def test_fix_step_progress_bulk_controls_and_explore_status_strip(map_client):
     client, fake_manager = map_client
     make_unlocated_endpoint(client)
 
-    page = client.get("/explore?view=stations").data
-    # The banner is prominent on the stations view and every other sub-view.
-    assert b'class="card station-banner"' in page
-    assert b"1 raw location still lacks coordinates" in page
-    assert b"Open Stations to map" in page
-    # Progress header, bulk controls, and failure guidance on the stations view.
+    page = client.get("/fix").data
+    assert b"1 station name needing locations" in page
     assert b'id="unlocated-progress"' in page
     assert b"2 of 3 station names are located so far" in page
     assert b'id="resolve-all-stations"' in page
     assert b"Resolve all remaining" in page
     assert b'id="unlocated-failure-hint"' in page
-    # The sub-tab carries the outstanding count.
-    assert b"Stations to map (1)" in page
-    # The walkthrough script loads on the stations view regardless of the
-    # map backend toggle (this client has the map disabled).
     assert b"stations.js" in page
-    # Soft wizard nudge beside the Next button.
-    assert b'class="hint wizard-note"' in page
-    assert b"1 raw location still unmapped" in page
+    assert b'class="hint wizard-note"' not in page
 
-    rides_page = client.get("/explore").data
-    assert b'class="card station-banner"' in rides_page
-    assert b"wizard-note" in rides_page
-    assert b"Stations to map (1)" in rides_page
-    # The table, bulk controls, and walkthrough script stay on the stations view.
-    assert b'id="resolve-all-stations"' not in rides_page
-    assert b"stations.js" not in rides_page
+    explore_page = client.get("/explore").data
+    assert b'class="card status-strip"' in explore_page
+    assert b"station name needing locations" in explore_page
+    assert b'href="/fix"' in explore_page
+    assert b'id="resolve-all-stations"' not in explore_page
+    assert b"stations.js" not in explore_page
 
 
-def test_explore_without_unlocated_hides_banner_and_bulk_controls(map_client):
+def test_fix_step_without_unlocated_shows_all_clear(map_client):
     client, fake_manager = map_client
-    # one_direction.html's stations are exact snapshot names; with the home
-    # alias assigned, everything resolves offline.
     setup_one_direction(client)
 
-    page = client.get("/explore?view=stations").data
+    page = client.get("/fix").data
     assert b'class="card station-banner"' not in page
     assert b'id="unlocated-progress"' not in page
     assert b'id="resolve-all-stations"' not in page
-    assert b"wizard-note" not in page
-    assert b"Stations to map</a>" in page
+    assert b"Nothing to fix" in page
+    assert b"Continue to Explore" in page
     assert b"All located" in page
-    assert b"nothing needs fixing" not in page  # full-mode success wording
     assert b"Every raw location currently has coordinates." in page
+
+    explore_page = client.get("/explore").data
+    assert b'class="card status-strip"' not in explore_page
 
 
 def test_aliases_map_json_station_and_alias_focus(map_client):
@@ -963,20 +947,20 @@ def test_aliases_map_json_validation(map_client):
     assert "does not exist" in unknown.get_json()["error"]
 
 
-def test_aliases_view_gates_map_assets(map_client):
+def test_aliases_view_gates_map_assets_on_tile_availability(map_client):
     client, fake_manager = map_client
     setup_one_direction(client)
+    original = server.PMTILES_PATH
+    server.PMTILES_PATH = str(Path(__file__).resolve().parent / "tmp" / "missing.pmtiles")
+    try:
+        unavailable = client.get("/explore?view=aliases")
+    finally:
+        server.PMTILES_PATH = original
+    assert unavailable.status_code == 200
+    assert b'class="name-link alias-map-trigger"' in unavailable.data
+    assert b"alias-map-dialog" not in unavailable.data
+    assert b"vendor/map/maplibre-gl.js" not in unavailable.data
 
-    disabled = client.get("/explore?view=aliases")
-    assert disabled.status_code == 200
-    assert b'class="name-link alias-map-trigger"' in disabled.data
-    assert b"data-alias-id=" in disabled.data
-    assert b"data-station-raw=" in disabled.data
-    assert b"alias-map-dialog" not in disabled.data
-    assert b"vendor/map/maplibre-gl.js" not in disabled.data
-    assert b"vendor/map/pmtiles.js" not in disabled.data
-
-    client.post("/map/toggle", data={"map_enabled": "1"}, follow_redirects=True)
     enabled = client.get("/explore?view=aliases")
     assert enabled.status_code == 200
     assert b"alias-map-dialog" in enabled.data
@@ -1045,9 +1029,28 @@ def test_explore_enabled_map_renders_loading_overlay(map_client):
     assert 'id="map-toast-close"' in html
 
 
-def test_explore_disabled_map_omits_loading_overlay(map_client):
+def test_explore_unavailable_map_omits_loading_overlay(map_client):
     client, _ = map_client
-    # Map is off by default; the canvas and its overlay are skipped entirely.
-    html = client.get("/explore").get_data(as_text=True)
+    original = server.PMTILES_PATH
+    server.PMTILES_PATH = str(Path(__file__).resolve().parent / "tmp" / "missing.pmtiles")
+    try:
+        html = client.get("/explore").get_data(as_text=True)
+    finally:
+        server.PMTILES_PATH = original
     assert 'id="map-loading"' not in html
     assert 'class="map-wrap"' not in html
+
+
+def test_fix_full_mode_shows_location_service_status_and_retry(map_client):
+    client, fake_manager = map_client
+    fake_manager.running = True
+    page = client.get("/fix").data
+    assert b"Location service status" in page
+    assert b"The local Photon service is running" in page
+    assert b"Retry location service" in page
+
+    fake_manager.calls = []
+    response = client.post("/fix/geocoder/retry", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/fix#stations"
+    assert fake_manager.calls[:2] == ["stop", "start"]

@@ -20,7 +20,7 @@
             "This build doesn't include the bundled map tiles, so station maps are unavailable.";
         } else {
           notice.innerHTML =
-            "Enable the map backend on the <a href=\"/map\">Map tab</a> to view station maps.";
+            "Map tiles are unavailable in this workspace, so station maps are unavailable.";
         }
       });
     });
@@ -33,7 +33,7 @@
         if (notice) {
           notice.textContent = simpleMode
             ? "Map libraries did not load; reload the app."
-            : "Map libraries did not load; enable the map backend and reload.";
+            : "Map libraries did not load; reload the app.";
         }
       });
     });

@@ -45,7 +45,14 @@ from app.aliases import (
     unassign_station,
     unmapped_stations,
 )
-from app.cost import COST_SETTING_KEYS, cost_context, save_cost_settings
+from app.cost import (
+    COST_SETTING_KEYS,
+    cost_context,
+    cost_generated_at,
+    mark_cost_generated,
+    reset_cost_settings,
+    save_cost_settings,
+)
 from app.ingest import MAX_UPLOAD_BYTES, IngestError, clean_issue, discard_issue, ingest_html
 from app.routes import (
     alias_endpoint_key,
@@ -346,30 +353,39 @@ def wizard_intro_dismiss():
     return redirect(url_for("index"))
 
 
+def _pending_issue_rows(conn) -> list[dict]:
+    pending_rows = db.import_issues(conn, status="pending")
+    pending_issues = []
+    for row in pending_rows:
+        pending_issues.append(
+            {
+                "id": row["id"],
+                "filename": row["filename"],
+                "error_reason": row["error_reason"],
+                "status": row["status"],
+                "cleaned_ride_id": row["cleaned_ride_id"],
+                "raw_html": row["raw_html"],
+                "preview": json.loads(row["parsed_preview"]),
+            }
+        )
+    return pending_issues
+
+
 @app.route("/")
 def index():
     conn = db_conn()
     try:
         imports = db.recent_imports(conn)
-        pending_rows = db.import_issues(conn, status="pending")
-        pending_issues = []
-        for row in pending_rows:
-            preview = json.loads(row["parsed_preview"])
-            pending_issues.append(
-                {
-                    "id": row["id"],
-                    "filename": row["filename"],
-                    "error_reason": row["error_reason"],
-                    "status": row["status"],
-                    "cleaned_ride_id": row["cleaned_ride_id"],
-                    "raw_html": row["raw_html"],
-                    "preview": preview,
-                }
-            )
+        pending_issues = _pending_issue_rows(conn)
+        city_key = active_city()
+        geo.sync_station_locations(conn, city=city_key)
+        conn.commit()
+        unlocated = geo.unlocated_stations(conn, city=city_key)
         return render_template(
             "upload.html",
             imports=imports,
-            pending_issues=pending_issues,
+            pending_issue_count=len(pending_issues),
+            unlocated_count=len(unlocated),
             show_intro=not wizard.intro_seen(),
             has_imports=bool(imports),
         )
@@ -384,12 +400,9 @@ def upload_page():
         if uploaded is None or not uploaded.filename:
             flash("Choose an HTML file to upload.", "error")
             return redirect(url_for("index"))
-        city = request.form.get("city") or active_city()
-        if not cities.is_valid_city(city):
-            flash("Choose a supported bike-share system before uploading.", "error")
-            return redirect(url_for("index"))
-        # The upload picker labels the import AND switches the active city.
-        session[CITY_SESSION_KEY] = city
+        # Uploads always target the active city workspace; the header city
+        # switcher is the single place to choose a city.
+        city = active_city()
         raw = uploaded.read()
         try:
             html = raw.decode("utf-8")
@@ -406,6 +419,56 @@ def upload_page():
         flash(result["message"], "error" if result["status"] == "duplicate_import" else "message")
         return redirect(url_for("index"))
     return redirect(url_for("index"))
+
+
+@app.route("/fix")
+def fix_page():
+    """Fix data step: ride-card cleanup and station locating in one queue."""
+    conn = db_conn()
+    try:
+        city_key = active_city()
+        geo.sync_station_locations(conn, city=city_key)
+        conn.commit()
+        pending_issues = _pending_issue_rows(conn)
+        unlocated = geo.unlocated_stations(conn, city=city_key)
+        queued_unlocated = [item for item in unlocated if item.get("manual_queue")]
+        pending_unlocated = [item for item in unlocated if not item.get("manual_queue")]
+        located_stations = geo.located_stations(conn, city=city_key)
+        map_available = map_tiles_available()
+        map_min_zoom, map_max_zoom = map_zoom_bounds()
+        backend_status = None if SIMPLE_MODE else get_geocoder().status()
+        return render_template(
+            "fix.html",
+            pending_issues=pending_issues,
+            unlocated=unlocated,
+            queued_unlocated=queued_unlocated,
+            pending_unlocated=pending_unlocated,
+            located_stations=located_stations,
+            location_progress=geo.location_progress(conn),
+            map_enabled=map_available,
+            map_available=map_available,
+            map_min_zoom=map_min_zoom,
+            map_max_zoom=map_max_zoom,
+            backend_status=backend_status,
+        )
+    finally:
+        conn.close()
+
+
+@full_app_route("/fix/geocoder/retry", methods=["POST"])
+def fix_geocoder_retry():
+    """Restart the local Photon service from Fix data (full mode only)."""
+    geocoder = get_geocoder()
+    geocoder.stop()
+    status = geocoder.start()
+    if status.get("healthy") and not status.get("error"):
+        flash("Location service restarted and is healthy.", "message")
+    else:
+        message = "Location service restart failed."
+        if status.get("error"):
+            message += f" {status['error']}"
+        flash(message, "error")
+    return redirect(url_for("fix_page", _anchor="stations"))
 
 
 @app.route("/city/select", methods=["GET", "POST"])
@@ -437,7 +500,9 @@ def explore_page():
     conn = db_conn()
     try:
         view = request.args.get("view")
-        if view not in {"rides", "routes", "aliases", "stations"}:
+        if view == "stations":
+            return redirect(url_for("fix_page", _anchor="stations"))
+        if view not in {"rides", "routes", "aliases"}:
             view = "rides"
 
         rebuild_routes_if_needed(conn)
@@ -445,18 +510,11 @@ def explore_page():
         geo.sync_station_locations(conn, city=active_city())
         conn.commit()
 
+        # Both modes show the map whenever tiles are available. The geocoder
+        # starts on demand when a lookup needs it; there is no routine toggle.
         map_available = map_tiles_available()
-        if SIMPLE_MODE:
-            # The simple app has no map-backend toggle: bundled tiles mean the
-            # map is always on, even if a stale DB still says map_enabled=0.
-            enabled = map_available
-            backend_status = None
-        else:
-            enabled = db.get_setting(conn, MAP_ENABLED_KEY, "0") == "1"
-            if enabled:
-                backend_status = get_geocoder().start()
-            else:
-                backend_status = get_geocoder().stop()
+        enabled = map_available
+        backend_status = None if SIMPLE_MODE else get_geocoder().status()
 
         route_mode = request.args.get("route_mode", "station")
         if route_mode not in {"alias", "station"}:
@@ -535,25 +593,8 @@ def explore_page():
             reverse=True,
         )
 
-        issue_rows = db.ride_issues(conn, import_id)
-        issues = []
-        for row in issue_rows:
-            preview = json.loads(row["parsed_preview"])
-            issues.append(
-                {
-                    "id": row["id"],
-                    "filename": row["filename"],
-                    "error_reason": row["error_reason"],
-                    "status": row["status"],
-                    "cleaned_ride_id": row["cleaned_ride_id"],
-                    "preview": preview,
-                }
-            )
-
         rides_page_arg = request.args.get("page", type=int) if view == "rides" else None
-        issue_page_arg = request.args.get("issue_page", type=int) if view == "rides" else None
         sliced_rides, rides_page_info = paginate(rides, rides_page_arg)
-        sliced_issues, issues_page_info = paginate(issues, issue_page_arg)
 
         # Routes sub-view data.
         routes = get_routes(
@@ -577,19 +618,15 @@ def explore_page():
         map_min_zoom, map_max_zoom = map_zoom_bounds()
         city_key = active_city()
         unlocated = geo.unlocated_stations(conn, city=city_key)
-        queued_unlocated = [item for item in unlocated if item.get("manual_queue")]
-        pending_unlocated = [item for item in unlocated if not item.get("manual_queue")]
-        located_stations = geo.located_stations(conn, city=city_key)
+        pending_issue_count = len(_pending_issue_rows(conn))
         return render_template(
             "explore.html",
             view=view,
             rides=sliced_rides,
-            issues=sliced_issues,
             import_options=import_options,
             selected_import_id=import_id,
             selected_import_filename=selected_import_filename,
             rides_page_info=rides_page_info,
-            issues_page_info=issues_page_info,
             routes=sliced_routes,
             routes_page_info=routes_page_info,
             endpoint_options=options,
@@ -608,10 +645,7 @@ def explore_page():
             map_max_zoom=map_max_zoom,
             backend_status=backend_status,
             unlocated=unlocated,
-            queued_unlocated=queued_unlocated,
-            pending_unlocated=pending_unlocated,
-            located_stations=located_stations,
-            location_progress=geo.location_progress(conn),
+            pending_issue_count=pending_issue_count,
             pivot_label=get_pivot_label(conn),
         )
     finally:
@@ -961,8 +995,8 @@ def review_undo(route_id):
 
 @app.route("/issues")
 def issues_page():
-    """Redirect shim: quarantine cleanup now lives on the Upload step."""
-    return redirect(url_for("index", _anchor="data-cleanup"))
+    """Redirect shim: cleanup now lives on the Fix data step."""
+    return redirect(url_for("fix_page", _anchor="ride-cards"))
 
 
 @app.route("/issues/<int:issue_id>/clean", methods=["POST"])
@@ -972,7 +1006,7 @@ def issue_clean(issue_id):
         flash(f"Issue cleaned into ride {result['ride_id']}.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("index", _anchor="data-cleanup"))
+    return redirect(url_for("fix_page", _anchor="ride-cards"))
 
 
 @app.route("/issues/<int:issue_id>/discard", methods=["POST"])
@@ -982,7 +1016,7 @@ def issue_discard(issue_id):
         flash("Issue discarded but retained in import issues.", "message")
     except IngestError as exc:
         flash(str(exc), "error")
-    return redirect(url_for("index", _anchor="data-cleanup"))
+    return redirect(url_for("fix_page", _anchor="ride-cards"))
 
 
 @app.route("/map")
@@ -1252,7 +1286,7 @@ def station_location_override(station_raw):
                 flash(str(exc), "error")
     finally:
         conn.close()
-    return redirect(url_for("explore_page", _anchor="map-card"))
+    return redirect(url_for("fix_page", _anchor="stations"))
 
 
 @app.route("/zips/<zip_code>.json")
@@ -1313,7 +1347,7 @@ def station_location_lookup(station_raw):
             flash(message, "message" if ok else "error")
     finally:
         conn.close()
-    return redirect(url_for("explore_page", _anchor="map-card"))
+    return redirect(url_for("fix_page", _anchor="stations"))
 
 
 @simple_only_route("/geocode/pack/download", methods=["POST"])
@@ -1335,7 +1369,7 @@ def geocode_pack_download():
         if ajax:
             return jsonify({"ok": False, "error": str(exc)}), 502
         flash(str(exc), "error")
-        return redirect(url_for("explore_page", view="stations"))
+        return redirect(url_for("fix_page", _anchor="stations"))
     message = f"Offline locations for {cfg.label} are ready ({path.stat().st_size // (1024 * 1024)} MB)."
     if ajax:
         return jsonify(
@@ -1347,7 +1381,7 @@ def geocode_pack_download():
             }
         )
     flash(message, "message")
-    return redirect(url_for("explore_page", view="stations"))
+    return redirect(url_for("fix_page", _anchor="stations"))
 
 
 @app.route("/version")
@@ -1435,22 +1469,32 @@ def cost_page():
     city = active_city()
     try:
         if request.method == "POST":
+            action = request.form.get("action", "generate")
+            page = request.form.get("page", type=int)
+            if action == "reset":
+                reset_cost_settings(conn, city)
+                conn.commit()
+                flash("Cost assumptions reset to city defaults. Generate a prediction when ready.", "message")
+                return redirect(url_for("cost_page"))
             values = {
                 key: request.form.get(key) or None
                 for key in COST_SETTING_KEYS
             }
             try:
                 save_cost_settings(conn, values, city)
+                mark_cost_generated(conn)
                 conn.commit()
-                flash("Cost settings saved.", "message")
+                flash("Cost prediction generated.", "message")
             except ValueError as exc:
                 flash(str(exc), "error")
-            page = request.form.get("page", type=int)
-            return redirect(url_for("cost_page", page=page))
+                return redirect(url_for("cost_page", page=page))
+            return redirect(url_for("cost_page", page=page, _anchor="prediction"))
 
         rebuild_routes_if_needed(conn)
         conn.commit()
         context = cost_context(conn, city)
+        context["generated_at"] = cost_generated_at(conn)
+        context["generated"] = bool(context["generated_at"])
         page = request.args.get("page", type=int)
         sliced_routes, page_info = paginate(context["future_routes"], page)
         context["future_routes"] = sliced_routes
