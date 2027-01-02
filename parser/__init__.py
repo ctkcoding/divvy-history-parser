@@ -1,1 +1,1 @@
-"""Reusable Divvy ride-history parsing package."""
+"""Reusable bike-share ride-history parsing package."""

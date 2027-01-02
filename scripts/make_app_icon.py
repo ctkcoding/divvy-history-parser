@@ -1,4 +1,4 @@
-"""Generate the placeholder app icons (assets/divvy-icon.icns + .ico).
+"""Generate the placeholder app icons (assets/bikeshare-icon.icns + .ico).
 
 PyInstaller's built-in default icons are missing from some installations, and
 the simple app bundle needs explicit icons (the macOS .app takes the .icns,
@@ -19,9 +19,9 @@ import zlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ICONSET = REPO_ROOT / "build" / "tmp" / "divvy-icon.iconset"
-OUTPUT_ICNS = REPO_ROOT / "assets" / "divvy-icon.icns"
-OUTPUT_ICO = REPO_ROOT / "assets" / "divvy-icon.ico"
+ICONSET = REPO_ROOT / "build" / "tmp" / "bikeshare-icon.iconset"
+OUTPUT_ICNS = REPO_ROOT / "assets" / "bikeshare-icon.icns"
+OUTPUT_ICO = REPO_ROOT / "assets" / "bikeshare-icon.ico"
 
 # Standard iconset slot sizes (pixels).
 SIZES = {

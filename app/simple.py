@@ -1,14 +1,15 @@
-"""Entry point for the packaged simple Divvy History app.
+"""Entry point for the packaged simple Bikeshare History app.
 
 Runs the same Flask wizard as the containerized app with a user-writable
 data folder and no Java/Photon backend: downloaded open-geocode packs serve
 cities offline, falling back to the public Photon geocoder when a city's
 pack is not present.
 The app opens in its own native window (system webview via pywebview:
-WKWebView on macOS, WebView2 on Windows); ``DIVVY_HEADLESS=1`` falls back
-to serving loopback-only HTTP and opening the default browser, which is
-what the CI smoke test uses. Designed to run frozen under PyInstaller
-(double-clickable bundle) or directly from the repository for development.
+WKWebView on macOS, WebView2 on Windows); ``BIKESHARE_HEADLESS=1`` (or the
+legacy ``DIVVY_HEADLESS=1``) falls back to serving loopback-only HTTP and
+opening the default browser, which is what the CI smoke test uses. Designed
+to run frozen under PyInstaller (double-clickable bundle) or directly from
+the repository for development.
 """
 
 from __future__ import annotations
@@ -32,11 +33,11 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from app import cities
+from app import branding, cities
 
-APP_MARKER = "divvy-history"
+APP_MARKER = branding.APP_MARKER
 DEFAULT_PORT = 8765
-WINDOW_TITLE = "Divvy History"
+WINDOW_TITLE = branding.APP_NAME
 WINDOW_SIZE = (1180, 820)
 WINDOW_MIN_SIZE = (900, 600)
 
@@ -50,14 +51,28 @@ def _resource_root() -> Path:
 
 
 def _data_dir() -> Path:
-    """``~/DivvyHistory`` (or ``%USERPROFILE%\\DivvyHistory``); env-overridable."""
-    override = os.environ.get("DIVVY_DATA_DIR")
+    """``~/BikeshareHistory`` (or ``%USERPROFILE%\\BikeshareHistory``); env-overridable.
+
+    If the legacy ``~/DivvyHistory`` folder exists and the new folder does not,
+    rename it atomically so existing databases and packs carry over. If the
+    rename fails, keep using the legacy folder rather than losing access.
+    """
+    override = branding.env_value("DATA_DIR")
     if override:
         path = Path(override).expanduser()
-    elif os.name == "nt":
-        path = Path(os.environ.get("USERPROFILE") or str(Path.home())) / "DivvyHistory"
     else:
-        path = Path.home() / "DivvyHistory"
+        home = (
+            Path(os.environ.get("USERPROFILE") or str(Path.home()))
+            if os.name == "nt"
+            else Path.home()
+        )
+        path = home / branding.DATA_DIR_NAME
+        legacy = home / branding.LEGACY_DATA_DIR_NAME
+        if not path.exists() and legacy.exists():
+            try:
+                legacy.rename(path)
+            except OSError:
+                path = legacy
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -96,10 +111,15 @@ def _bundle_tiles(resource_root: Path) -> dict[str, Path]:
 
 def _configure() -> dict[str, Path]:
     """Set environment before ``app.server`` is imported. Returns city->tiles."""
-    os.environ["DIVVY_SIMPLE_MODE"] = "1"
+    os.environ["BIKESHARE_SIMPLE_MODE"] = "1"
     data = _data_dir()
-    os.environ.setdefault("DIVVY_DB_PATH", str(data / "divvy.db"))
-    os.environ.setdefault("DIVVY_GEOCODE_DIR", str(data / "geocode"))
+    os.environ.setdefault(
+        "BIKESHARE_DB_PATH", branding.env_value("DB_PATH") or str(data / "divvy.db")
+    )
+    os.environ.setdefault(
+        "BIKESHARE_GEOCODE_DIR",
+        branding.env_value("GEOCODE_DIR") or str(data / "geocode"),
+    )
     tiles = _bundle_tiles(_resource_root())
     if tiles:
         # Chicago's archive drives PMTILES_PATH; the server derives the other
@@ -131,13 +151,13 @@ def _seed(server, tiles: dict[str, Path]) -> None:
 
 
 def _probe_existing(port: int) -> bool:
-    """True when a Divvy History app already answers on this port."""
+    """True when a Bikeshare History app already answers on this port."""
     try:
         with urllib.request.urlopen(
             f"http://127.0.0.1:{port}/version", timeout=1.5
         ) as response:
             data = json.loads(response.read().decode("utf-8"))
-        return data.get("app") == APP_MARKER
+        return branding.is_app_marker(data.get("app"))
     except (urllib.error.URLError, OSError, TimeoutError, ValueError):
         return False
 
@@ -156,12 +176,12 @@ def _pick_port(preferred: int) -> int:
 
 def _headless() -> bool:
     """True when the native window is disabled (CI smoke test / debugging)."""
-    return os.environ.get("DIVVY_HEADLESS") == "1"
+    return branding.env_flag("HEADLESS")
 
 
 def _browser_enabled() -> bool:
     """False when the smoke test / CI disables browser launching."""
-    return os.environ.get("DIVVY_NO_BROWSER") != "1"
+    return branding.env_value("NO_BROWSER") != "1"
 
 
 def _wait_for_server(url: str, timeout: float = 30.0) -> bool:
@@ -171,7 +191,7 @@ def _wait_for_server(url: str, timeout: float = 30.0) -> bool:
         try:
             with urllib.request.urlopen(f"{url}/version", timeout=0.5) as response:
                 data = json.loads(response.read().decode("utf-8"))
-            if data.get("app") == APP_MARKER:
+            if branding.is_app_marker(data.get("app")):
                 return True
         except (urllib.error.URLError, OSError, TimeoutError, ValueError):
             time.sleep(0.25)
@@ -207,7 +227,7 @@ def _announce(url: str, server) -> None:
     if sys.stdout is None:
         return
     print("=" * 62)
-    print("  Divvy History is running.")
+    print(f"  {branding.APP_NAME} is running.")
     print(f"  Open in a browser:  {url}")
     print(f"  Your data folder:   {Path(server.DB_PATH).parent}")
     print("  Use the Quit button at the bottom of any page to stop.")
@@ -251,7 +271,7 @@ def _handle_existing_instance(preferred: int) -> None:
     url = f"http://127.0.0.1:{preferred}"
     if _headless():
         if sys.stdout is not None:
-            print(f"Divvy History is already running at {url}.")
+            print(f"{branding.APP_NAME} is already running at {url}.")
         if _browser_enabled():
             webbrowser.open(url)
         return
@@ -284,7 +304,7 @@ def main() -> None:
     atexit.register(geocoder.cleanup)
     _seed(server, tiles)
 
-    preferred = int(os.environ.get("DIVVY_PORT", str(DEFAULT_PORT)))
+    preferred = int(branding.env_value("PORT", str(DEFAULT_PORT)) or str(DEFAULT_PORT))
     if _probe_existing(preferred):
         # Another instance owns the port; show it rather than exiting
         # silently (a frozen windowed app has no console to print to).
@@ -303,7 +323,7 @@ def main() -> None:
     threading.Thread(target=_run_server, args=(server, port), daemon=True).start()
     if not _wait_for_server(url):
         if sys.stderr is not None:
-            print("Divvy History failed to start its local server.", file=sys.stderr)
+            print(f"{branding.APP_NAME} failed to start its local server.", file=sys.stderr)
         raise SystemExit(1)
 
     try:

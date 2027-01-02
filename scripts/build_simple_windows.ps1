@@ -1,11 +1,11 @@
-# Build the Windows simple app artifact (DivvyHistory.exe + zip).
+# Build the Windows simple app artifact (BikeshareHistory.exe + zip).
 #
 # Run from the repo root:
 #   scripts/build_simple_windows.ps1 [-SkipTests] [-Version 1.2.3]
 #
 # Steps: install deps -> fetch pinned og binary -> pytest (unless -SkipTests)
 # -> stamp version -> PyInstaller onedir .exe (windowed; native app window)
-# -> artifact smoke test -> dist-zips\DivvyHistory-<version>-Windows.zip
+# -> artifact smoke test -> dist-zips\BikeshareHistory-<version>-Windows.zip
 # (app + README + extension).
 
 param(
@@ -62,15 +62,15 @@ path.write_text(
   Move-Item -Force "$VersionFile.bak" $VersionFile
 }
 
-$Exe = Join-Path $Root "dist/DivvyHistory/DivvyHistory.exe"
+$Exe = Join-Path $Root "dist/BikeshareHistory/BikeshareHistory.exe"
 if (-not (Test-Path $Exe)) { throw "expected binary at $Exe" }
 
 # The committed zoom 11-13 tile archive should ride along in the bundle;
-# DIVVY_WITH_MAP=0 (or a missing artifact) ships without the offline map.
+# BIKESHARE_WITH_MAP=0 (or a missing artifact) ships without the offline map.
 $SmokeArgs = @("--exe", $Exe, "--version", $Version, "--no-browser")
-$WithMap = if ($env:DIVVY_WITH_MAP) { $env:DIVVY_WITH_MAP } else { "1" }
+$WithMap = if ($env:BIKESHARE_WITH_MAP) { $env:BIKESHARE_WITH_MAP } elseif ($env:DIVVY_WITH_MAP) { $env:DIVVY_WITH_MAP } else { "1" }
 if ($WithMap -eq "0") {
-  Write-Host "DIVVY_WITH_MAP=0: building without bundled map tiles."
+  Write-Host "BIKESHARE_WITH_MAP=0: building without bundled map tiles."
   $SmokeArgs += "--no-tiles"
 }
 elseif (-not (Test-Path (Join-Path $Root "app/data/simple/chicago_simple.pmtiles"))) {
@@ -83,14 +83,14 @@ if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 
 $Stage = Join-Path $Root "build/tmp/package-windows"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-$Inner = Join-Path $Stage "DivvyHistory-Windows"
+$Inner = Join-Path $Stage "BikeshareHistory-Windows"
 New-Item -ItemType Directory -Path $Inner | Out-Null
-Copy-Item -Recurse (Join-Path $Root "dist/DivvyHistory") (Join-Path $Inner "DivvyHistory")
+Copy-Item -Recurse (Join-Path $Root "dist/BikeshareHistory") (Join-Path $Inner "BikeshareHistory")
 Copy-Item (Join-Path $Root "README-START-HERE.md") $Inner
 Copy-Item -Recurse (Join-Path $Root "web-extension") (Join-Path $Inner "browser-extension")
 New-Item -ItemType Directory -Path (Join-Path $Root "dist-zips") | Out-Null
-$Zip = Join-Path $Root "dist-zips/DivvyHistory-$Version-Windows.zip"
+$Zip = Join-Path $Root "dist-zips/BikeshareHistory-$Version-Windows.zip"
 if (Test-Path $Zip) { Remove-Item -Force $Zip }
 Compress-Archive -Path $Inner -DestinationPath $Zip
 
-Write-Host "Built dist-zips/DivvyHistory-$Version-Windows.zip"
+Write-Host "Built dist-zips/BikeshareHistory-$Version-Windows.zip"

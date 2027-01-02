@@ -3,7 +3,7 @@
 {% block content %}
 {% if show_intro %}
 <section class="card intro-card" id="first-run">
-  <h2>{% if simple_mode %}Start here{% else %}Welcome to Divvy History{% endif %}</h2>
+  <h2>{% if simple_mode %}Start here{% else %}Welcome to {{ app_name }}{% endif %}</h2>
   {% if simple_mode %}
   <p class="hint">
     Install the included browser extension (in the <code>browser-extension</code>

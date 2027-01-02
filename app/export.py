@@ -190,7 +190,7 @@ def build_kml(conn: sqlite3.Connection) -> str:
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<kml xmlns="http://www.opengis.net/kml/2.2">',
         "<Document>",
-        "<name>Divvy History</name>",
+        "<name>Bikeshare History</name>",
         "<Style id=\"route-active\">",
         "<LineStyle><color>ff00c8ff</color><width>3</width></LineStyle>",
         "</Style>",

@@ -1,4 +1,4 @@
-/* Offline Chicago map for Divvy routes.
+/* Offline map for bike-share routes.
    MapLibre GL JS and the Protomaps PMTiles reader are vendored locally; the style
    loads from /static/vendor/map/style.json and tiles come from the Flask route
    /map/tiles.pmtiles. No external map or geocoder requests are made. */
@@ -806,9 +806,9 @@
 
     var popup = new maplibregl.Popup({ closeButton: true, maxWidth: 360 });
     function clickHandler(layerId, renderer) {
-      if (map._divvyClickHandlers && map._divvyClickHandlers[layerId]) return;
-      map._divvyClickHandlers = map._divvyClickHandlers || {};
-      map._divvyClickHandlers[layerId] = true;
+      if (map._clickHandlers && map._clickHandlers[layerId]) return;
+      map._clickHandlers = map._clickHandlers || {};
+      map._clickHandlers[layerId] = true;
       map.on("click", layerId, function (event) {
         var properties = event.features[0].properties;
         popup

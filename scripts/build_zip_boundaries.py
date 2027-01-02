@@ -77,7 +77,7 @@ def download_source(source: str, scratch_dir: Path) -> Path:
     if not target.exists():
         print(f"Downloading {source} …")
         request = urllib.request.Request(
-            source, headers={"User-Agent": "divvy-history-parser zip boundaries"}
+            source, headers={"User-Agent": "bikeshare-history-parser zip boundaries"}
         )
         with urllib.request.urlopen(
             request, timeout=300, context=_ssl_context()

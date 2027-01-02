@@ -1,4 +1,4 @@
-"""Session-tracked wizard navigation for the local Divvy history app.
+"""Session-tracked wizard navigation for the local Bikeshare History app.
 
 The wizard replaces the flat tab navigation with a guided one-step-at-a-time
 flow: Upload → Fix data (ride cards and station locations) → Explore (map plus

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 from app import db
 from app.db import connect, init_db
@@ -18,14 +19,14 @@ def test_station_locations_and_settings_schema(memory_db):
         """
         INSERT INTO station_locations (
             station_raw, latitude, longitude, source, confidence
-        ) VALUES ('Example Ave & Sample St', 41.9, -87.6, 'divvy_snapshot', 'exact')
+        ) VALUES ('Example Ave & Sample St', 41.9, -87.6, 'system_snapshot', 'exact')
         """
     )
     memory_db.commit()
     row = memory_db.execute(
         "SELECT * FROM station_locations WHERE station_raw = 'Example Ave & Sample St'"
     ).fetchone()
-    assert row["source"] == "divvy_snapshot"
+    assert row["source"] == "system_snapshot"
     assert row["confidence"] == "exact"
 
     try:
@@ -40,6 +41,82 @@ def test_station_locations_and_settings_schema(memory_db):
         assert "CHECK constraint failed" in str(exc)
     else:
         raise AssertionError("expected source CHECK constraint failure")
+
+
+def test_init_db_migrates_legacy_snapshot_source(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """
+        CREATE TABLE station_locations (
+            station_raw TEXT PRIMARY KEY,
+            latitude REAL,
+            longitude REAL,
+            source TEXT NOT NULL
+                CHECK (source IN ('divvy_snapshot', 'photon', 'manual', 'unlocated')),
+            confidence TEXT,
+            geocode_error TEXT,
+            geocoded_at TEXT,
+            manual_queue INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO station_locations (
+            station_raw, latitude, longitude, source, confidence, manual_queue
+        ) VALUES
+            ('Legacy Snapshot St', 41.9, -87.6, 'divvy_snapshot', 'exact', 0),
+            ('Queued Snapshot St', 41.8, -87.7, 'divvy_snapshot', 'exact', 1),
+            ('Photon St', 41.7, -87.8, 'photon', 'geocoded', 0)
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    conn = connect(db_path)
+    try:
+        init_db(conn)
+        rows = {
+            row["station_raw"]: dict(row)
+            for row in conn.execute("SELECT * FROM station_locations").fetchall()
+        }
+        assert rows["Legacy Snapshot St"]["source"] == "system_snapshot"
+        assert rows["Legacy Snapshot St"]["manual_queue"] == 0
+        assert rows["Queued Snapshot St"]["source"] == "system_snapshot"
+        assert rows["Queued Snapshot St"]["manual_queue"] == 1
+        assert rows["Photon St"]["source"] == "photon"
+
+        table_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'station_locations'"
+        ).fetchone()["sql"]
+        assert "'divvy_snapshot'" not in table_sql
+        assert "'system_snapshot'" in table_sql
+
+        conn.execute(
+            "INSERT INTO station_locations (station_raw, source) VALUES ('New St', 'system_snapshot')"
+        )
+        conn.commit()
+        try:
+            conn.execute(
+                "INSERT INTO station_locations (station_raw, source) VALUES ('Old St', 'divvy_snapshot')"
+            )
+        except sqlite3.IntegrityError as exc:
+            assert "CHECK constraint failed" in str(exc)
+        else:
+            raise AssertionError("expected legacy source CHECK constraint failure")
+
+        # Idempotent second initialization leaves the migrated table intact.
+        init_db(conn)
+        assert (
+            conn.execute(
+                "SELECT source FROM station_locations WHERE station_raw = 'Legacy Snapshot St'"
+            ).fetchone()["source"]
+            == "system_snapshot"
+        )
+    finally:
+        conn.close()
 
 
 def test_app_settings_get_and_set(memory_db):

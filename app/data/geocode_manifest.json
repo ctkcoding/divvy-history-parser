@@ -10,7 +10,7 @@
   "packs": {
     "chicago": {
       "asset": "chicago.ogp",
-      "url": "https://github.com/ctkcoding/divvy-history-parser/releases/download/geocode-data-v1/chicago.ogp",
+      "url": "https://github.com/ctkcoding/bikeshare-history-parser/releases/download/geocode-data-v1/chicago.ogp",
       "sha256": "f2e89d6dfd2160f5fe4d36d7556d0396f31c12c1753b6e0c0afd7025d0497b35",
       "size": 29344968,
       "source": "https://download.bbbike.org/osm/bbbike/Chicago/Chicago.osm.pbf",
@@ -18,7 +18,7 @@
     },
     "nyc": {
       "asset": "nyc.ogp",
-      "url": "https://github.com/ctkcoding/divvy-history-parser/releases/download/geocode-data-v1/nyc.ogp",
+      "url": "https://github.com/ctkcoding/bikeshare-history-parser/releases/download/geocode-data-v1/nyc.ogp",
       "sha256": "07d0469222db5a4d00938c043bd79fcc8d5f756f03a200ceda80d7615bba326e",
       "size": 57507591,
       "source": "https://download.bbbike.org/osm/bbbike/NewYork/NewYork.osm.pbf",
@@ -26,7 +26,7 @@
     },
     "dc": {
       "asset": "dc.ogp",
-      "url": "https://github.com/ctkcoding/divvy-history-parser/releases/download/geocode-data-v1/dc.ogp",
+      "url": "https://github.com/ctkcoding/bikeshare-history-parser/releases/download/geocode-data-v1/dc.ogp",
       "sha256": "0a80efd8f62f56ccfb4f8237e891cc836ea108eae54812b4487a392fe4fda94c",
       "size": 24129104,
       "source": "https://download.bbbike.org/osm/bbbike/WashingtonDC/WashingtonDC.osm.pbf",

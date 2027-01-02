@@ -3,9 +3,9 @@
 <section class="card">
   <h2>{% if simple_mode %}Station groups{% else %}Station aliases{% endif %}</h2>
   {% if simple_mode %}
-  <p>A station group collects the Divvy stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
+  <p>A station group collects the {{ city.system }} stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
   {% else %}
-  <p>An alias groups the Divvy stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
+  <p>An alias groups the {{ city.system }} stations near one place — like home or work — that all serve that same spot. When you're biking they're interchangeable, so rides to or from “home” count together as one route no matter which nearby station you used.</p>
   {% endif %}
 </section>
 

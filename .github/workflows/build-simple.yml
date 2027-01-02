@@ -142,7 +142,7 @@ jobs:
         run: bash scripts/build_simple_macos.sh --skip-tests --version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: DivvyHistory-macOS
+          name: BikeshareHistory-macOS
           path: dist-zips/*.zip
 
   build-windows:
@@ -179,7 +179,7 @@ jobs:
         run: ./scripts/build_simple_windows.ps1 -SkipTests -Version "${{ steps.build_version.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: DivvyHistory-Windows
+          name: BikeshareHistory-Windows
           path: dist-zips/*.zip
 
   release:
@@ -226,7 +226,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.decision.outputs.tag }}
-          NOTES: "Divvy History simple app — double-clickable build for macOS and Windows. See README-START-HERE.md inside each zip for setup steps."
+          NOTES: "Bikeshare History simple app — double-clickable build for macOS and Windows. See README-START-HERE.md inside each zip for setup steps."
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-zips/*.zip README-START-HERE.md --clobber

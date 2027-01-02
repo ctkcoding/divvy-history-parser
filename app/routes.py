@@ -100,7 +100,7 @@ def canonical_endpoint_pair(
 def parse_ride_start_datetime(date_raw: str | None, start_time_raw: str | None) -> datetime | None:
     """Parse a ride date and start time into a naive local datetime.
 
-    Divvy dates look like ``March 3, 2024`` and times like ``Started at
+    Ride dates look like ``March 3, 2024`` and times like ``Started at
     5:15 PM``. No UTC conversion or daylight-saving shift is applied; values
     remain Chicago/Central local as shown in the source HTML.
     """

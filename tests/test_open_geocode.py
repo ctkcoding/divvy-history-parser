@@ -682,7 +682,7 @@ def test_download_pack_verifies_hash_size_and_progress(monkeypatch, tmp_path):
     assert timeout == 30
     assert context == "ctx"
     headers = {key.lower(): value for key, value in request.header_items()}
-    assert "divvy-history" in headers["user-agent"]
+    assert "bikeshare-history" in headers["user-agent"]
 
 
 def test_download_pack_rejects_bad_hash_size_and_http_errors(monkeypatch, tmp_path):
@@ -764,7 +764,7 @@ def test_committed_manifest_lists_all_city_packs():
 
 
 def test_env_overrides_for_pack_dir_and_binary(monkeypatch, tmp_path):
-    monkeypatch.setenv("DIVVY_GEOCODE_DIR", str(tmp_path / "packs"))
+    monkeypatch.setenv("BIKESHARE_GEOCODE_DIR", str(tmp_path / "packs"))
     monkeypatch.setenv("OG_BIN", str(tmp_path / "bin" / "og"))
     assert open_geocode.default_pack_dir() == tmp_path / "packs"
     assert open_geocode.default_bin_path() == tmp_path / "bin" / "og"

@@ -25,7 +25,7 @@ def seed(conn):
     )
     conn.execute(
         "INSERT INTO station_locations (station_raw, latitude, longitude, source) "
-        "VALUES ('A St & 1 St', 41.9, -87.6, 'divvy_snapshot')"
+        "VALUES ('A St & 1 St', 41.9, -87.6, 'system_snapshot')"
     )
     conn.execute(
         "INSERT INTO station_locations (station_raw, latitude, longitude, source) "

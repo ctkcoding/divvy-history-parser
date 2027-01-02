@@ -111,9 +111,8 @@ CITY_ORDER: tuple[str, ...] = ("chicago", "nyc", "dc")
 
 DEFAULT_CITY = "chicago"
 
-# The legacy ``divvy_snapshot`` source value is kept for all cities and
-# reinterpreted as "bundled system snapshot" to avoid a table rebuild.
-SNAPSHOT_SOURCE = "divvy_snapshot"
+# Bundled station-snapshot source value, used for every city.
+SNAPSHOT_SOURCE = "system_snapshot"
 
 
 def get_city(key: str | None) -> CityConfig:

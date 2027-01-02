@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Backfill price breakdown columns for already imported Divvy HTML captures."""
+"""Backfill price breakdown columns for already imported ride-history HTML captures."""
 
 from __future__ import annotations
 

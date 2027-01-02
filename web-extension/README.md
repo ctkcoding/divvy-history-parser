@@ -2,7 +2,7 @@
 
 A minimal Chromium/Firefox extension that expands bike‑share ride cards and
 downloads the full HTML of the ride‑history page so the companion
-[divvy‑history‑parser](../README.md) app can parse it locally. All three
+[bikeshare-history-parser](../README.md) app can parse it locally. All three
 supported systems — Divvy (Chicago), Citi Bike (New York City), and Capital
 Bikeshare (Washington, DC) — are Lyft‑operated portals that serve the same
 ride‑history page, so one extension covers every city. It requires Chrome 121+
@@ -51,7 +51,7 @@ still loads and works.
    `<page title>-<timestamp>.html` — for example
    `Ride history _ Divvy-1735000000000.html`.
 
-Upload that file in the divvy‑history‑parser app and choose the matching city
+Upload that file in the bikeshare-history-parser app and choose the matching city
 system so the import lands in the right workspace (see the
 [README](../README.md)).
 

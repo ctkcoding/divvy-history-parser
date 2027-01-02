@@ -1,7 +1,7 @@
 """Tests for simple (packaged) mode wiring in app/server.py.
 
-The module reads DIVVY_SIMPLE_MODE at import time, so these tests reload the
-server module with the env var set, then restore full mode afterwards.
+The module reads BIKESHARE_SIMPLE_MODE at import time, so these tests reload
+the server module with the env var set, then restore full mode afterwards.
 """
 
 import importlib
@@ -19,8 +19,8 @@ from tests.helpers import load_fixture
 
 @pytest.fixture
 def simple_server(monkeypatch, tmp_path):
-    monkeypatch.setenv("DIVVY_SIMPLE_MODE", "1")
-    monkeypatch.setenv("DIVVY_DB_PATH", str(tmp_path / "divvy.db"))
+    monkeypatch.setenv("BIKESHARE_SIMPLE_MODE", "1")
+    monkeypatch.setenv("BIKESHARE_DB_PATH", str(tmp_path / "divvy.db"))
     module = importlib.reload(server_module)
     module.set_geocoder(RemoteGeocoder())
     yield module
@@ -37,8 +37,24 @@ def test_version_endpoint_marks_simple_mode(simple_client):
     response = simple_client.get("/version")
     assert response.status_code == 200
     data = json.loads(response.data)
-    assert data["app"] == "divvy-history"
+    assert data["app"] == "bikeshare-history"
     assert data["mode"] == "simple"
+
+
+def test_legacy_divvy_env_vars_still_work(monkeypatch, tmp_path):
+    monkeypatch.delenv("BIKESHARE_SIMPLE_MODE", raising=False)
+    monkeypatch.delenv("BIKESHARE_DB_PATH", raising=False)
+    monkeypatch.setenv("DIVVY_SIMPLE_MODE", "1")
+    monkeypatch.setenv("DIVVY_DB_PATH", str(tmp_path / "divvy.db"))
+    module = importlib.reload(server_module)
+    try:
+        assert module.SIMPLE_MODE is True
+        assert module.DB_PATH == str(tmp_path / "divvy.db")
+        response = module.app.test_client().get("/version")
+        assert json.loads(response.data)["app"] == "bikeshare-history"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(server_module)
 
 
 def test_patterns_and_review_are_absent(simple_client):

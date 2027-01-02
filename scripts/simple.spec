@@ -1,4 +1,4 @@
-# PyInstaller spec for the simple Divvy History app (macOS + Windows).
+# PyInstaller spec for the simple Bikeshare History app (macOS + Windows).
 #
 # Run from the repo root:  pyinstaller --clean --noconfirm scripts/simple.spec
 #
@@ -9,8 +9,8 @@
 #   that window quits the app.
 # - The shrunk PMTiles archive is included when present at
 #   app/data/simple/chicago_simple.pmtiles (committed; zoom 11-13 Chicago +
-#   Evanston, built by scripts/build_simple_pmtiles.sh). Set DIVVY_WITH_MAP=0
-#   to exclude it from an otherwise map-capable build.
+#   Evanston, built by scripts/build_simple_pmtiles.sh). Set BIKESHARE_WITH_MAP=0
+#   (legacy DIVVY_WITH_MAP=0 also honored) to exclude it from a map-capable build.
 # - The version is stamped into app/version.py by the build scripts before
 #   this runs.
 # - The pinned open-geocode `og` binary is bundled (fetched by
@@ -65,8 +65,8 @@ else:
 datas += collect_data_files("webview", subdir="js")
 
 # Bundle every present simple-app tile archive (one per city). Missing files are
-# skipped as before; DIVVY_WITH_MAP=0 force-excludes all of them.
-with_map = os.environ.get("DIVVY_WITH_MAP", "1") != "0"
+# skipped as before; BIKESHARE_WITH_MAP=0 force-excludes all of them.
+with_map = (os.environ.get("BIKESHARE_WITH_MAP") or os.environ.get("DIVVY_WITH_MAP") or "1") != "0"
 if with_map:
     for tiles in sorted(glob.glob(os.path.join(REPO_ROOT, "app", "data", "simple", "*_simple.pmtiles"))):
         datas.append((tiles, "app/data/simple"))
@@ -117,7 +117,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="DivvyHistory",
+    name="BikeshareHistory",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -127,7 +127,7 @@ exe = EXE(
     console=False,
     # Windows wants an .ico; macOS takes the bundle icon from BUNDLE below.
     icon=(
-        os.path.join(REPO_ROOT, "assets", "divvy-icon.ico")
+        os.path.join(REPO_ROOT, "assets", "bikeshare-icon.ico")
         if sys.platform == "win32"
         else None
     ),
@@ -141,21 +141,21 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="DivvyHistory",
+    name="BikeshareHistory",
 )
 
 if sys.platform == "darwin":
     app = BUNDLE(
         coll,
-        name="DivvyHistory.app",
+        name="BikeshareHistory.app",
         # Explicit icon: some PyInstaller installs ship without the default
         # bundled icons, and a windowed BUNDLE requires one. Regenerate with
         # scripts/make_app_icon.py if missing.
-        icon=os.path.join(REPO_ROOT, "assets", "divvy-icon.icns"),
-        bundle_identifier="org.divvyhistory.simple",
+        icon=os.path.join(REPO_ROOT, "assets", "bikeshare-icon.icns"),
+        bundle_identifier="org.bikesharehistory.simple",
         info_plist={
-            "CFBundleName": "DivvyHistory",
-            "CFBundleDisplayName": "Divvy History",
+            "CFBundleName": "BikeshareHistory",
+            "CFBundleDisplayName": "Bikeshare History",
             "NSHighResolutionCapable": True,
         },
     )

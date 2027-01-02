@@ -77,7 +77,7 @@ for city in ("chicago", "nyc", "dc"):
 shutil.copy2(manifest_path, stage / "geocode_manifest.json")
 notes = f"""# Offline geocode data ({tag})
 
-City packs for Divvy History's Java-free offline geocoder, built from BBBike
+City packs for Bikeshare History's Java-free offline geocoder, built from BBBike
 city extracts (Chicago, NewYork, WashingtonDC) with `--tiger` using
 open-geocode v{manifest.get("og_version", "1.1.1")} (Pack schema
 {manifest.get("schema_version", 12)}).

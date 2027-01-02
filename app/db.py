@@ -1,4 +1,4 @@
-"""SQLite schema and connection helpers for the local Divvy history app."""
+"""SQLite schema and connection helpers for the local Bikeshare History app."""
 
 from __future__ import annotations
 
@@ -121,15 +121,14 @@ CREATE TABLE IF NOT EXISTS import_issues (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 'divvy_snapshot' source is reused for every city as "bundled system
--- snapshot" (Divvy / Citi Bike / Capital Bikeshare) to avoid a table rebuild;
--- the CHECK value is intentionally kept, not renamed.
+-- 'system_snapshot' is the bundled station snapshot for every city
+-- (Divvy / Citi Bike / Capital Bikeshare).
 CREATE TABLE IF NOT EXISTS station_locations (
     station_raw TEXT PRIMARY KEY,
     latitude REAL,
     longitude REAL,
     source TEXT NOT NULL
-        CHECK (source IN ('divvy_snapshot', 'photon', 'manual', 'unlocated')),
+        CHECK (source IN ('system_snapshot', 'photon', 'manual', 'unlocated')),
     confidence TEXT,
     geocode_error TEXT,
     geocoded_at TEXT,
@@ -183,6 +182,21 @@ CREATE TABLE routes_new (
             ELSE 'station:' || endpoint_b_station_raw
         END
     )
+);
+"""
+
+NEW_STATION_LOCATIONS_SCHEMA = """
+CREATE TABLE station_locations_new (
+    station_raw TEXT PRIMARY KEY,
+    latitude REAL,
+    longitude REAL,
+    source TEXT NOT NULL
+        CHECK (source IN ('system_snapshot', 'photon', 'manual', 'unlocated')),
+    confidence TEXT,
+    geocode_error TEXT,
+    geocoded_at TEXT,
+    manual_queue INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -282,6 +296,43 @@ def migrate_station_locations_queue(conn: sqlite3.Connection) -> bool:
     return True
 
 
+def migrate_station_locations_source(conn: sqlite3.Connection) -> bool:
+    """Rename the legacy ``divvy_snapshot`` source value to ``system_snapshot``.
+
+    SQLite cannot alter a CHECK constraint in place, so rebuild the table and
+    copy every row, converting only the old source value. Idempotent once the
+    new CHECK is in place.
+    """
+    columns = _table_columns(conn, "station_locations")
+    if not columns:
+        return False
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'station_locations'"
+    ).fetchone()
+    table_sql = row["sql"] if row and row["sql"] else ""
+    if "'divvy_snapshot'" not in table_sql:
+        return False
+
+    conn.commit()
+    conn.executescript(NEW_STATION_LOCATIONS_SCHEMA)
+    conn.execute(
+        """
+        INSERT INTO station_locations_new (
+            station_raw, latitude, longitude, source, confidence,
+            geocode_error, geocoded_at, manual_queue, updated_at
+        )
+        SELECT station_raw, latitude, longitude,
+               CASE source WHEN 'divvy_snapshot' THEN 'system_snapshot' ELSE source END,
+               confidence, geocode_error, geocoded_at, manual_queue, updated_at
+        FROM station_locations
+        """
+    )
+    conn.execute("DROP TABLE station_locations")
+    conn.execute("ALTER TABLE station_locations_new RENAME TO station_locations")
+    conn.commit()
+    return True
+
+
 def connect(db_path=None) -> sqlite3.Connection:
     """Open SQLite with row access by column name and foreign keys enabled."""
     target = str(db_path) if db_path is not None else str(DEFAULT_DB_PATH)
@@ -304,6 +355,7 @@ def init_db(conn: sqlite3.Connection) -> None:
     migrate_rides_columns(conn)
     migrate_imports_city(conn)
     migrate_station_locations_queue(conn)
+    migrate_station_locations_source(conn)
     conn.executescript(ROUTES_INDEXES)
     conn.commit()
 

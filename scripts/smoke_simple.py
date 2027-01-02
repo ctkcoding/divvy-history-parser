@@ -1,6 +1,6 @@
-"""Artifact smoke test for the simple Divvy History app.
+"""Artifact smoke test for the simple Bikeshare History app.
 
-Launches a built binary (macOS: ``.app/Contents/MacOS/DivvyHistory``,
+Launches a built binary (macOS: ``.app/Contents/MacOS/BikeshareHistory``,
 Windows: ``.exe``) — or ``app/simple.py`` directly with ``--exe`` omitted —
 and verifies the packaged artifact end to end: version endpoint, wizard
 pages, the offline-geocoder pack card, a committed fixture upload, the
@@ -50,7 +50,7 @@ def _wait_for_version(base: str, expected_version: str | None, timeout: float) -
         try:
             _, payload = _get(f"{base}/version", timeout=2)
             data = json.loads(payload.decode("utf-8"))
-            if data.get("app") == "divvy-history" and data.get("mode") == "simple":
+            if data.get("app") == "bikeshare-history" and data.get("mode") == "simple":
                 if expected_version is None or data.get("version") == expected_version:
                     return data
         except (urllib.error.URLError, OSError, TimeoutError, ValueError):
@@ -68,7 +68,7 @@ def _post(url: str, body: bytes, content_type: str, timeout: float = 10.0) -> tu
 
 
 def _post_multipart(url: str, field: str, filename: str, data: bytes) -> tuple[int, bytes]:
-    boundary = f"----divvy-smoke-{uuid.uuid4().hex}"
+    boundary = f"----bikeshare-smoke-{uuid.uuid4().hex}"
     body = (
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
@@ -150,7 +150,7 @@ def main() -> int:
     parser.add_argument(
         "--no-tiles",
         action="store_true",
-        help="Skip bundled tile archive checks (map-less DIVVY_WITH_MAP=0 builds)",
+        help="Skip bundled tile archive checks (map-less BIKESHARE_WITH_MAP=0 builds)",
     )
     args = parser.parse_args()
 
@@ -161,11 +161,11 @@ def main() -> int:
     if db_path.exists():
         db_path.unlink()
 
-    # Fail fast when a Divvy History app already holds the port.
+    # Fail fast when a Bikeshare History app already holds the port.
     try:
         _, payload = _get(f"{base}/version", timeout=1)
-        if json.loads(payload.decode("utf-8")).get("app") == "divvy-history":
-            raise RuntimeError(f"Port {args.port} is already used by a Divvy History app.")
+        if json.loads(payload.decode("utf-8")).get("app") in ("bikeshare-history", "divvy-history"):
+            raise RuntimeError(f"Port {args.port} is already used by a Bikeshare History app.")
     except urllib.error.URLError:
         pass
     except ValueError:
@@ -179,14 +179,14 @@ def main() -> int:
     env = os.environ.copy()
     # Never inherit a developer's PMTILES_PATH; exercise the bundled artifact.
     env.pop("PMTILES_PATH", None)
-    env["DIVVY_DATA_DIR"] = str(data_dir)
-    env["DIVVY_DB_PATH"] = str(db_path)
-    env["DIVVY_PORT"] = str(args.port)
-    env["DIVVY_SIMPLE_MODE"] = "1"
+    env["BIKESHARE_DATA_DIR"] = str(data_dir)
+    env["BIKESHARE_DB_PATH"] = str(db_path)
+    env["BIKESHARE_PORT"] = str(args.port)
+    env["BIKESHARE_SIMPLE_MODE"] = "1"
     # CI/headless: serve loopback HTTP only; no native window, no browser.
-    env["DIVVY_HEADLESS"] = "1"
+    env["BIKESHARE_HEADLESS"] = "1"
     if args.no_browser:
-        env["DIVVY_NO_BROWSER"] = "1"
+        env["BIKESHARE_NO_BROWSER"] = "1"
 
     if args.exe:
         _check_bundled_og(args.exe)
@@ -204,7 +204,7 @@ def main() -> int:
 
         status, body = _get(base)
         assert status == 200, f"GET / returned {status}"
-        assert b"Divvy History" in body, "Upload page missing app title"
+        assert b"Bikeshare History" in body, "Upload page missing app title"
         status, fix_page = _get(f"{base}/fix")
         assert status == 200, f"GET fix view returned {status}"
         assert b'id="stations"' in fix_page, "Fix data station queue missing"

@@ -29,7 +29,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from app import cities
+from app import branding, cities
 from app.geocoder import _build_ssl_context
 from app.photon import ALLOWED_ENDPOINTS, PhotonError
 
@@ -42,7 +42,7 @@ OG_PORT = int(os.environ.get("OG_PORT", "2323"))
 OG_START_TIMEOUT = float(os.environ.get("OG_START_TIMEOUT", "8"))
 OG_REQUEST_TIMEOUT = float(os.environ.get("OG_REQUEST_TIMEOUT", "10"))
 OG_DOWNLOAD_CHUNK = 1024 * 1024
-OG_USER_AGENT = "divvy-history-simple/1.0 (local ride-history app)"
+OG_USER_AGENT = "bikeshare-history-simple/1.0 (local ride-history app)"
 
 HOUSE_NUMBER_RE = re.compile(r"^\d+[A-Za-z]?\s+")
 STREET_WORD_MAP = {
@@ -87,7 +87,7 @@ BRAND_TOKENS = {
 
 
 def default_pack_dir() -> Path:
-    override = os.environ.get("DIVVY_GEOCODE_DIR") or os.environ.get("OG_PACK_DIR")
+    override = branding.env_value("GEOCODE_DIR") or os.environ.get("OG_PACK_DIR")
     if override:
         return Path(override).expanduser()
     return PROJECT_ROOT / "app" / "data" / "geocode"

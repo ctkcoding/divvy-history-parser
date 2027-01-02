@@ -1,6 +1,6 @@
-# Divvy History — Start Here
+# Bikeshare History — Start Here
 
-Thank you for downloading Divvy History! This app keeps a private copy of
+Thank you for downloading Bikeshare History! This app keeps a private copy of
 your bike-share ride history — Divvy (Chicago), Citi Bike (New York City), or
 Capital Bikeshare (Washington DC) — on your own computer. It reads the HTML
 files that the companion browser extension captures, groups nearby stations
@@ -16,12 +16,12 @@ the app runs on is inside the folder you downloaded.
 
 | Your computer | Download |
 | --- | --- |
-| Mac (any recent macOS) | `DivvyHistory-<version>-macOS.zip` |
-| Windows PC | `DivvyHistory-<version>-Windows.zip` |
+| Mac (any recent macOS) | `BikeshareHistory-<version>-macOS.zip` |
+| Windows PC | `BikeshareHistory-<version>-Windows.zip` |
 
 Both zips contain the same things:
 
-- the app itself (a folder called `DivvyHistory-macOS` / `DivvyHistory-Windows`)
+- the app itself (a folder called `BikeshareHistory-macOS` / `BikeshareHistory-Windows`)
 - `README-START-HERE.md` — this file
 - `browser-extension/` — the browser extension that captures your rides
 
@@ -30,26 +30,26 @@ Both zips contain the same things:
 **Important:** unzip the whole zip first. Keep the folder together — the app
 lives inside it and needs its neighbor files. A good habit is to move the
 whole unzipped folder somewhere permanent (for example
-`Documents/DivvyHistory`) and leave it there.
+`Documents/BikeshareHistory`) and leave it there.
 
 **macOS**
 
-1. Double-click `DivvyHistory-macOS` to open the folder, then double-click
-   `DivvyHistory.app`.
+1. Double-click `BikeshareHistory-macOS` to open the folder, then double-click
+   `BikeshareHistory.app`.
 2. The first time, macOS may say the app can't be checked for malware. That
    is expected for unsigned apps: **right-click (or Control-click) the app →
    Open → Open** again. You only do this once.
-3. Divvy History opens in its own window (no browser needed). To stop the
+3. Bikeshare History opens in its own window (no browser needed). To stop the
    app, close that window — or click **Quit** at the bottom of any page.
 
 **Windows**
 
-1. Double-click `DivvyHistory-Windows` to open the folder, then double-click
-   `DivvyHistory` (the app; it is an application file).
+1. Double-click `BikeshareHistory-Windows` to open the folder, then double-click
+   `BikeshareHistory` (the app; it is an application file).
 2. Windows may show a blue "Windows protected your PC" box. That is
    expected for unsigned apps: click **More info → Run anyway**. You only do
    this once.
-3. Divvy History opens in its own window (no browser needed). **Closing
+3. Bikeshare History opens in its own window (no browser needed). **Closing
    that window quits the app** — or click **Quit** at the bottom of any
    page.
 
@@ -144,8 +144,8 @@ settings.
 
 Your rides are stored per city — one database file per system (Chicago is
 `divvy.db`, New York City is `citibike.db`, Washington DC is
-`capitalbikeshare.db`) — inside your **DivvyHistory** folder in your home
-directory (`C:\Users\you\DivvyHistory` on Windows, `/Users/you/DivvyHistory` on
+`capitalbikeshare.db`) — inside your **BikeshareHistory** folder in your home
+directory (`C:\Users\you\BikeshareHistory` on Windows, `/Users/you/BikeshareHistory` on
 macOS). To back everything up, copy that folder. The **Upload** page has an
 **Open my data folder** button that takes you straight there.
 

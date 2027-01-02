@@ -51,7 +51,7 @@ def test_proxy_sends_user_agent_query_and_skips_none_params(captured_requests):
     assert "q=State+%26+Demo" in request.full_url
     assert "missing" not in request.full_url
     headers = {key.lower(): value for key, value in request.header_items()}
-    assert "divvy-history" in headers["user-agent"]
+    assert "bikeshare-history" in headers["user-agent"]
 
 
 def test_proxy_rejects_unsupported_endpoint(captured_requests):

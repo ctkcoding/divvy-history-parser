@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build the macOS simple app artifact (DivvyHistory.app + zip).
+# Build the macOS simple app artifact (BikeshareHistory.app + zip).
 #
 # Run from the repo root:
 #   scripts/build_simple_macos.sh [--skip-tests] [--version 1.2.3]
 #
 # Steps: install deps -> fetch pinned og binary -> pytest (unless --skip-tests)
 # -> stamp version -> PyInstaller onedir/.app -> ad-hoc codesign -> artifact
-# smoke test -> dist-zips/DivvyHistory-<version>-macOS.zip (app + README + extension).
+# smoke test -> dist-zips/BikeshareHistory-<version>-macOS.zip (app + README + extension).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,7 +58,7 @@ PY
 
 "$PYTHON" -m PyInstaller --clean --noconfirm scripts/simple.spec
 
-APP="$ROOT/dist/DivvyHistory.app"
+APP="$ROOT/dist/BikeshareHistory.app"
 if [ ! -d "$APP" ]; then
   echo "expected macOS bundle at $APP" >&2
   exit 1
@@ -67,10 +67,10 @@ fi
 codesign --force --sign - "$APP" || true
 
 # The committed zoom 11-13 tile archive should ride along in the bundle;
-# DIVVY_WITH_MAP=0 (or a missing artifact) ships without the offline map.
-SMOKE_ARGS=(--exe "$APP/Contents/MacOS/DivvyHistory" --version "$VERSION" --no-browser)
-if [ "${DIVVY_WITH_MAP:-1}" = "0" ]; then
-  echo "DIVVY_WITH_MAP=0: building without bundled map tiles."
+# BIKESHARE_WITH_MAP=0 (or a missing artifact) ships without the offline map.
+SMOKE_ARGS=(--exe "$APP/Contents/MacOS/BikeshareHistory" --version "$VERSION" --no-browser)
+if [ "${BIKESHARE_WITH_MAP:-${DIVVY_WITH_MAP:-1}}" = "0" ]; then
+  echo "BIKESHARE_WITH_MAP=0: building without bundled map tiles."
   SMOKE_ARGS+=(--no-tiles)
 elif [ ! -f "$ROOT/app/data/simple/chicago_simple.pmtiles" ]; then
   echo "WARNING: app/data/simple/chicago_simple.pmtiles is missing; rebuild it" \
@@ -82,12 +82,12 @@ fi
 
 STAGE="$ROOT/build/tmp/package-macos"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/DivvyHistory-macOS"
-cp -R "$APP" "$STAGE/DivvyHistory-macOS/"
-cp "$ROOT/README-START-HERE.md" "$STAGE/DivvyHistory-macOS/"
-cp -R "$ROOT/web-extension" "$STAGE/DivvyHistory-macOS/browser-extension"
+mkdir -p "$STAGE/BikeshareHistory-macOS"
+cp -R "$APP" "$STAGE/BikeshareHistory-macOS/"
+cp "$ROOT/README-START-HERE.md" "$STAGE/BikeshareHistory-macOS/"
+cp -R "$ROOT/web-extension" "$STAGE/BikeshareHistory-macOS/browser-extension"
 mkdir -p "$ROOT/dist-zips"
-rm -f "$ROOT/dist-zips/DivvyHistory-${VERSION}-macOS.zip"
-(cd "$STAGE" && zip -qry "$ROOT/dist-zips/DivvyHistory-${VERSION}-macOS.zip" DivvyHistory-macOS)
+rm -f "$ROOT/dist-zips/BikeshareHistory-${VERSION}-macOS.zip"
+(cd "$STAGE" && zip -qry "$ROOT/dist-zips/BikeshareHistory-${VERSION}-macOS.zip" BikeshareHistory-macOS)
 
-echo "Built dist-zips/DivvyHistory-${VERSION}-macOS.zip"
+echo "Built dist-zips/BikeshareHistory-${VERSION}-macOS.zip"

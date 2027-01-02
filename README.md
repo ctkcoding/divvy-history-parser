@@ -1,4 +1,4 @@
-# divvy-history-parser
+# bikeshare-history-parser
 
 Parse, normalize, and review my bike-share ride history locally. Divvy
 (Chicago), Citi Bike (New York City), and Capital Bikeshare (Washington, DC)
@@ -13,7 +13,7 @@ extension and parser cover all three; each city gets its own isolated workspace.
 
 ## Extension workflow
 
-The `web-extension/` extension expands Divvy ride cards and downloads the full
+The `web-extension/` extension expands bike-share ride cards and downloads the full
 ride-history HTML for the parser. Full instructions live in
 [`web-extension/README.md`](web-extension/README.md).
 
@@ -101,21 +101,21 @@ Build the image from the repo root. Docker needs `-f Containerfile`; Podman pick
 Docker:
 
 ```bash
-docker build -f Containerfile -t divvy-history-parser .
+docker build -f Containerfile -t bikeshare-history-parser .
 docker run --rm -p 5050:5000 \
   -v "$PWD/app/data:/app/app/data" \
   -v "$PWD/photon_data:/photon_data" \
-  divvy-history-parser
+  bikeshare-history-parser
 ```
 
 Podman:
 
 ```bash
-podman build -t divvy-history-parser .
+podman build -t bikeshare-history-parser .
 podman run --rm -p 5050:5000 \
   -v "$PWD/app/data:/app/app/data" \
   -v "$PWD/photon_data:/photon_data" \
-  divvy-history-parser
+  bikeshare-history-parser
 ```
 
 Open `http://localhost:5050/`. The host port is 5050 because macOS Control Center already listens on port 5000. Mounting `app/data` persists `divvy.db` and `chicago.pmtiles`; mounting `photon_data` supplies the Chicago Photon database at `/photon_data`. Without these mounts the database is ephemeral inside the container and the map/Photon assets are unavailable. The image bundles Java 21 (`eclipse-temurin:21-jre`) and downloads the pinned `photon-1.3.0.jar` into `/opt/photon/photon.jar` at build time; runtime never fetches external assets. The container runs the Flask CLI on `0.0.0.0:5000` without debug/reloader.

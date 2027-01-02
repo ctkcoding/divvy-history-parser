@@ -21,7 +21,7 @@ import urllib.request
 from app.photon import ALLOWED_ENDPOINTS, PhotonError
 
 REMOTE_BASE_URL = "https://photon.komoot.io"
-REMOTE_USER_AGENT = "divvy-history-simple/1.0 (local ride-history app)"
+REMOTE_USER_AGENT = "bikeshare-history-simple/1.0 (local ride-history app)"
 REMOTE_REQUEST_TIMEOUT = 10.0
 MIN_REQUEST_INTERVAL = 1.0
 MAX_ATTEMPTS = 3

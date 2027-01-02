@@ -1,9 +1,9 @@
 services:
-  divvy:
+  bikeshare:
     build:
       context: .
       dockerfile: Containerfile
-    image: divvy-history-parser
+    image: bikeshare-history-parser
     ports:
       - "5050:5000"
     volumes:

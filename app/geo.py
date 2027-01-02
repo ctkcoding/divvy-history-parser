@@ -1,4 +1,4 @@
-"""Offline coordinate resolution and route-map JSON for the local Divvy app."""
+"""Offline coordinate resolution and route-map JSON for the local Bikeshare History app."""
 
 from __future__ import annotations
 
@@ -412,7 +412,7 @@ def upsert_location(
     station = normalize_station(station_raw)
     if not station:
         raise ValueError("Station name cannot be empty.")
-    if source not in {"divvy_snapshot", "photon", "manual", "unlocated"}:
+    if source not in {"system_snapshot", "photon", "manual", "unlocated"}:
         raise ValueError(f"Unknown location source '{source}'.")
     conn.execute(
         """
@@ -463,7 +463,7 @@ def _sync_canonical_locations(
     Runs after the exact pass of ``sync_station_locations`` and retries only
     the names that still lack coordinates (Photon-located and manual rows are
     left untouched). Unique canonical matches commit as
-    ``divvy_snapshot``/``canonical`` and clear any prior geocode error;
+    ``system_snapshot``/``canonical`` and clear any prior geocode error;
     ambiguous or unknown names stay unlocated for online lookup or a manual
     override. Returns the number of names newly resolved.
     """
@@ -498,7 +498,7 @@ def _sync_canonical_locations(
             station,
             coordinates["latitude"],
             coordinates["longitude"],
-            "divvy_snapshot",
+            "system_snapshot",
             "canonical",
             None,
         )
@@ -553,11 +553,11 @@ def sync_station_locations(
             INSERT INTO station_locations (
                 station_raw, latitude, longitude, source, confidence,
                 geocode_error, geocoded_at, updated_at
-            ) VALUES (?, ?, ?, 'divvy_snapshot', 'exact', NULL, ?, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, 'system_snapshot', 'exact', NULL, ?, CURRENT_TIMESTAMP)
             ON CONFLICT(station_raw) DO UPDATE
             SET latitude = excluded.latitude,
                 longitude = excluded.longitude,
-                source = 'divvy_snapshot',
+                source = 'system_snapshot',
                 confidence = 'exact',
                 geocode_error = NULL,
                 geocoded_at = excluded.geocoded_at,
@@ -745,7 +745,7 @@ def resolve_station(
     existing = station_location(conn, station)
     if existing is not None and existing["source"] == "manual":
         return existing
-    if existing is not None and existing["source"] in {"divvy_snapshot", "photon"}:
+    if existing is not None and existing["source"] in {"system_snapshot", "photon"}:
         if existing["latitude"] is not None and existing["longitude"] is not None:
             return existing
 
@@ -757,7 +757,7 @@ def resolve_station(
             station,
             coordinates["latitude"],
             coordinates["longitude"],
-            "divvy_snapshot",
+            "system_snapshot",
             "exact",
             None,
         )
@@ -774,7 +774,7 @@ def resolve_station(
             station,
             coordinates["latitude"],
             coordinates["longitude"],
-            "divvy_snapshot",
+            "system_snapshot",
             "canonical",
             None,
         )

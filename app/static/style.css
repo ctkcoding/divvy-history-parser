@@ -1,4 +1,4 @@
-/* Shared styles for the local Divvy history app — plain CSS, no frameworks.
+/* Shared styles for the local Bikeshare History app — plain CSS, no frameworks.
    Palette and layout echo the Amtrak admin console: centered, card-based,
    system-ui typography, muted hints, and danger styling for destructive actions. */
 :root {

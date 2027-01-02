@@ -1,1 +1,1 @@
-"""Test package for the Divvy history parser/app."""
+"""Test package for the Bikeshare History parser/app."""

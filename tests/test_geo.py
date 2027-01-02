@@ -76,10 +76,10 @@ def test_sync_station_locations_populates_snapshot_and_preserves_manual(memory_d
 
     st_a = geo.station_location(memory_db, "Halsted St & 63rd St")
     st_b = geo.station_location(memory_db, "Halsted St & 69th St")
-    assert st_a["source"] == "divvy_snapshot"
+    assert st_a["source"] == "system_snapshot"
     assert st_a["confidence"] == "exact"
     assert st_a["latitude"] == 41.7793811423
-    assert st_b["source"] == "divvy_snapshot"
+    assert st_b["source"] == "system_snapshot"
     assert st_b["latitude"] == 41.7690617203
 
     geo.manual_override(memory_db, "Halsted St & 63rd St", 40.5, -88.5)
@@ -111,7 +111,7 @@ def test_sync_station_locations_resolves_canonical_variants_offline(memory_db):
 
     loc = geo.station_location(memory_db, "Morgan St & Lake St*")
     assert loc is not None
-    assert loc["source"] == "divvy_snapshot"
+    assert loc["source"] == "system_snapshot"
     assert loc["confidence"] == "canonical"
     snapshot = geo.load_divvy_snapshot()
     assert loc["latitude"] == snapshot["Morgan St & Lake St"]["latitude"]
@@ -155,7 +155,7 @@ def test_sync_canonical_pass_resolves_prior_photon_failure(memory_db):
     geo.sync_station_locations(memory_db)
 
     loc = geo.station_location(memory_db, "Morgan St & Lake St*")
-    assert loc["source"] == "divvy_snapshot"
+    assert loc["source"] == "system_snapshot"
     assert loc["confidence"] == "canonical"
     assert loc["geocode_error"] is None
 
@@ -180,7 +180,7 @@ def test_location_progress_counts(memory_db):
 def test_resolve_station_uses_snapshot_before_photon(memory_db):
     photon = FakePhoton(structured=feature(-87.7, 41.9))
     location = geo.resolve_station(memory_db, "Halsted St & 63rd St", photon)
-    assert location["source"] == "divvy_snapshot"
+    assert location["source"] == "system_snapshot"
     assert location["latitude"] == 41.7793811423
     assert photon.calls == []
 
@@ -293,7 +293,7 @@ def test_resolve_station_canonical_match_resolves_offline(memory_db):
     ):
         location = geo.resolve_station(memory_db, raw, photon)
         assert photon.calls == [], f"{raw!r} should resolve without any network call"
-        assert location["source"] == "divvy_snapshot"
+        assert location["source"] == "system_snapshot"
         assert location["confidence"] == "canonical"
         assert location["latitude"] == snapshot[expected]["latitude"]
         assert location["longitude"] == snapshot[expected]["longitude"]
@@ -303,7 +303,7 @@ def test_resolve_station_intersection_without_street_types(memory_db):
     photon = FakePhoton()
     location = geo.resolve_station(memory_db, "Archer & Wentworth", photon)
     assert photon.calls == []
-    assert location["source"] == "divvy_snapshot"
+    assert location["source"] == "system_snapshot"
     assert location["confidence"] == "canonical"
 
 
@@ -313,7 +313,7 @@ def test_resolve_station_qualifier_stripped_match(memory_db):
         memory_db, "Broadway & Wilson - Truman College Vaccination Site", photon
     )
     assert photon.calls == []
-    assert location["source"] == "divvy_snapshot"
+    assert location["source"] == "system_snapshot"
     assert location["confidence"] == "canonical"
 
 
@@ -345,7 +345,7 @@ def test_resolve_station_comma_tail_matches_custom_snapshot(memory_db):
         snapshot=snapshot,
     )
     assert photon.calls == []
-    assert location["source"] == "divvy_snapshot"
+    assert location["source"] == "system_snapshot"
     assert location["confidence"] == "canonical"
     assert location["latitude"] == 41.89
     assert location["longitude"] == -87.63
@@ -642,7 +642,7 @@ def test_route_map_data_includes_located_rides_and_unlocated_entries(memory_db):
     aliases = {alias["name"]: alias for alias in data["aliases"]}
     assert aliases["home"]["located"] is True
     assert aliases["home"]["latitude"] == 41.7793811423
-    assert aliases["home"]["stations"][0]["source"] == "divvy_snapshot"
+    assert aliases["home"]["stations"][0]["source"] == "system_snapshot"
 
     stations = {station["station_raw"]: station for station in data["stations"]}
     assert "9999 Unknown Test Ave" in stations

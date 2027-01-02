@@ -61,7 +61,7 @@ def _ssl_context():
 
 
 def fetch_stations(url: str) -> list[dict]:
-    request = urllib.request.Request(url, headers={"User-Agent": "divvy-history-parser station snapshot"})
+    request = urllib.request.Request(url, headers={"User-Agent": "bikeshare-history-parser station snapshot"})
     with urllib.request.urlopen(request, timeout=60, context=_ssl_context()) as response:
         payload = json.loads(response.read().decode("utf-8"))
     data = payload.get("data") or {}

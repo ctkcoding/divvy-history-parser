@@ -1,4 +1,4 @@
-"""Flask entry point and web UI for the local Divvy history app."""
+"""Flask entry point and web UI for the local Bikeshare History app."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from flask import (
     url_for,
 )
 
-from app import cities, db, export, geo, open_geocode, photon, version, wizard, zips
+from app import branding, cities, db, export, geo, open_geocode, photon, version, wizard, zips
 from app.aliases import (
     assign_station,
     create_alias,
@@ -75,17 +75,17 @@ from app.periods import detect_route_windows, global_frequency_windows
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
-app.secret_key = "local-single-user-divvy-app"
+app.secret_key = "local-single-user-bikeshare-app"
 
 # Simple (packaged) mode switches the geocoder to the public Photon service,
-# moves data to the user's DivvyHistory folder, and narrows the route surface.
-SIMPLE_MODE = os.environ.get("DIVVY_SIMPLE_MODE", "0") == "1"
+# moves data to the user's BikeshareHistory folder, and narrows the route surface.
+SIMPLE_MODE = branding.env_flag("SIMPLE_MODE")
 
 # ``DB_PATH`` and ``PMTILES_PATH`` are the *Chicago* (default-city) archive
 # paths and stay overridable by env. Non-default cities resolve to sibling
 # files in the same directory (per-city databases + tile archives), so an
 # existing Chicago ``divvy.db``/``chicago.pmtiles`` is never rewritten.
-DB_PATH = os.environ.get("DIVVY_DB_PATH", str(db.DEFAULT_DB_PATH))
+DB_PATH = branding.env_value("DB_PATH", str(db.DEFAULT_DB_PATH)) or str(db.DEFAULT_DB_PATH)
 
 PMTILES_PATH = os.environ.get(
     "PMTILES_PATH", str(Path(PROJECT_ROOT) / "app" / "data" / "chicago.pmtiles")
@@ -113,7 +113,8 @@ def city_db_path(city: str | None = None) -> str:
     """SQLite path for a city's database.
 
     Chicago (default) uses the configured ``DB_PATH`` verbatim so existing
-    archives, the ``DIVVY_DB_PATH`` override, and tests that set ``DB_PATH``
+    archives, the ``BIKESHARE_DB_PATH`` override (legacy ``DIVVY_DB_PATH`` also
+    honored), and tests that set ``DB_PATH``
     keep working unchanged. Other cities use ``CityConfig.db_filename`` beside
     ``DB_PATH``.
     """
@@ -247,6 +248,7 @@ if SIMPLE_MODE:
 
 wizard.register(app)
 app.jinja_env.globals["simple_mode"] = SIMPLE_MODE
+app.jinja_env.globals["app_name"] = branding.APP_NAME
 app.jinja_env.globals["app_version"] = version.get_version()
 
 
@@ -1389,7 +1391,7 @@ def version_info():
     """Version + mode marker; the simple app's single-instance probe uses it."""
     return jsonify(
         {
-            "app": "divvy-history",
+            "app": branding.APP_MARKER,
             "mode": "simple" if SIMPLE_MODE else "full",
             "version": version.get_version(),
         }
@@ -1407,7 +1409,7 @@ def export_kml():
         return Response(
             payload,
             mimetype="application/vnd.google-earth.kml+xml",
-            headers={"Content-Disposition": 'attachment; filename="divvy-history.kml"'},
+            headers={"Content-Disposition": 'attachment; filename="bikeshare-history.kml"'},
         )
     finally:
         conn.close()
@@ -1424,7 +1426,7 @@ def export_geojson():
         return Response(
             payload,
             mimetype="application/geo+json",
-            headers={"Content-Disposition": 'attachment; filename="divvy-history.geojson"'},
+            headers={"Content-Disposition": 'attachment; filename="bikeshare-history.geojson"'},
         )
     finally:
         conn.close()
@@ -1432,7 +1434,7 @@ def export_geojson():
 
 @simple_only_route("/data/open", methods=["POST"])
 def open_data_folder():
-    """Open the user's DivvyHistory data folder (Finder / Explorer)."""
+    """Open the user's BikeshareHistory data folder (Finder / Explorer)."""
     folder = Path(city_db_path(active_city())).parent
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -1454,9 +1456,9 @@ def quit_app():
     """Stop the simple app; the frozen bundle has no console window to close."""
     threading.Thread(target=_delayed_exit, daemon=True).start()
     return Response(
-        "<!DOCTYPE html><html><head><title>Divvy History</title></head>"
+        f"<!DOCTYPE html><html><head><title>{branding.APP_NAME}</title></head>"
         "<body style='font-family:sans-serif;padding:2rem'>"
-        "<h2>Divvy History has stopped.</h2>"
+        f"<h2>{branding.APP_NAME} has stopped.</h2>"
         "<p>You can close this tab. Open the app again whenever you need it.</p>"
         "</body></html>",
         mimetype="text/html",

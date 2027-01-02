@@ -112,7 +112,7 @@ sources = {
     "nyc": "https://download.bbbike.org/osm/bbbike/NewYork/NewYork.osm.pbf",
     "dc": "https://download.bbbike.org/osm/bbbike/WashingtonDC/WashingtonDC.osm.pbf",
 }
-repo = "https://github.com/ctkcoding/divvy-history-parser"
+repo = "https://github.com/ctkcoding/bikeshare-history-parser"
 release = "geocode-data-v1"
 packs = {}
 for city in ("chicago", "nyc", "dc"):

@@ -12,7 +12,7 @@
 (function () {
   "use strict";
 
-  var KEY = "divvy:scroll-pct";
+  var KEY = "bikeshare:scroll-pct";
 
   function maxScroll() {
     var doc = document.documentElement;

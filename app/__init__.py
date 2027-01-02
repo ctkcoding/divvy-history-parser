@@ -1,1 +1,1 @@
-"""Local Divvy history web app package."""
+"""Local Bikeshare History web app package."""

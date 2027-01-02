@@ -188,7 +188,7 @@ def main() -> int:
         archive = Path(scratch) / asset_name
         print(f"[og] downloading {url}")
         request = urllib.request.Request(
-            url, headers={"User-Agent": "divvy-history-build/1.0"}
+            url, headers={"User-Agent": "bikeshare-history-build/1.0"}
         )
         try:
             with urllib.request.urlopen(request, timeout=120) as response, open(

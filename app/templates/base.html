@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Divvy History{% endblock %}</title>
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   {% block extra_head %}{% endblock %}
 </head>
 <body>
   <header>
-    <h1>Divvy History</h1>
+    <h1>{{ app_name }}</h1>
     <p class="sub">
       {% if simple_mode %}
       Your local ride-history viewer: upload captures, explore rides and
@@ -78,7 +78,7 @@
 
   <footer class="hint">
     {% if simple_mode %}
-    Your data is stored per city — {{ city.label }} rides live in {{ city.db_filename }} inside your DivvyHistory folder.
+    Your data is stored per city — {{ city.label }} rides live in {{ city.db_filename }} inside your BikeshareHistory folder.
     <form class="inline" action="{{ url_for('quit_app') }}" method="post">
       <button type="submit">Quit</button>
     </form>
