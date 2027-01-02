@@ -445,6 +445,33 @@ def test_observed_parking_share_from_price_items(memory_db):
     assert observed_parking_share(memory_db) == pytest.approx(50.0)
 
 
+def test_observed_parking_skips_rides_missing_endpoints(memory_db):
+    setup_routes(memory_db)
+    import_id = memory_db.execute("SELECT id FROM imports LIMIT 1").fetchone()["id"]
+    parking_items = [
+        {"label": "Parking fee (out of station)", "amount_raw": "$2.00", "amount": 2.0},
+        {"label": "Total", "amount_raw": "$2.00", "amount": 2.0},
+    ]
+    memory_db.execute(
+        """
+        INSERT INTO rides (
+            import_id, date_raw, start_station_raw, start_time_raw,
+            end_station_raw, bike_type, price_items, has_parking_fee,
+            details_status, cleaned, dedup_key
+        ) VALUES (
+            ?, 'March 3, 2024', 'A', 'Started at 8:00 AM',
+            NULL, 'cosmo', ?, 0, 'complete', 1, 'observed-missing-end'
+        )
+        """,
+        (import_id, json.dumps(parking_items)),
+    )
+    memory_db.commit()
+
+    assert observed_parking_share(memory_db) == pytest.approx(0.0)
+    context = cost_context(memory_db)
+    assert context["observed_parking_share"] == pytest.approx(0.0)
+
+
 def test_observed_parking_share_filters_active_pairs_and_basis(memory_db):
     set_test_pivot(memory_db)
     import_id = memory_db.execute(

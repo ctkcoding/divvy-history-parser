@@ -521,6 +521,8 @@ def observed_parking_share(
         FROM rides
         WHERE bike_type IN ('cosmo', 'electric_v2')
           AND price_items IS NOT NULL
+          AND start_station_raw IS NOT NULL
+          AND end_station_raw IS NOT NULL
         """
     ).fetchall()
 
